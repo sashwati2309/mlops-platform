@@ -1,0 +1,13 @@
+from fastapi import FastAPI
+
+app = FastAPI(
+    title="ML Inference API",
+    version="0.1.0"
+)
+
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "service": "ml-inference"
+    }
