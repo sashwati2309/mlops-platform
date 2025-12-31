@@ -59,16 +59,38 @@ services:
     depends_on:
       - mlflow
 
-  api:
+  # api:
+  #   build:
+  #     context: .
+  #     dockerfile: docker/Dockerfile.api
+  #   ports:
+  #     - "8000:8000"
+  #   environment:
+  #     - MLFLOW_TRACKING_URI=http://mlflow:5000
+  #     - MLFLOW_REGISTRY_URI=http://mlflow:5000
+  #   depends_on:
+  #     - mlflow
+
+  inference:
     build:
       context: .
-      dockerfile: docker/Dockerfile.api
-    ports:
-      - "8000:8000"
+      dockerfile: docker/Dockerfile.inference
     environment:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
       - MLFLOW_REGISTRY_URI=http://mlflow:5000
+
+      # REQUIRED for artifact download
+      - AWS_ACCESS_KEY_ID=minio
+      - AWS_SECRET_ACCESS_KEY=minio123
+      - AWS_DEFAULT_REGION=us-east-1
+      - AWS_S3_ADDRESSING_STYLE=path
+      - MLFLOW_S3_ENDPOINT_URL=http://minio:9000
+
     depends_on:
       - mlflow
+      - minio
+    ports:
+      - "8001:8000"
+
 
 
