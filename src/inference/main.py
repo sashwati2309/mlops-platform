@@ -3,6 +3,8 @@ import mlflow
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+import logging
+import time
 
 
 FEATURE_NAME_MAPPING = {
@@ -11,6 +13,12 @@ FEATURE_NAME_MAPPING = {
     "petal_length": "petal length (cm)",
     "petal_width": "petal width (cm)",
 }
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
+)
+logger = logging.getLogger("inference")
 
 class PredictRequest(BaseModel):
     features: dict
@@ -38,25 +46,30 @@ app = FastAPI(title="Production Inference API")
 
 @app.post("/predict")
 def predict(request: PredictRequest):
+    start_time = time.time()
+
     try:
-        # Convert input JSON to DataFrame
         mapped_features = {
             FEATURE_NAME_MAPPING[k]: v
             for k, v in request.features.items()
         }
 
         df = pd.DataFrame([mapped_features])
-
-
-        # Run inference
         prediction = model.predict(df)
 
-        # Return JSON-serializable output
+        latency_ms = (time.time() - start_time) * 1000
+
+        logger.info(
+            f"prediction={prediction.tolist()} latency_ms={latency_ms:.2f}"
+        )
+
         return {
-            "prediction": prediction.tolist()
+            "prediction": prediction.tolist(),
+            "latency_ms": latency_ms
         }
 
     except Exception as e:
+        logger.exception("Prediction failed")
         raise HTTPException(
             status_code=400,
             detail=f"Prediction failed: {str(e)}"
