@@ -8,6 +8,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score
 import joblib
 from pathlib import Path
+from pathlib import Path
 
 # mlflow.set_tracking_uri("http://localhost:5000")
 mlflow.set_experiment("iris-classifier")
@@ -23,6 +24,16 @@ def main(n_estimators: int, max_depth: int):
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42
     )
+
+
+    REFERENCE_DIR = Path("data/reference")
+    REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
+
+    reference_path = REFERENCE_DIR / "reference.csv"
+    X_train.to_csv(reference_path, index=False)
+
+    print(f"Reference data saved to {reference_path}")
+
 
     # 2. Train model
     model = RandomForestClassifier(
