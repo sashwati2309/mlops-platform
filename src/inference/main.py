@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 import logging
 import time
-
+import re
 
 FEATURE_NAME_MAPPING = {
     "sepal_length": "sepal length (cm)",
@@ -13,6 +13,16 @@ FEATURE_NAME_MAPPING = {
     "petal_length": "petal length (cm)",
     "petal_width": "petal width (cm)",
 }
+
+
+def sanitize_metric_name(name: str) -> str:
+    """
+    Make feature names safe for MLflow metric logging.
+    """
+    name = name.lower()
+    name = re.sub(r"[^\w\-./ ]", "", name)   # remove invalid chars like ()
+    name = name.replace(" ", "_")
+    return name
 
 logging.basicConfig(
     level=logging.INFO,
@@ -58,6 +68,18 @@ def predict(request: PredictRequest):
         prediction = model.predict(df)
 
         latency_ms = (time.time() - start_time) * 1000
+
+        try:
+            with mlflow.start_run(run_name="inference"):
+                mlflow.log_metric("latency_ms", latency_ms)
+                mlflow.log_metric("prediction", int(prediction[0]))
+
+                for feature, value in mapped_features.items():
+                    safe_feature = sanitize_metric_name(feature)
+                    mlflow.log_metric(f"feature_{safe_feature}", value)
+        except Exception as log_err:
+            logger.warning(f"MLflow telemetry logging failed: {log_err}")
+
 
         logger.info(
             f"prediction={prediction.tolist()} latency_ms={latency_ms:.2f}"
