@@ -95,6 +95,16 @@ services:
       - "8001:8000"
     volumes:
       - ./data:/app/data
+  
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dashboard
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./reports:/app/reports
+
 
 
 
