@@ -2,6 +2,8 @@ import pandas as pd
 from pathlib import Path
 from evidently.report import Report
 from evidently.metric_preset import DataDriftPreset
+from datetime import datetime
+
 
 REFERENCE_PATH = Path("data/reference/reference.csv")
 PRODUCTION_PATH = Path("data/production.csv")
@@ -26,7 +28,9 @@ def main():
         current_data=production
     )
 
-    report_path = REPORTS_DIR / "drift_report.html"
+    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    report_path = REPORTS_DIR / f"drift_report_{timestamp}.html"
+
     report.save_html(str(report_path))
 
     print(f"Drift report saved to {report_path}")
