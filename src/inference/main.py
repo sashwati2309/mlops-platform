@@ -6,6 +6,11 @@ from pydantic import BaseModel
 import logging
 import time
 import re
+from pathlib import Path
+import csv
+
+PRODUCTION_DATA_PATH = Path("data/production.csv")
+
 
 FEATURE_NAME_MAPPING = {
     "sepal_length": "sepal length (cm)",
@@ -54,6 +59,19 @@ model = load_production_model()
 
 app = FastAPI(title="Production Inference API")
 
+def append_production_row(features: dict):
+    PRODUCTION_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    file_exists = PRODUCTION_DATA_PATH.exists()
+
+    with PRODUCTION_DATA_PATH.open("a", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=features.keys())
+
+        if not file_exists:
+            writer.writeheader()
+
+        writer.writerow(features)
+
+
 @app.post("/predict")
 def predict(request: PredictRequest):
     start_time = time.time()
@@ -63,6 +81,7 @@ def predict(request: PredictRequest):
             FEATURE_NAME_MAPPING[k]: v
             for k, v in request.features.items()
         }
+        append_production_row(mapped_features)
 
         df = pd.DataFrame([mapped_features])
         prediction = model.predict(df)

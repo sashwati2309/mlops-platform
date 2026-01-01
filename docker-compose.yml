@@ -47,6 +47,8 @@ services:
     env_file:
       - .env
     restart: "no"
+    volumes:
+      - ./data:/app/data
   
   promoter:
     build:
@@ -91,6 +93,8 @@ services:
       - minio
     ports:
       - "8001:8000"
+    volumes:
+      - ./data:/app/data
 
 
 
