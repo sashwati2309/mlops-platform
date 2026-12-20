@@ -110,3 +110,81 @@ used — which is also the better image: non-root and fully pinned.
 root (the unanchored legacy patterns were silently ignoring `docker/mlflow/`).
 **Next / caveats:** the backend talks to `http://mlflow:5000`; when MLflow is exposed under a
 public hostname, add it to `MLFLOW_ALLOWED_HOSTS`.
+
+### P4-04 — Compose stack rewrite, `.env.example`, dev override, Caddy overlay, docs  (2026-12-20)
+**What:**
+- `docker-compose.yml` (project name `driftwise`): `postgres:16-alpine` (+ `docker/postgres/init.sql`
+  creating the `mlflow` database), `minio` (named volume, `mc ready local` health check),
+  `minio-init` (one-shot bucket creation, `service_completed_successfully` gate), `mlflow`
+  (Postgres backend store, `--artifacts-destination s3://…`, `--serve-artifacts`, allowed hosts /
+  CORS via env), `api`, `worker`, `web`; profile `demo` with `seed` (`seed --demo`, after `api` is
+  healthy) and `simulator` (`simulate <model> --forever $DRIFTWISE_SIMULATOR_ARGS`, after `seed`
+  completed). Shared backend config through YAML anchors; `init: true` for backend containers;
+  log rotation (3 × 10 MB); `restart: unless-stopped`; health checks everywhere a server runs.
+- Every value is `${VAR:-default}`; all host ports bind to `${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}`;
+  images are `${DRIFTWISE_IMAGE_PREFIX:-driftwise}/<name>:${DRIFTWISE_IMAGE_TAG:-local}` so release
+  images from GHCR are a two-variable switch.
+- `.env.example` documents every compose variable with the same defaults.
+- `docker-compose.override.example.yml`: api `--reload` on bind-mounted `backend/` via `PYTHONPATH`,
+  worker on the same source, `web-dev` (Vite HMR on :5173, `DRIFTWISE_API_URL=http://api:8000`,
+  container-only `node_modules` volume), Postgres on `127.0.0.1:5432`. `docker-compose.override.yml`
+  added to `.gitignore`.
+- `docker/caddy/{Caddyfile,compose.caddy.yml}`: production HTTPS overlay (HSTS, compression,
+  required `DRIFTWISE_DOMAIN`/`DRIFTWISE_ACME_EMAIL`, commented MLflow basic-auth block).
+- Removed legacy `docker/Dockerfile.*` and `misc`; its two Windows notes are now
+  `docs/deployment.md#legacy-troubleshooting` (both steps are automated).
+- `docs/configuration.md` (every variable: secrets, `DRIFTWISE_*`, MLflow/S3 passthrough, nginx,
+  ports/images, demo, frontend build, build secrets, production checklist) and
+  `docs/deployment.md` (architecture, sizing, single VM, Caddy TLS, GHCR images, backup/restore,
+  upgrading/rollback, monitoring, production checklist, troubleshooting, legacy troubleshooting).
+**Why:** ROADMAP P4-04 / SPEC §3; fixes the legacy `D:/` bind mount, hard-coded secrets, missing
+health checks and the manual bucket step.
+**Tests / dry run:** (all with `-p infra-test`, `DRIFTWISE_IMAGE_TAG=dev`, non-default host ports)
+- `docker compose config -q` → OK without `.env`, with `.env` copied from `.env.example`, with
+  `--profile demo`, and with the override example; rendered config **identical** with and without
+  `.env` (defaults and example in sync). `DRIFTWISE_SIMULATOR_ARGS="--rate 2 --drift 0.3"` splits
+  into separate argv items.
+- S3 stand-in: `minio/minio` and `minio/mc` no longer exist on Docker Hub and `quay.io` is blocked
+  here, so a test-only override (outside the repo) swapped the `minio` service for `moto_server`
+  on port 9000. Everything else ran unmodified.
+- Infra services: see P4-03 (bucket created, MLflow healthy, experiment/artifact/alias round trip,
+  foreign Host header 403, idempotent re-run, persistence across `down`/`up`).
+- Full stack with a **test-only stub** `driftwise.cli` (stdlib HTTP server implementing `/healthz`,
+  `/readyz`, system info, login, models, model detail, predict; `seed` touches `/data/seeded`)
+  baked into a throwaway backend image, and a minimal Vite app as frontend: `docker compose up -d
+  --wait` → all services healthy in 33 s, worker up (health check disabled), web healthy.
+  `scripts/smoke.sh` via the web port: 6/6 checks (predict skipped before seeding).
+- `DRIFTWISE_DEMO_MODE=true docker compose --profile demo up -d --wait` → `seed` exited 0 after
+  `api` healthy, `simulator` started only after `seed` completed with argv
+  `simulate iris-classifier --forever`, api saw `DRIFTWISE_DEMO_MODE=true`; the api read the file
+  the seed container wrote (shared `driftwise-data` volume, UID 10001 can write it).
+  Smoke: 6/6 incl. predict; wrong password → exit 1 with the API error shown.
+- Caddy overlay with `DRIFTWISE_DOMAIN=localhost` on ports 18880/18443: `caddy fmt` and
+  `caddy validate` clean; `https://localhost:18443/` 200 with HSTS + CSP + `no-cache`; HTTP → 308
+  to HTTPS; missing domain/email → compose refuses with the explanatory message.
+- Backup/restore exactly as documented (volume prefix adapted): backup script wrote
+  `postgres.sql.gz` + two volume archives; `down -v` → `create` → restore → a probe row, MLflow
+  experiments and the seeded file were back; smoke passed afterwards. The 3 `ERROR`s during
+  restore are the documented "already exists" ones.
+- Teardown: `docker compose -p infra-test down -v`; no `infra-test` containers or volumes remain.
+**Docs updated:** `docs/configuration.md`, `docs/deployment.md`, `.env.example`, compose comments.
+**Next / caveats:**
+- **The real MinIO image was not pulled or run here.** The default
+  `quay.io/minio/minio:latest` must be verified once on an unrestricted network (coordinator
+  smoke test below). If quay.io is a problem for the owner too, set `DRIFTWISE_MINIO_IMAGE`.
+- Contracts for the API workstream (see also P4-01): `driftwise worker`, `driftwise seed --demo`
+  (must be **idempotent** — `docker compose --profile demo up` re-runs it), and
+  `driftwise simulate <model> --forever` must default to a low rate and should tolerate a model
+  that is still training (seed just finished). The simulator gets `DRIFTWISE_API_URL=http://api:8000`
+  plus the DB/MLflow settings, so either transport works. The docs say the backend applies
+  migrations on start-up — adjust `docs/deployment.md#upgrading` if that changes.
+- Contract for the web workstream: `vite.config.ts` already honours `DRIFTWISE_API_URL`; keep it.
+
+## Spec deviations
+| Spec | Deviation | Reason |
+|---|---|---|
+| SPEC §3: `minio` image `minio/minio` | `quay.io/minio/minio:latest`, overridable with `DRIFTWISE_MINIO_IMAGE` | `minio/minio` no longer exists on Docker Hub (MinIO stopped publishing community images there in 2025). |
+| SPEC §3: `minio-init` image `minio/mc` | runs `create_bucket.py` (boto3) in the MLflow image | `minio/mc` is gone from Docker Hub too; boto3 is provider-neutral (any S3 store) and saves an image. |
+| ROADMAP P4-03: `ghcr.io/mlflow/mlflow` base | `python:3.12-slim` + pinned `mlflow==3.18.2` | ghcr blobs blocked in the sandbox (the prompt's documented fallback); also non-root and fully pinned. |
+| Prompt: `docker/nginx.conf` | `docker/nginx/templates/default.conf.template` + `snippets/security-headers.conf.template` | envsubst templates for a configurable upstream/CSP; headers re-included per location. |
+| SPEC §3 web port | container listens on 8080 (host 3000) | unprivileged nginx cannot bind ports below 1024. |

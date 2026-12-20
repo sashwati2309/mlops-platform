@@ -1,110 +1,247 @@
-services:
-  mlflow:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.mlflow
-    container_name: mlflow
-    ports:
-      - "5000:5000"
-    command: >
-      mlflow server
-      --backend-store-uri sqlite:////mlflow/mlflow.db
-      --artifacts-destination s3://mlflow-artifacts
-      --serve-artifacts
-      --host 0.0.0.0
-    environment:
-      AWS_ACCESS_KEY_ID: minio
-      AWS_SECRET_ACCESS_KEY: minio123
-      AWS_DEFAULT_REGION: us-east-1
-      AWS_S3_ADDRESSING_STYLE: path
-      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+# Driftwise — full local stack.
+#
+#   docker compose up -d --build              # console on http://localhost:3000
+#   docker compose --profile demo up -d       # + demo models, history and live traffic
+#   docker compose down                       # stop (data is kept in named volumes)
+#   docker compose down -v                    # stop and DELETE all data
+#
+# Every setting has a development default, so the stack starts without a .env
+# file. Those defaults (passwords, JWT secret) are for local use only: copy
+# .env.example to .env and change them before exposing the stack to anyone.
+# Reference: docs/configuration.md · Production: docs/deployment.md
 
+name: driftwise
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Settings shared by every container that runs the backend image.
+x-backend-env: &backend-env
+  DRIFTWISE_APP_NAME: ${DRIFTWISE_APP_NAME:-Driftwise}
+  DRIFTWISE_ENVIRONMENT: ${DRIFTWISE_ENVIRONMENT:-development}
+  DRIFTWISE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-driftwise}:${POSTGRES_PASSWORD:-driftwise-dev-password}@postgres:5432/${POSTGRES_DB:-driftwise}
+  DRIFTWISE_MLFLOW_TRACKING_URI: http://mlflow:5000
+  DRIFTWISE_MLFLOW_REGISTRY_URI: http://mlflow:5000
+  DRIFTWISE_MLFLOW_UI_URL: ${DRIFTWISE_MLFLOW_UI_URL:-http://localhost:5000}
+  DRIFTWISE_MINIO_CONSOLE_URL: ${DRIFTWISE_MINIO_CONSOLE_URL:-http://localhost:9001}
+  DRIFTWISE_DATA_DIR: /data/datasets
+  DRIFTWISE_SECRET_KEY: ${DRIFTWISE_SECRET_KEY:-dev-only-insecure-secret-key-change-me-0123456789abcdef}
+  DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES: ${DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES:-720}
+  DRIFTWISE_ADMIN_EMAIL: ${DRIFTWISE_ADMIN_EMAIL:-admin@driftwise.dev}
+  DRIFTWISE_ADMIN_PASSWORD: ${DRIFTWISE_ADMIN_PASSWORD:-driftwise}
+  DRIFTWISE_CORS_ORIGINS: ${DRIFTWISE_CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+  DRIFTWISE_RUN_WORKER_IN_PROCESS: "false"
+  DRIFTWISE_WORKER_POLL_SECONDS: ${DRIFTWISE_WORKER_POLL_SECONDS:-2.0}
+  DRIFTWISE_SCHEDULER_TICK_SECONDS: ${DRIFTWISE_SCHEDULER_TICK_SECONDS:-30}
+  DRIFTWISE_MODEL_CACHE_TTL_SECONDS: ${DRIFTWISE_MODEL_CACHE_TTL_SECONDS:-15}
+  DRIFTWISE_DEMO_MODE: ${DRIFTWISE_DEMO_MODE:-false}
+  DRIFTWISE_LOG_LEVEL: ${DRIFTWISE_LOG_LEVEL:-INFO}
+  DRIFTWISE_LOG_JSON: ${DRIFTWISE_LOG_JSON:-true}
+  # Read by MLflow/boto3 inside the backend. Artifacts normally travel through
+  # the MLflow server (--serve-artifacts), but direct S3 access works too.
+  MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-driftwise}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
+  AWS_DEFAULT_REGION: us-east-1
+  MLFLOW_HTTP_REQUEST_TIMEOUT: "60"
+
+x-backend: &backend
+  image: ${DRIFTWISE_IMAGE_PREFIX:-driftwise}/backend:${DRIFTWISE_IMAGE_TAG:-local}
+  build:
+    context: .
+    dockerfile: docker/backend.Dockerfile
+  init: true
+  environment:
+    <<: *backend-env
+  volumes:
+    - driftwise-data:/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+    mlflow:
+      condition: service_healthy
+  logging: *default-logging
+
+services:
+  # --------------------------------------------------------------------------
+  # State
+  # --------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-driftwise}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-driftwise-dev-password}
+      POSTGRES_DB: ${POSTGRES_DB:-driftwise}
     volumes:
-      - ./mlflow:/mlflow
-    depends_on:
-      - minio
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/10-create-mlflow-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    logging: *default-logging
 
   minio:
-    image: minio/minio:latest
-    container_name: minio
-    ports:
-      - "9000:9000"   # S3 API
-      - "9001:9001"   # MinIO Console UI
+    # MinIO no longer publishes community images on Docker Hub; quay.io is the
+    # upstream registry. Any S3-compatible server works here because the bucket
+    # is created through the plain S3 API (see DRIFTWISE_MINIO_IMAGE in
+    # docs/configuration.md).
+    image: ${DRIFTWISE_MINIO_IMAGE:-quay.io/minio/minio:latest}
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: minio123
-    command: server /data --console-address ":9001"
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-driftwise}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
+    ports:
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_MINIO_API_PORT:-9000}:9000"
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - D:/project/mlops-platform/minio-data:/data
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    logging: *default-logging
 
-  trainer:
+  minio-init:
+    # One-shot: waits for the object store, creates the artifact bucket if it
+    # is missing, then exits 0. Safe to re-run.
+    image: ${DRIFTWISE_IMAGE_PREFIX:-driftwise}/mlflow:${DRIFTWISE_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: docker/Dockerfile.train
-    depends_on:
-      - mlflow
-      - minio
-    env_file:
-      - .env
+      dockerfile: docker/mlflow.Dockerfile
+    command: ["python", "/opt/driftwise/create_bucket.py"]
     restart: "no"
-    volumes:
-      - ./data:/app/data
-  
-  promoter:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.promoter
     environment:
-      - MLFLOW_TRACKING_URI=http://mlflow:5000
-      - MLFLOW_REGISTRY_URI=http://mlflow:5000
-      - PROMOTION_MIN_DELTA=0.005
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-driftwise}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
+      MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+      BUCKET_INIT_TIMEOUT: "120"
+    healthcheck:
+      disable: true
     depends_on:
-      - mlflow
+      minio:
+        condition: service_started
+    logging: *default-logging
 
-  # api:
-  #   build:
-  #     context: .
-  #     dockerfile: docker/Dockerfile.api
-  #   ports:
-  #     - "8000:8000"
-  #   environment:
-  #     - MLFLOW_TRACKING_URI=http://mlflow:5000
-  #     - MLFLOW_REGISTRY_URI=http://mlflow:5000
-  #   depends_on:
-  #     - mlflow
-
-  inference:
+  mlflow:
+    image: ${DRIFTWISE_IMAGE_PREFIX:-driftwise}/mlflow:${DRIFTWISE_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: docker/Dockerfile.inference
+      dockerfile: docker/mlflow.Dockerfile
+    restart: unless-stopped
+    command:
+      - mlflow
+      - server
+      - --backend-store-uri
+      - postgresql+psycopg://${POSTGRES_USER:-driftwise}:${POSTGRES_PASSWORD:-driftwise-dev-password}@postgres:5432/mlflow
+      - --artifacts-destination
+      - s3://${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
+      - --serve-artifacts
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      - --workers
+      - "${MLFLOW_WORKERS:-2}"
     environment:
-      - MLFLOW_TRACKING_URI=http://mlflow:5000
-      - MLFLOW_REGISTRY_URI=http://mlflow:5000
-
-      # REQUIRED for artifact download
-      - AWS_ACCESS_KEY_ID=minio
-      - AWS_SECRET_ACCESS_KEY=minio123
-      - AWS_DEFAULT_REGION=us-east-1
-      - AWS_S3_ADDRESSING_STYLE=path
-      - MLFLOW_S3_ENDPOINT_URL=http://minio:9000
-
-    depends_on:
-      - mlflow
-      - minio
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-driftwise}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
+      # MLflow 3 rejects unknown Host headers (DNS-rebinding protection). The
+      # API and worker call it as "mlflow:5000"; browsers use localhost.
+      MLFLOW_SERVER_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-mlflow,mlflow:*,localhost,localhost:*,127.0.0.1,127.0.0.1:*}
+      MLFLOW_SERVER_CORS_ALLOWED_ORIGINS: ${MLFLOW_CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:5000,http://localhost:5173}
     ports:
-      - "8001:8000"
-    volumes:
-      - ./data:/app/data
-  
-  dashboard:
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_MLFLOW_PORT:-5000}:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    logging: *default-logging
+
+  # --------------------------------------------------------------------------
+  # Control plane
+  # --------------------------------------------------------------------------
+  api:
+    <<: *backend
+    restart: unless-stopped
+    command: ["api", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4).status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  worker:
+    <<: *backend
+    restart: unless-stopped
+    command: ["worker"]
+    healthcheck:
+      disable: true
+
+  web:
+    image: ${DRIFTWISE_IMAGE_PREFIX:-driftwise}/frontend:${DRIFTWISE_IMAGE_TAG:-local}
     build:
       context: .
-      dockerfile: docker/Dockerfile.dashboard
+      dockerfile: docker/frontend.Dockerfile
+      args:
+        BUILD_MODE: production
+    restart: unless-stopped
+    environment:
+      DRIFTWISE_API_UPSTREAM: api:8000
+      DRIFTWISE_MAX_UPLOAD_SIZE: ${DRIFTWISE_MAX_UPLOAD_SIZE:-100m}
     ports:
-      - "8501:8501"
-    volumes:
-      - ./reports:/app/reports
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_WEB_PORT:-3000}:8080"
+    depends_on:
+      api:
+        condition: service_started
+    logging: *default-logging
 
+  # --------------------------------------------------------------------------
+  # Demo profile: `docker compose --profile demo up -d`
+  # --------------------------------------------------------------------------
+  seed:
+    <<: *backend
+    profiles: ["demo"]
+    restart: "no"
+    command: ["seed", "--demo"]
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
 
+  simulator:
+    <<: *backend
+    profiles: ["demo"]
+    restart: unless-stopped
+    # Low, steady synthetic traffic against the demo model. Extra CLI flags
+    # (rate, drift, ...) can be appended with DRIFTWISE_SIMULATOR_ARGS.
+    command: simulate ${DRIFTWISE_SIMULATOR_MODEL:-iris-classifier} --forever ${DRIFTWISE_SIMULATOR_ARGS:-}
+    environment:
+      <<: *backend-env
+      DRIFTWISE_API_URL: http://api:8000
+    healthcheck:
+      disable: true
+    depends_on:
+      seed:
+        condition: service_completed_successfully
 
-
+volumes:
+  pgdata:
+  minio-data:
+  driftwise-data:
