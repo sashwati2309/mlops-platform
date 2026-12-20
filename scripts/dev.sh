@@ -86,14 +86,15 @@ env_value() {
 }
 
 print_urls() {
-  local web api mlflow minio
+  local web api mlflow objectstore
   web="$(env_value DRIFTWISE_WEB_PORT 3000)"; api="$(env_value DRIFTWISE_API_PORT 8000)"
-  mlflow="$(env_value DRIFTWISE_MLFLOW_PORT 5000)"; minio="$(env_value DRIFTWISE_MINIO_CONSOLE_PORT 9001)"
+  mlflow="$(env_value DRIFTWISE_MLFLOW_PORT 5000)"; objectstore="$(env_value DRIFTWISE_OBJECT_STORE_CONSOLE_PORT 9001)"
+  objectstore="$(env_value DRIFTWISE_OBJECT_STORE_CONSOLE_URL "http://localhost:${objectstore}/rustfs/console/")"
   echo
   echo "  ${BOLD}Console${RESET}      http://localhost:${web}"
   echo "  ${BOLD}API docs${RESET}     http://localhost:${api}/api/docs"
   echo "  ${BOLD}MLflow${RESET}       http://localhost:${mlflow}"
-  echo "  ${BOLD}MinIO${RESET}        http://localhost:${minio}"
+  echo "  ${BOLD}Storage${RESET}      ${objectstore}"
   echo "  ${BOLD}Sign in${RESET}      $(env_value DRIFTWISE_ADMIN_EMAIL admin@driftwise.dev) / $(env_value DRIFTWISE_ADMIN_PASSWORD driftwise)"
   echo
 }

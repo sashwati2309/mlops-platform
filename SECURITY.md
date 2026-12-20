@@ -73,10 +73,10 @@ what the operator is responsible for; the architecture guide has the details.
 * Set `DRIFTWISE_ENVIRONMENT=production` — the backend then refuses to start without an explicit
   `DRIFTWISE_SECRET_KEY` and `DRIFTWISE_ADMIN_PASSWORD`.
 * Generate a strong `DRIFTWISE_SECRET_KEY` and change `DRIFTWISE_ADMIN_PASSWORD`,
-  `POSTGRES_PASSWORD` and `MINIO_ROOT_PASSWORD` **before the first start**.
+  `POSTGRES_PASSWORD` and `DRIFTWISE_OBJECT_STORE_SECRET_KEY` **before the first start**.
 * Serve the console over **HTTPS** (see `docs/deployment.md`, Caddy overlay included) and keep
   `DRIFTWISE_BIND_ADDRESS=127.0.0.1` so internal services are not exposed.
-* **MLflow and the MinIO console have no Driftwise authentication.** Keep them on private
+* **MLflow and the object storage console (RustFS) have no Driftwise authentication.** Keep them on private
   interfaces (SSH tunnel) or behind an authenticating proxy.
 * Restrict `DRIFTWISE_CORS_ORIGINS` to the front-ends you actually run; never use `*`.
 * Keep `/metrics` on the internal network or block it at the proxy.

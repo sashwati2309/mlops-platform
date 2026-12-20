@@ -94,7 +94,7 @@ flowchart LR
   subgraph State
     PG[(Postgres<br/>app DB + MLflow DB)]
     MLF[MLflow server<br/>tracking + registry]
-    S3[(MinIO<br/>artifacts)]
+    S3[(Object store<br/>RustFS, S3 API)]
   end
   UI -- /api/v1 --> API
   SDK -- X-API-Key --> API
@@ -113,8 +113,8 @@ flowchart LR
 | `worker` | same image | — | `driftwise worker` |
 | `mlflow` | `docker/mlflow.Dockerfile` | 5000 | MLflow 3.x server, Postgres backend, S3 artifacts |
 | `postgres` | `postgres:16-alpine` | internal | Databases `driftwise` and `mlflow` |
-| `minio` | `minio/minio` | 9000 / 9001 | Bucket created by `minio-init` |
-| `minio-init` | `minio/mc` | — | Creates `mlflow-artifacts` bucket, then exits |
+| `objectstore` | `rustfs/rustfs` (pinned; any S3-compatible image via `DRIFTWISE_OBJECT_STORE_IMAGE`) | 9000 / 9001 | S3 API / web console; bucket created by `objectstore-init` |
+| `objectstore-init` | `docker/mlflow.Dockerfile` (boto3) | — | Creates `mlflow-artifacts` bucket, then exits |
 | `seed` (profile `demo`) | backend image | — | `driftwise seed --demo` |
 | `simulator` (profile `demo`) | backend image | — | `driftwise simulate --forever` |
 
@@ -138,7 +138,7 @@ All env vars use prefix `DRIFTWISE_`. Defaults target local dev.
 | `MLFLOW_REGISTRY_URI` | = tracking URI | |
 | `MLFLOW_ARTIFACT_ROOT` | `./.driftwise/mlartifacts` | Used only when tracking URI is a local sqlite/file store |
 | `MLFLOW_UI_URL` | `http://localhost:5000` | Link shown in UI |
-| `MINIO_CONSOLE_URL` | `http://localhost:9001` | Link shown in UI |
+| `OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | Link shown in UI (deprecated alias: `MINIO_CONSOLE_URL`) |
 | `DATA_DIR` | `./.driftwise/data` | Uploaded datasets, reference CSVs |
 | `SECRET_KEY` | random per process in dev; **required** in production | JWT signing |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | |
@@ -419,7 +419,7 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 |---|---|---|
 | GET | `/readyz` (public) | → 200/503 `{status, components}` |
 | GET | `/metrics` (public) | Prometheus text: request counts/latency, predictions_total, prediction_latency, drift_share gauge, jobs |
-| GET | `/api/v1/system/info` (public) | `{app_name, version, environment, demo_mode, mlflow_ui_url, minio_console_url}` |
+| GET | `/api/v1/system/info` (public) | `{app_name, version, environment, demo_mode, mlflow_ui_url, object_store_console_url}` |
 | GET | `/api/v1/system/health` (any) | `{status:"healthy"|"degraded"|"down", version, uptime_s, components:{database,mlflow,worker}:{status:"up"|"down", latency_ms, detail}}` |
 
 ### 7.3 Overview

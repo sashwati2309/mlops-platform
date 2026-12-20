@@ -20,6 +20,9 @@ def test_system_info_is_public(client: Any) -> None:
     assert body["environment"] == "test"
     assert body["demo_mode"] is False
     assert body["version"]
+    assert body["mlflow_ui_url"]
+    assert body["object_store_console_url"]
+    assert "minio_console_url" not in body
 
 
 def test_unknown_route_and_method_use_envelope(client: Any, auth: Any) -> None:

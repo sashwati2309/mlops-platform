@@ -17,6 +17,7 @@ mlruns/
 mlartifacts/
 /mlflow/
 /minio-data/
+/objectstore-data/
 data/production.csv
 reports/drift_report_*.html
 reports/drift_summary.json
