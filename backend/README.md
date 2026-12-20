@@ -159,6 +159,10 @@ implementation details are:
   before the frame is built, non-finite numbers (`1e999`, `Infinity`) are a `422 schema_error`,
   at most 1,000 instances per request. Filters use bound parameters (`LIKE` prefixes escape
   `%`/`_`); there is no string-built SQL.
+* **Model artifacts** — MLflow is an unauthenticated trust boundary, so `load_model` never
+  unpickles: only skops artifacts without bundled code are loaded, with Driftwise's own skops
+  allow-list (the one stored in the artifact is ignored). Anything else is refused
+  (`500 untrusted_model`, reason in the log). See `docs/ml-core.md` §9.
 * **Production guard rails** — with `ENVIRONMENT=production` the process refuses to start unless
   `SECRET_KEY` is at least 32 characters, not repetitive and not a placeholder from an example
   file (such as the compose default), `ADMIN_PASSWORD` is set, not `driftwise` and at least 8
