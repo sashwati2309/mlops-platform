@@ -39,6 +39,34 @@ schema that works identically on SQLite (dev) and Postgres (compose).
 **Next / caveats:** Postgres migration verified with offline SQL here; executed against a real
 Postgres later (see P2-18 entry).
 
+### P2-01, P2-03, P2-04, P2-15 (+ events of P2-13) — App factory, auth, users, API keys, system  (2026-12-20)
+**What:**
+- `driftwise.api.app.create_app(settings=None, *, ctx=None)`: lifespan migrates (`AUTO_MIGRATE`),
+  creates the bootstrap admin and optionally runs the in-process worker; Swagger `/api/docs`,
+  ReDoc `/api/redoc`, OpenAPI `/api/v1/openapi.json` with tag descriptions, both security schemes
+  and documented error responses; CORS; request-id + access-log + Prometheus middleware.
+- Error envelope for domain errors, `HTTPException`, request validation (422 lists `fields` and
+  `errors`), MLflow outages (503 `registry_unavailable`) and unhandled errors (500).
+- `services.security`: bcrypt (SHA-256 pre-hash above 72 bytes), HS256 JWTs (`typ=access`),
+  API keys `dw_` + 32 url-safe chars stored as SHA-256 with an 8-char display prefix.
+- `services.users`: users CRUD with guards (cannot delete/deactivate yourself, cannot demote,
+  deactivate or delete the last active admin), login with `last_login_at`, API keys (owner role,
+  `last_used_at` stamped, revoke), bootstrap admin; `deps.require_role()` (viewer < editor < admin)
+  accepting `Authorization: Bearer` or `X-API-Key`.
+- `services.events` (emit + filtered pagination, prefix filters like `drift.`), `GET /events`.
+- `/healthz`, `/readyz` (DB + MLflow, 503 when down), `/metrics` (HTTP counters/latency, predictions,
+  prediction latency, drift share/dataset drift gauges, jobs by status refreshed from the DB at
+  scrape time so they are right across processes), `/system/info` (public), `/system/health`.
+- `services.context.AppContext`: settings + DB + lazy MLflow `RegistryClient` + serving cache.
+**Why:** The console and machine clients need authenticated, consistently shaped endpoints before
+the model lifecycle endpoints land.
+**Tests / dry run:** see commit body (auth flows, error envelopes, RBAC matrix, guards, API-key
+lifecycle incl. owner role and revocation, CORS preflight, OpenAPI security schemes, metrics
+labels use route templates).
+**Docs updated:** this file.
+**Next / caveats:** Metric route labels are rebuilt from path params because FastAPI 0.16x keeps
+included routes un-prefixed in `scope["route"]`.
+
 ## Spec deviations
 - **Alembic location:** the migration environment lives in `backend/src/driftwise/db/alembic/`
   (not `backend/alembic/`) so migrations ship inside the wheel/container image and run via

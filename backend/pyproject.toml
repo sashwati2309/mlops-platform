@@ -92,7 +92,7 @@ markers = [
   "integration: slower tests that touch MLflow, the database or the full app",
 ]
 filterwarnings = [
-  "ignore:Using `httpx` with `starlette.testclient` is deprecated:DeprecationWarning",
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
   "ignore::DeprecationWarning:mlflow.*",
   "ignore::FutureWarning:mlflow.*",
 ]
