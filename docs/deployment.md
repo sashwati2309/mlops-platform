@@ -64,6 +64,20 @@ while training), simulator 230 MB, MLflow ≈ 700 MB (main process plus `MLFLOW_
 2, at ≈ 230 MB each), Postgres 100 MB, RustFS 40–100 MB,
 web 10 MB. Disk grows with prediction logs (Postgres) and model artifacts (object store).
 
+### Reference numbers
+
+Measured on a 4-vCPU / 15 GB Linux host (Docker Engine 29.10, Compose 5.8) with `make demo`:
+
+| Measurement | Result |
+|---|---|
+| Image build, all images, warm layer cache | ≈ 65–80 s |
+| Cold start to all services healthy, including the demo seed (`make demo` after `make clean`) | 63 s |
+| Demo seed (2 models, 16 days of history, ≈ 10,000 predictions, 6 trainings) | 24–29 s |
+| Restart with existing data (`make down`, `make up`) | 28 s |
+| Single-row prediction through nginx, 100 sequential requests (p50 / p95) | 31 ms / 42 ms |
+| — of which model serving inside the API (`latency_ms`, p50 / p95) | 13 ms / 18 ms |
+| Images (uncompressed): backend / mlflow / frontend / RustFS / Postgres | 1.45 GB / 1.39 GB / 108 MB / 1.1 GB / 435 MB |
+
 ## Single VM with Docker Compose
 
 Any Linux server with Docker Engine 24+ and the Compose plugin v2.24+ works (Ubuntu 24.04 LTS
