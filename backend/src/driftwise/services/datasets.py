@@ -88,12 +88,12 @@ def read_frame(ctx: AppContext, dataset: Dataset) -> pd.DataFrame:
             f"The file for dataset {dataset.id} is missing from DATA_DIR",
             code="dataset_file_missing",
         )
-    return pd.read_csv(path)
+    return pd.read_csv(path, encoding="utf-8")
 
 
 def preview(ctx: AppContext, dataset: Dataset, n: int = PREVIEW_ROWS) -> list[dict[str, Any]]:
     """First ``n`` rows as JSON-safe records (NaN → null)."""
-    frame = pd.read_csv(dataset_path(ctx, dataset), nrows=n)
+    frame = pd.read_csv(dataset_path(ctx, dataset), nrows=n, encoding="utf-8")
     frame = frame.astype(object).where(pd.notna(frame), None)
     return [
         {str(k): (v.item() if isinstance(v, np.generic) else v) for k, v in row.items()}
@@ -106,7 +106,9 @@ def _write_frame(ctx: AppContext, frame: pd.DataFrame, subdir: str, stem: str) -
     folder.mkdir(parents=True, exist_ok=True)
     stamp = utcnow().strftime("%Y%m%dT%H%M%S")
     path = folder / f"{_safe_stem(stem)}-{stamp}-{uuid.uuid4().hex[:8]}.csv"
-    frame.to_csv(path, index=False)
+    # UTF-8 without BOM and LF line endings, so stored files are byte-identical on every OS
+    # (pandas would otherwise use os.linesep, i.e. CRLF on Windows).
+    frame.to_csv(path, index=False, encoding="utf-8", lineterminator="\n")
     return path
 
 
