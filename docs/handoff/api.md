@@ -8,6 +8,25 @@ codes against SPEC §5.
 Environment for every entry: Python 3.12 venv (`uv`), FastAPI 0.168, SQLAlchemy 2.1, Alembic,
 MLflow 3.18, pydantic 2.14. Commands run from `backend/` with `MLFLOW_DISABLE_AGENT_HINT=1`.
 
+## Status summary (for the coordinator and the next workstreams)
+
+* **Done:** P2-01 … P2-18, API guide + OpenAPI export, legacy `src/` removed.
+* **Run it:** `cd backend && pip install -e ".[dev]" && driftwise dev --demo` → API on :8000,
+  `admin@driftwise.dev` / `driftwise` (plus `editor@…` / `viewer@…` with the same password).
+* **For web:** the contract is SPEC §7 plus the additive fields listed under *Spec deviations*;
+  `docs/api/openapi.json` is the exact schema (kept current by a snapshot test). Demo data:
+  iris is `drifting` with a recovered live-accuracy dip, breast cancer is `warning`.
+* **For infra:** images should run `driftwise api`, `driftwise worker` (scheduler in one worker
+  only), `driftwise seed --demo` and `driftwise simulate MODEL --forever`; migrations run on
+  start-up (Postgres advisory lock makes API + worker safe). Use
+  `postgresql+psycopg://…` URLs (install the `postgres` extra). `/healthz`, `/readyz` (DB + MLflow)
+  and `/metrics` are unauthenticated. CI can run the suite against Postgres with
+  `DRIFTWISE_TEST_POSTGRES_URL`. Legacy `docker/`, `docker-compose.yml`, `requirements.txt`,
+  `data/reference/`, `reports/` and `misc` still reference the removed `src/`.
+* **Known gaps:** 200-tree forest single-row latency ≈ 25 ms p95 server-side on the shared box
+  (target 20 ms); MLflow prints registration lines to stdout; seeded registry versions use a
+  `driftwise.created_at` tag for their backdated creation time (runs show real time).
+
 ---
 
 ### P2-01 (part), P2-02 — Settings, logging, domain errors, database and initial migration  (2026-12-20)
@@ -158,7 +177,8 @@ throw-away Postgres database (plus a migration-parity test that only runs there)
 **Why:** The owner asked for thorough, honest testing; Postgres is the production database.
 **Tests / dry run:**
 - `pytest tests -q --cov=driftwise` → 409 passed, 1 skipped; total coverage 97 % (branch);
-  API/worker/services modules 81–100 % (lowest: `cli.py` 85 %, `services/serving.py` 83 %).
+  96 % excluding `driftwise.core`; lowest modules `services/serving.py` 83 % (raised later by the
+  registry-outage test) and `cli.py` 88 %.
 - `DRIFTWISE_TEST_POSTGRES_URL=postgresql+psycopg://postgres:pw@127.0.0.1:55432/postgres pytest
   tests/unit/api tests/integration` against `postgres:16-alpine` (container `api-pg`, removed
   afterwards) → 190 passed: migrations upgrade/downgrade, autogenerate parity, every endpoint,
@@ -219,8 +239,8 @@ tree still lists `src/` (README rewrite is P5-04).
   running jobs, which SPEC §7.6 mentions) and a `worker_heartbeats` table (worker liveness for
   `/system/health`).
 - **Additional settings:** `AUTO_MIGRATE` (default `true`) and `MAX_UPLOAD_MB` (default `50`).
-- **Additional fields:** `ModelDetail.reference_dataset_id` and `initial_job_id`, `ModelVersion`
-  is returned with `description` ignored by the schema; `Job.cancel_requested`;
+- **Additional fields:** `ModelDetail.reference_dataset_id` and `initial_job_id`;
+  `Job.cancel_requested`; `DriftReportSummary.job_id`;
   `POST /models` accepts an optional `target` for `dataset:<id>`; drift reports and job results
   carry `job_id` / `skipped` / `reason`; train results add `champion_metrics`,
   `champion_metrics_source`, `n_train`, `n_test`, `n_production_rows`, `algorithm`, `trigger`.

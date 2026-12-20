@@ -201,3 +201,21 @@ def test_label_normalisation(env: Env, label: Any) -> None:
         f"{API}/predictions/{pid}/feedback", json={"label": label}, headers=env.auth.editor
     )
     assert r.json()["label"] == "virginica"
+
+
+def test_serving_survives_registry_outage(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cached champion keeps serving when MLflow is down; a cold cache answers 503."""
+    from driftwise.core.registry import RegistryUnavailableError
+
+    assert predict(env, [SETOSA]).status_code == 200  # warm the cache
+
+    def down(*_args: Any, **_kwargs: Any) -> None:
+        raise RegistryUnavailableError("mlflow down")
+
+    monkeypatch.setattr(env.ctx.registry, "get_alias", down)
+    monkeypatch.setattr(env.ctx.settings, "model_cache_ttl_seconds", 0.0)
+    assert predict(env, [SETOSA]).status_code == 200
+    env.ctx.serving.invalidate(env.model)
+    cold = predict(env, [SETOSA])
+    assert cold.status_code == 503
+    assert cold.json()["error"]["code"] == "registry_unavailable"
