@@ -58,6 +58,17 @@ class TestPsi:
         assert psi(ref, np.full(100, 4.0)) > 1.0
         assert psi(ref, np.full(100, 2.0)) > 1.0
 
+    def test_rounded_reference_is_not_a_false_positive(self) -> None:
+        # Measurements recorded at 0.1 resolution have many ties; continuous values from
+        # the same distribution must not look drifted because ties sit on bin edges.
+        # 30 % of the reference sits on a single value (like iris petal_width = 0.2).
+        rng = np.random.default_rng(0)
+        reference = np.concatenate([np.full(300, 0.2), np.round(rng.uniform(1, 2.5, 700), 1)])
+        current = rng.choice(reference, 3000) + rng.normal(0, 0.03, 3000)  # same, jittered
+        assert psi(reference, current) < 0.1  # cuts on tied values would give PSI > 1
+        cuts = drift._quantile_cuts(reference, 10)
+        assert not np.isin(cuts, reference).any()
+
     def test_ignores_non_finite(self) -> None:
         data = _normal()
         noisy = np.concatenate([data, [np.nan, np.inf, -np.inf]])
