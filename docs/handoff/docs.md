@@ -134,3 +134,30 @@ plus documented trade-offs, extensibility points.
 **Next / caveats:** ADR 0005 is titled "Postgres and MinIO"; the architecture page notes that the
 bundled S3 server is now RustFS. The coordinator may want an ADR amendment from the platform
 workstream.
+
+### P5-11 — Testing guide (`docs/testing.md`)  (2026-12-20)
+**What:** Test pyramid, current numbers, how to run backend tests (subsets, coverage, lint,
+Postgres mode with `DRIFTWISE_TEST_POSTGRES_URL` and a throw-away container), notable tests,
+frontend tests, Playwright (mock mode, against a running stack via `E2E_BASE_URL`, in the
+Playwright Docker image, screenshot spec), platform checks and smoke tests, the CI pipeline
+(diagram + failure table), conventions, and the "dry run and test before every commit" rule.
+**Why:** ROADMAP P5-11.
+**Tests / dry run:**
+- `pytest -q --cov=driftwise` (backend/) → **411 passed, 2 skipped** in 255 s; total coverage
+  **97 %** (branch on). Collected: 201 core unit + 52 api unit + 160 integration.
+- `npm ci && npm run test:coverage` (frontend/) → **144 passed** (16 files); statements 88.0 %,
+  branches 78.14 %, functions 83.27 %, lines 89.73 %. A first run made while the backend suite
+  was saturating the CPUs had **1 failure** (`models.test.tsx` "create model" navigation
+  `waitFor` timeout); the immediate re-run on an idle machine passed 144/144 — a load-sensitive
+  timing test, reported to the coordinator.
+- Thresholds read from `vite.config.ts` (70/70/65/60) and CONTRIBUTING (backend ≥ 85 %). No
+  `fail_under` is configured for the backend; the guide does not claim one.
+- `pytest -m integration` selects only two marked modules, so the guide uses
+  `pytest tests/integration` for the integration subset.
+- Playwright config read (`playwright.config.ts`: chromium 1440×900 + Pixel 7, `dev:mock`
+  web server, `E2E_BASE_URL`); browsers cannot be downloaded here, so e2e was not executed.
+- Mermaid and link checks → pass / 0 broken.
+**Docs updated:** `docs/testing.md`.
+**Next / caveats:** The Playwright Docker command uses `mcr.microsoft.com/playwright:v1.66.1-noble`
+to match `@playwright/test` 1.66.1; if the e2e workstream adds its own script for this, link it.
+Update the e2e row once the e2e workstream's suite lands.
