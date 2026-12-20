@@ -65,3 +65,33 @@ a command cheat sheet.
   `backend/.venv/bin/driftwise seed --demo` from the repository root.
 - Double-check after the platform merge: object-store variable names, the RustFS console URL and
   credentials, and the `objectstore-init` re-run command.
+
+### P5-06 — User guide (`docs/user-guide.md`)  (2026-12-20)
+**What:** "Your first closed loop in 10 minutes" tutorial on the demo data (overview → drift
+report → playground prediction + feedback → simulate drifted traffic → drift check → retrain job
+and gate decision → versions/compare → activity/rollback, plus the CLI equivalent and the
+cooldown caveat), concepts, roles, navigation and ⌘K, and every screen: overview, models and
+create-model, model detail tabs, training (algorithms and hyperparameter sliders, feedback, the
+70 % production cap), version detail, compare, the promotion gate with its five decision codes,
+manual promote and rollback, serving (playground, curl and Python with API keys), feedback,
+monitoring and drift statistics in plain words, drift reports, policies (every setting with its
+default, safeguards, threshold advice), jobs and logs, experiments and runs, datasets (upload,
+profile, set reference), activity, settings, keyboard shortcuts. Screenshots use theme-aware
+`<picture>` elements (dark/light follow the reader's GitHub theme).
+**Why:** ROADMAP P5-06.
+**Tests / dry run:**
+- UI labels, defaults and ranges taken from the code (`frontend/src/pages/**`,
+  `components/jobs/launch-job-dialog.tsx`, `pages/models/tabs/policy-tab.tsx`, `db/models.py`,
+  `services/policies.py`, `services/monitoring.py`, `services/seed.py`).
+- Tutorial CLI loop executed in the dev-mode directory: `driftwise simulate iris-classifier --n 400
+  --drift 0.8 --features petal_length,petal_width` → `driftwise drift iris-classifier
+  --window-hours 1` → `dataset_drift=true`, `retrain_job_id=null` (cooldown — a drift retrain had
+  succeeded in the window) → `driftwise worker --once --no-scheduler` → 0 jobs →
+  `driftwise train iris-classifier` → `beats_champion` 0.9375 vs 0.925 on the same hold-out, 228
+  production rows, promoted. The guide now explains the cooldown and the `train` fallback.
+- API examples (predict with API key, feedback) run against the dev server (see P5-05).
+- Link and anchor check → 0 broken.
+**Docs updated:** `docs/user-guide.md`.
+**Next / caveats:** Screenshots come from the console's mock data (three models incl. a wine
+classifier); the guide says so. `backend/README.md`'s "typical loop" can hit the same cooldown
+(owned by the api workstream — worth a one-line note there).
