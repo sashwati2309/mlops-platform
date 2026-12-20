@@ -12,6 +12,7 @@ import itertools
 import os
 import uuid
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,9 @@ os.environ.setdefault("GIT_PYTHON_REFRESH", "quiet")
 
 from driftwise.config import Settings
 
+#: Set to a Postgres server URL (e.g. ``postgresql+psycopg://postgres:pw@localhost:5432/postgres``)
+#: to run the suite against Postgres: every test then gets its own throw-away database.
+POSTGRES_URL = os.environ.get("DRIFTWISE_TEST_POSTGRES_URL")
 ADMIN_EMAIL = "admin@driftwise.dev"
 PASSWORD = "driftwise-test"
 _counter = itertools.count(1)
@@ -42,6 +46,27 @@ def mlflow_store(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
         "tracking_uri": f"sqlite:///{(root / 'mlflow.db').as_posix()}",
         "artifact_root": str(root / "artifacts"),
     }
+
+
+@contextmanager
+def app_database(tmp_path: Path) -> Iterator[str]:
+    """A fresh application database URL: a SQLite file, or a new Postgres database."""
+    if not POSTGRES_URL:
+        yield f"sqlite:///{(tmp_path / 'app.db').as_posix()}"
+        return
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    name = f"dw_test_{uuid.uuid4().hex[:12]}"
+    admin = create_engine(POSTGRES_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    try:
+        yield make_url(POSTGRES_URL).set(database=name).render_as_string(hide_password=False)
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
 
 
 def make_settings(tmp_path: Path, mlflow_store: dict[str, str], **overrides: Any) -> Settings:
@@ -67,8 +92,9 @@ def make_settings(tmp_path: Path, mlflow_store: dict[str, str], **overrides: Any
 
 
 @pytest.fixture
-def settings(tmp_path: Path, mlflow_store: dict[str, str]) -> Settings:
-    return make_settings(tmp_path, mlflow_store)
+def settings(tmp_path: Path, mlflow_store: dict[str, str]) -> Iterator[Settings]:
+    with app_database(tmp_path) as url:
+        yield make_settings(tmp_path, mlflow_store, database_url=url)
 
 
 @pytest.fixture
@@ -209,16 +235,23 @@ def create_trained_model(
 
 @pytest.fixture(scope="module")
 def env(tmp_path_factory: pytest.TempPathFactory, mlflow_store: dict[str, str]) -> Iterator[Env]:
-    from fastapi.testclient import TestClient
-
-    from driftwise.api.app import create_app
     from driftwise.services import security
     from driftwise.services.context import AppContext
 
     original_rounds = security.BCRYPT_ROUNDS
     security.BCRYPT_ROUNDS = 4
     tmp = tmp_path_factory.mktemp("env")
-    context = AppContext(make_settings(tmp, mlflow_store))
+    with app_database(tmp) as url:
+        context = AppContext(make_settings(tmp, mlflow_store, database_url=url))
+        yield from _env(context)
+    security.BCRYPT_ROUNDS = original_rounds
+
+
+def _env(context: Any) -> Iterator[Env]:
+    from fastapi.testclient import TestClient
+
+    from driftwise.api.app import create_app
+
     with TestClient(create_app(ctx=context)) as test_client:
         auth = Auth(test_client, context)
         holder = Env(context, test_client, auth, "")
@@ -227,4 +260,3 @@ def env(tmp_path_factory: pytest.TempPathFactory, mlflow_store: dict[str, str]) 
         )
         yield holder
     context.close()
-    security.BCRYPT_ROUNDS = original_rounds

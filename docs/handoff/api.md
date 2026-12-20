@@ -147,6 +147,27 @@ Ctrl-C); seed test asserts the story (statuses, triggers, dip in accuracy, idemp
 **Next / caveats:** MLflow cannot backdate registry versions, so seeded versions carry a
 `driftwise.created_at` tag that the API prefers for `created_at`; runs show their real time.
 
+### P2-18 — Backend test suite, coverage and Postgres verification  (2026-12-20)
+**What:** Unit tests (`tests/unit/api`: settings, logging, DB/migrations, security, users, policies,
+events, job queue) and integration tests (`tests/integration`: auth, system, health, RBAC matrix
+over 40 endpoints, models, serving, datasets, monitoring, jobs, worker, closed loop, CLI, seed).
+Fixtures: fresh SQLite app DB + `DATA_DIR` per test, session-wide MLflow store with unique model
+names, module-scoped app with a trained model for read-heavy modules, role-based auth helpers,
+synchronous job draining. Setting `DRIFTWISE_TEST_POSTGRES_URL` runs every test against its own
+throw-away Postgres database (plus a migration-parity test that only runs there).
+**Why:** The owner asked for thorough, honest testing; Postgres is the production database.
+**Tests / dry run:**
+- `pytest tests -q --cov=driftwise` → 409 passed, 1 skipped; total coverage 97 % (branch);
+  API/worker/services modules 81–100 % (lowest: `cli.py` 85 %, `services/serving.py` 83 %).
+- `DRIFTWISE_TEST_POSTGRES_URL=postgresql+psycopg://postgres:pw@127.0.0.1:55432/postgres pytest
+  tests/unit/api tests/integration` against `postgres:16-alpine` (container `api-pg`, removed
+  afterwards) → 190 passed: migrations upgrade/downgrade, autogenerate parity, every endpoint,
+  aggregations, the claim race and the closed loop all work on Postgres.
+- Runtime: ~1.5 min without coverage, ~3–3.5 min with branch coverage on the shared 4-CPU box.
+**Docs updated:** `backend/README.md` (running the tests).
+**Next / caveats:** Branch coverage on Python 3.12 cannot use `sys.monitoring`, which roughly
+doubles the runtime; CI may prefer `--cov` without branch data if speed matters.
+
 ## Spec deviations
 - **Alembic location:** the migration environment lives in `backend/src/driftwise/db/alembic/`
   (not `backend/alembic/`) so migrations ship inside the wheel/container image and run via

@@ -12,6 +12,7 @@ from driftwise.db import migrate
 from driftwise.db.base import Base, UTCDateTime
 from driftwise.db.models import Event, User
 from driftwise.db.session import Database
+from tests.conftest import POSTGRES_URL, app_database
 
 
 @pytest.fixture
@@ -116,3 +117,21 @@ def test_ping_and_dialect(db: Database) -> None:
     with db.engine.connect() as conn:
         assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
         assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+
+
+@pytest.mark.skipif(not POSTGRES_URL, reason="set DRIFTWISE_TEST_POSTGRES_URL to run")
+def test_postgres_upgrade_and_model_parity(tmp_path: Path) -> None:
+    from alembic.autogenerate import compare_metadata
+    from alembic.runtime.migration import MigrationContext
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine)
+            migrate.upgrade(database.engine)
+            assert set(inspect(database.engine).get_table_names()) >= EXPECTED_TABLES
+            with database.engine.connect() as conn:
+                assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+            migrate.downgrade(database.engine, "base")
+        finally:
+            database.dispose()
