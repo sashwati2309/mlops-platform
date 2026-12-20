@@ -84,7 +84,9 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
    under `qk.me`.
 2. `RequireAuth` guards the shell; unauthenticated users go to `/login?next=<path>`. `next` is
    validated to be an app-relative path (no open redirects).
-3. Any 401 calls the handler registered by `AuthProvider`, which clears the session and redirects.
+3. Any 401 calls the handler registered by `AuthProvider`, which marks the session as expired and
+   clears it. `RequireAuth` then routes to `/login?next=<path>&expired=1` inside the SPA (no full page
+   reload), and the login page shows a "session expired" notice.
 4. Role-aware UI: `useAuth().can("promote")`, or wrap a control in
    `<PermissionGate capability="promote">`. Denied controls stay visible and focusable, are marked
    `aria-disabled`, swallow activation and explain the missing role in a tooltip.

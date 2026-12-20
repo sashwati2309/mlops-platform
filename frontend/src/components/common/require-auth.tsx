@@ -1,6 +1,5 @@
 import { Navigate, useLocation } from "react-router";
 import { LogoMark } from "@/components/common/logo";
-import { tokenStore } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth";
 
 export function FullPageLoader({ label = "Loading Driftwise…" }: { label?: string }) {
@@ -17,18 +16,16 @@ export function FullPageLoader({ label = "Loading Driftwise…" }: { label?: str
 }
 
 export function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, sessionExpired } = useAuth();
   const location = useLocation();
   if (isLoading) return <FullPageLoader />;
   if (!user) {
     const next = location.pathname + location.search;
-    const expired = tokenStore.get() ? "&expired=1" : "";
-    return (
-      <Navigate
-        to={`/login${next !== "/" ? `?next=${encodeURIComponent(next)}${expired}` : ""}`}
-        replace
-      />
-    );
+    const query = new URLSearchParams();
+    if (next !== "/") query.set("next", next);
+    if (sessionExpired) query.set("expired", "1");
+    const search = query.toString();
+    return <Navigate to={`/login${search ? `?${search}` : ""}`} replace />;
   }
   return <>{children}</>;
 }

@@ -1,5 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { setUnauthorizedHandler, tokenStore } from "./api/client";
 import { api } from "./api/endpoints";
 import { qk } from "./api/hooks";
@@ -10,6 +18,8 @@ interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
+  /** True after the API rejected a token that used to work (expired or revoked). */
+  sessionExpired: boolean;
   login: (credentials: LoginRequest) => Promise<User>;
   logout: () => void;
   can: (capability: Capability) => boolean;
@@ -20,6 +30,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const hasToken = !!tokenStore.get();
+  const [sessionExpired, setSessionExpired] = useState(false);
 
   const me = useQuery({
     queryKey: qk.me,
@@ -36,15 +47,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [qc]);
 
   useEffect(() => {
+    // A 401 from any request means the token is no longer valid. Dropping the
+    // session re-renders <RequireAuth>, which routes to /login?next=…&expired=1
+    // inside the SPA (no full reload, no lost client state such as theme).
     setUnauthorizedHandler(() => {
-      const wasLoggedIn = !!tokenStore.get();
+      if (!tokenStore.get()) return;
+      setSessionExpired(true);
       logout();
-      if (wasLoggedIn && !window.location.pathname.endsWith("/login")) {
-        const next = encodeURIComponent(window.location.pathname + window.location.search);
-        window.location.assign(
-          `${import.meta.env.BASE_URL.replace(/\/$/, "")}/login?next=${next}&expired=1`,
-        );
-      }
     });
     return () => setUnauthorizedHandler(null);
   }, [logout]);
@@ -53,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (credentials: LoginRequest) => {
       const res = await api.login(credentials);
       tokenStore.set(res.access_token);
+      setSessionExpired(false);
       qc.setQueryData(qk.me, res.user);
       return res.user;
     },
@@ -65,11 +75,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       isLoading: hasToken && me.isPending,
       isAuthenticated: !!user,
+      sessionExpired,
       login,
       logout,
       can: (capability) => can(user?.role, capability),
     }),
-    [user, hasToken, me.isPending, login, logout],
+    [user, hasToken, me.isPending, sessionExpired, login, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
