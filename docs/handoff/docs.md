@@ -161,3 +161,14 @@ Playwright Docker image, screenshot spec), platform checks and smoke tests, the 
 **Next / caveats:** The Playwright Docker command uses `mcr.microsoft.com/playwright:v1.66.1-noble`
 to match `@playwright/test` 1.66.1; if the e2e workstream adds its own script for this, link it.
 Update the e2e row once the e2e workstream's suite lands.
+
+### Docs index and glossary (`docs/README.md`, `docs/glossary.md`)  (2026-12-20)
+**What:** A Diátaxis-organised index linking every document (tutorials, how-to, reference,
+explanation, history/planning, showcase, images) and a glossary of 43 terms with stable
+`<a id>` anchors (champion, challenger, previous, PSI, KS, JS, drift share, dataset drift,
+reference data, feedback, cooldown, promotion gate, …).
+**Why:** ROADMAP Phase 5 (docs discoverability).
+**Tests / dry run:** Link and anchor check → 0 broken; every file in `docs/` is reachable from the
+index (checked by listing `docs/**/*.md` against the index links).
+**Docs updated:** `docs/README.md`, `docs/glossary.md`.
+**Next / caveats:** `docs/commercial/` (Phase 7) is not linked yet because it does not exist.
