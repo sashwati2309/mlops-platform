@@ -57,19 +57,56 @@ def test_production_requires_secrets() -> None:
     with pytest.raises(ConfigurationError, match="DRIFTWISE_SECRET_KEY and DRIFTWISE_ADMIN"):
         make(environment="production")
     with pytest.raises(ConfigurationError, match="ADMIN_PASSWORD"):
-        make(environment="production", secret_key="x" * 40)
+        make(environment="production", secret_key=STRONG_KEY)
 
 
 def test_production_rejects_dev_password() -> None:
     with pytest.raises(ConfigurationError, match="development default"):
-        make(environment="production", secret_key="x" * 40, admin_password=DEV_ADMIN_PASSWORD)
+        make(environment="production", secret_key=STRONG_KEY, admin_password=DEV_ADMIN_PASSWORD)
+
+
+STRONG_KEY = "q3VhQ8w-Z0pX_7mLr2TzN9bKcYf4Ej1uGsHd6oWa"
 
 
 def test_production_with_secrets_is_accepted() -> None:
-    s = make(environment="production", secret_key="s" * 40, admin_password="a-strong-one")
+    s = make(environment="production", secret_key=STRONG_KEY, admin_password="a-strong-one")
     assert s.is_production
-    assert s.jwt_secret == "s" * 40
+    assert s.jwt_secret == STRONG_KEY
     assert s.bootstrap_password == "a-strong-one"
+
+
+@pytest.mark.parametrize(
+    ("secret", "reason"),
+    [
+        ("tooShort-9f8e7d6c5b4a", "at least 32"),
+        ("s" * 40, "too repetitive"),
+        ("dev-only-insecure-secret-key-change-me-0123456789abcdef", "placeholder"),
+        ("please-CHANGEME-0123456789abcdefghijklmnop", "placeholder"),
+    ],
+)
+def test_production_rejects_weak_secret_keys(secret: str, reason: str) -> None:
+    with pytest.raises(ConfigurationError, match=reason):
+        make(environment="production", secret_key=secret, admin_password="a-strong-one")
+
+
+def test_weak_secret_keys_are_fine_outside_production() -> None:
+    assert make(secret_key="short").jwt_secret == "short"
+
+
+def test_production_rejects_short_admin_password() -> None:
+    with pytest.raises(ConfigurationError, match="at least 8"):
+        make(environment="production", secret_key=STRONG_KEY, admin_password="short")
+
+
+@pytest.mark.parametrize("origins", ["*", "https://app.example,*"])
+def test_production_rejects_wildcard_cors(origins: str) -> None:
+    with pytest.raises(ConfigurationError, match="CORS"):
+        make(
+            environment="production",
+            secret_key=STRONG_KEY,
+            admin_password="a-strong-one",
+            cors_origins=origins,
+        )
 
 
 def test_ensure_local_dirs(tmp_path: Path) -> None:

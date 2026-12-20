@@ -105,6 +105,7 @@ development.
 | `LOG_LEVEL` | `INFO` | Log level |
 | `LOG_JSON` | `false` | One JSON object per log line (containers) |
 | `MAX_UPLOAD_MB` | `50` | Largest accepted CSV upload |
+| `MAX_REQUEST_MB` | `10` | Largest accepted request body for every other endpoint (`413` above it) |
 | `LOGIN_MAX_ATTEMPTS` | `5` | Failed logins per e-mail + client IP within the window before `429` (`0` disables) |
 | `LOGIN_WINDOW_SECONDS` | `300` | Sliding window and lock-out length for failed logins |
 
@@ -143,6 +144,24 @@ implementation details are:
   within `LOGIN_WINDOW_SECONDS`, `POST /auth/login` answers `429 rate_limited` with `Retry-After`
   (a success resets the count). The limiter is in-memory and per process; behind a reverse proxy
   set uvicorn's `FORWARDED_ALLOW_IPS` to the proxy address so the real client IP is used.
+
+* **HTTP layer** — request bodies are limited while they stream (`MAX_REQUEST_MB`, uploads
+  `MAX_UPLOAD_MB` + 1 MB of multipart framing) and refused with `413 payload_too_large` before
+  anything is buffered or spooled to disk. Every response carries `nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a deny-all CSP (the docs pages get
+  one that lets Swagger UI/ReDoc render); `/api/v1` responses are `Cache-Control: no-store`.
+  CORS allows only `CORS_ORIGINS`, without credentials (tokens travel in headers, never cookies).
+  Client `X-Request-ID` values are echoed only when they match `[A-Za-z0-9._:-]{1,64}`, and text
+  logs escape line breaks in messages, so user input cannot forge log lines.
+* **Production guard rails** — with `ENVIRONMENT=production` the process refuses to start unless
+  `SECRET_KEY` is at least 32 characters, not repetitive and not a placeholder from an example
+  file (such as the compose default), `ADMIN_PASSWORD` is set, not `driftwise` and at least 8
+  characters, and `CORS_ORIGINS` does not contain `*`. Unhandled errors always answer a generic
+  `500 internal_error` (the traceback goes to the log only).
+* **Unauthenticated endpoints** — `/healthz`, `/readyz`, `/metrics`, `/api/v1/system/info`,
+  `POST /api/v1/auth/login` and the API docs. `/metrics` exposes model names, request counts and
+  latencies but no payloads or credentials; keep it on the internal network (the web container
+  does not proxy it).
 
 ## Database migrations
 
