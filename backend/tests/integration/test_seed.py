@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import time
+from datetime import timedelta
 from typing import Any
 
+import pytest
+from sqlalchemy import select
+
+from driftwise.db.base import utcnow
+from driftwise.db.models import Job, Policy
 from driftwise.services import seed
+from driftwise.worker import scheduler
 
 API = "/api/v1"
 
@@ -69,6 +76,13 @@ def test_seed_demo_is_rich_and_idempotent(client: Any, auth: Any, ctx: Any) -> N
     assert overview["kpis"]["models"] == 2
     assert overview["kpis"]["drift_alerts_7d"] >= 1
 
+    with ctx.db.session() as db:
+        seeded_policies = db.scalars(select(Policy)).all()
+        assert {pol.model_name for pol in seeded_policies} == set(stats)
+        # Scheduling resumes after seeding, with the back-dated "last updated" time kept.
+        assert all(pol.enabled for pol in seeded_policies)
+        assert all(pol.updated_at < utcnow() - timedelta(days=10) for pol in seeded_policies)
+
     again = seed.seed_demo(ctx)
     assert again["models"] == []
     assert sorted(again["skipped"]) == ["breast-cancer-screening", "iris-classifier"]
@@ -106,3 +120,32 @@ def _wrapped(fn: Any, models: Any) -> Any:
         return fn(ctx, models=models, **kw)
 
     return call
+
+
+def test_scheduler_waits_until_a_model_is_seeded(ctx: Any, monkeypatch: Any) -> None:
+    """The worker must not queue a real drift check while the history is being written."""
+    spec = seed.DemoModel(
+        name="tiny-wine",
+        display_name="Tiny wine",
+        description="",
+        dataset="wine",
+        trainings=(seed.Training(1, 9, "logistic_regression"),),
+        daily_traffic=150,
+        policy={"min_samples": 20},
+    )
+    queued_mid_seed: list[int] = []
+
+    def tick_then_fail(*_args: Any, **_kwargs: Any) -> None:
+        with ctx.db.session() as db:
+            queued_mid_seed.extend(scheduler.tick(db))
+        raise RuntimeError("seed interrupted")
+
+    monkeypatch.setattr(seed.dataset_service, "load_reference", tick_then_fail)
+    with pytest.raises(RuntimeError, match="seed interrupted"):
+        seed.seed_demo(ctx, models=(spec,))
+    assert queued_mid_seed == []
+    with ctx.db.session() as db:
+        policy = db.scalar(select(Policy).where(Policy.model_name == "tiny-wine"))
+        assert policy is not None
+        assert policy.enabled  # resumed even though seeding failed
+        assert db.scalars(select(Job).where(Job.model_name == "tiny-wine")).all() == []
