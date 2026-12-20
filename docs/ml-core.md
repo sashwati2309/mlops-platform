@@ -16,6 +16,8 @@ frame = build_training_frame(df, feedback=None, schema=schema)
 |---|---|
 | [`schema.py`](../backend/src/driftwise/core/schema.py) | `DatasetSchema`, `FeatureSpec`, validation and label encoding |
 | [`datasets.py`](../backend/src/driftwise/core/datasets.py) | Built-in datasets, splitting, profiling, the closed-loop training frame |
+| [`training.py`](../backend/src/driftwise/core/training.py) | Deterministic scikit-learn pipelines (`train`, `TrainConfig`, `TrainResult`) |
+| [`evaluation.py`](../backend/src/driftwise/core/evaluation.py) | Metrics, confusion matrix, feature importance, probability alignment |
 
 The contract for every public function lives in [SPEC §5](design/SPEC.md#5-ml-core-contract-driftwisecore).
 This page explains the concepts and the maths behind them.
@@ -106,3 +108,55 @@ $$
 `P_max`, the **newest** rows are kept. The returned frame has a `_source` column with the
 value `reference` or `production`, which training uses to report how many production rows
 a model learned from.
+
+## 5. Training
+
+`train(df, schema, TrainConfig(algorithm, hyperparams, test_size=0.2, seed=42))`:
+
+1. validates the frame against the schema (the `_source` column is kept aside, never used
+   as a feature), drops rows with missing feature values;
+2. makes a stratified train/test split with `seed`;
+3. builds and fits a scikit-learn `Pipeline`;
+4. evaluates on the held-out split and returns a `TrainResult` with the fitted model,
+   metrics, flat params (algorithm, resolved hyperparameters, seed, data sizes), the
+   confusion matrix, class names, normalised feature importance, `n_train`, `n_test`,
+   `n_production_rows` (production rows in the *training* split) and both splits.
+
+The same `seed` always produces the same split, model, metrics and probabilities.
+
+| Algorithm | Estimator | Pipeline | Defaults |
+|---|---|---|---|
+| `random_forest` | `RandomForestClassifier` | model | 200 trees, `max_features="sqrt"`, unlimited depth |
+| `gradient_boosting` | `GradientBoostingClassifier` | model | 150 stages, learning rate 0.1, depth 3 |
+| `logistic_regression` | `LogisticRegression` | `StandardScaler` → model | `max_iter=1000`, unit regularisation |
+
+Hyperparameters are merged over `DEFAULT_HYPERPARAMS`; unknown names raise `ValueError`
+listing them, so typos never silently fall back to defaults. Tree models are scale
+invariant and get no scaler. scikit-learn 1.10 replaced logistic regression's `C` with
+`alpha = 1 / C`; Driftwise accepts either name on every supported version.
+
+## 6. Evaluation
+
+`evaluate(model, df, schema)` returns:
+
+| Metric | Direction | Definition |
+|---|---|---|
+| `accuracy` | higher | share of correct predictions |
+| `precision_macro`, `recall_macro`, `f1_macro` | higher | unweighted mean over classes present in labels or predictions |
+| `log_loss` | **lower** | $-\frac{1}{N}\sum_i \log p_{i,y_i}$ over all schema classes |
+| `roc_auc_ovr` | higher | one-vs-rest ROC AUC averaged over classes present in the labels |
+
+`METRIC_DIRECTIONS` records the direction of each metric for the promotion gate and UI.
+
+Production windows are messy, so evaluation is defensive:
+
+* probabilities are expanded to *all* schema classes with `predict_proba_full`, even when
+  a model was trained on a subset (missing classes get probability 0);
+* `roc_auc_ovr` is computed over the classes present in the window (probabilities are
+  renormalised over them) and omitted when only one class is present;
+* models without `predict_proba` still get the four label-based metrics.
+
+`compute_confusion_matrix` always returns an `n_classes x n_classes` matrix (rows = true,
+columns = predicted). `feature_importance` uses `feature_importances_` for tree ensembles
+and the mean absolute coefficient across classes for logistic regression (meaningful
+because inputs are standardised), normalised to sum to 1 and sorted descending.
