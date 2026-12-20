@@ -99,9 +99,12 @@ SCHEMA_ARTIFACT = "schema.json"
 DATASET_ARTIFACT = "dataset.json"
 MODEL_ARTIFACT_NAME = "model"
 
-#: skops types that a Driftwise-trained tree model contains. The model is created in
-#: this process, so these are trusted by construction (see ``docs/ml-core.md``).
+#: skops types that a Driftwise-trained tree model contains, beyond skops' built-in safe list.
+#: This list is Driftwise's, not the artifact's: :meth:`RegistryClient.load_model` ignores the
+#: allow-list stored in a model's ``MLmodel`` file, because whoever can write to MLflow or its
+#: artifact store could otherwise whitelist arbitrary callables (see ``docs/ml-core.md``).
 SKOPS_TRUSTED_TYPES = ["sklearn.tree._tree.Tree"]
+SKOPS_FORMAT = "skops"
 
 _SERVER_SCHEMES = frozenset({"http", "https", "databricks", "databricks-uc"})
 _FLUENT_LOCK = threading.RLock()
@@ -121,6 +124,47 @@ class RegistryNotFoundError(RegistryError):
 
 class RegistryUnavailableError(RegistryError):
     """MLflow cannot be reached (server down, network error, database unavailable)."""
+
+
+class UntrustedModelError(RegistryError):
+    """A model artifact is not a plain skops-serialized scikit-learn model Driftwise trusts."""
+
+
+def load_trusted_sklearn_model(model_dir: Path) -> Any:
+    """Deserialize a downloaded MLflow sklearn model without executing artifact-supplied code.
+
+    Unlike ``mlflow.sklearn.load_model`` this refuses pickle/cloudpickle artifacts and bundled
+    ``code_paths``, and loads skops files with :data:`SKOPS_TRUSTED_TYPES` instead of the
+    allow-list stored in the artifact. Raises :class:`UntrustedModelError`.
+    """
+    import skops.io
+    from mlflow.models import Model
+    from skops.io.exceptions import UntrustedTypesFoundException
+
+    try:
+        flavor = Model.load(str(model_dir)).flavors.get("sklearn")
+    except Exception as exc:  # malformed or missing MLmodel file
+        raise UntrustedModelError(f"Not an MLflow model directory: {exc}") from exc
+    if not isinstance(flavor, dict):
+        raise UntrustedModelError("The model has no scikit-learn flavor")
+    serialization = flavor.get("serialization_format", "pickle")
+    if serialization != SKOPS_FORMAT:
+        raise UntrustedModelError(
+            f"Refusing to load a model serialized as '{serialization}': only skops artifacts "
+            "are loaded, because pickle can execute arbitrary code"
+        )
+    if flavor.get("code"):
+        raise UntrustedModelError("Refusing to load a model that bundles Python code")
+    root = model_dir.resolve()
+    artifact = (root / str(flavor.get("pickled_model", ""))).resolve()
+    if not artifact.is_file() or not artifact.is_relative_to(root):
+        raise UntrustedModelError("The model file is missing or outside the model directory")
+    try:
+        return skops.io.load(artifact, trusted=list(SKOPS_TRUSTED_TYPES))
+    except UntrustedTypesFoundException as exc:
+        raise UntrustedModelError(
+            f"The model contains types Driftwise does not trust: {exc}"
+        ) from exc
 
 
 def _is_connection_error(exc: BaseException) -> bool:
@@ -565,6 +609,8 @@ class RegistryClient:
             kwargs["name"] = MODEL_ARTIFACT_NAME
         else:  # pragma: no cover - MLflow < 3
             kwargs["artifact_path"] = MODEL_ARTIFACT_NAME
+        if _supports(log_model, "serialization_format"):
+            kwargs["serialization_format"] = SKOPS_FORMAT  # never pickle (see load_model)
         if _supports(log_model, "skops_trusted_types"):
             kwargs["skops_trusted_types"] = SKOPS_TRUSTED_TYPES
         return kwargs
@@ -697,12 +743,16 @@ class RegistryClient:
     def load_model(self, name: str, ref: str | int = CHAMPION) -> Any:
         """Load a version as a scikit-learn model (supports ``predict_proba``).
 
-        ``ref`` is a version number (``3`` or ``"3"``) or an alias (``"champion"``).
+        ``ref`` is a version number (``3`` or ``"3"``) or an alias (``"champion"``). Only skops
+        artifacts are deserialized, with Driftwise's own allow-list
+        (:func:`load_trusted_sklearn_model`); anything else raises :class:`UntrustedModelError`.
         """
         ref_text = str(ref)
         uri = f"models:/{name}/{ref_text}" if ref_text.isdigit() else f"models:/{name}@{ref_text}"
-        with self._fluent():
-            return mlflow.sklearn.load_model(uri)
+        with tempfile.TemporaryDirectory(prefix="driftwise-model-") as tmp:
+            with self._fluent():
+                local = mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=tmp)
+            return load_trusted_sklearn_model(Path(local))
 
     @_wrap_errors("get version artifacts")
     def get_version_artifacts(self, name: str, version: int) -> dict[str, Any]:

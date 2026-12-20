@@ -147,3 +147,31 @@ def test_event_type_prefix_filter_escapes_like_wildcards(env: Env) -> None:
 )
 def test_pagination_bounds(env: Env, path: str) -> None:
     assert env.client.get(f"{API}{path}", headers=env.auth.viewer).status_code == 422
+
+
+def test_untrusted_model_artifact_is_reported_not_loaded(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from driftwise.core.registry import UntrustedModelError
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise UntrustedModelError("Refusing to load a model serialized as 'pickle'")
+
+    env.ctx.serving.invalidate(env.model)
+    monkeypatch.setattr(env.ctx.registry, "load_model", refuse)
+    r = env.client.post(
+        f"{API}/models/{env.model}/predict", json={"instances": [SETOSA]}, headers=env.auth.editor
+    )
+    assert r.status_code == 500
+    assert r.json()["error"]["code"] == "untrusted_model"
+    assert "pickle" not in r.text  # details stay in the server log
+    monkeypatch.undo()
+    env.ctx.serving.invalidate(env.model)
+    assert (
+        env.client.post(
+            f"{API}/models/{env.model}/predict",
+            json={"instances": [SETOSA]},
+            headers=env.auth.editor,
+        ).status_code
+        == 200
+    )
