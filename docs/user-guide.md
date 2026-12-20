@@ -1,0 +1,601 @@
+# User guide
+
+A walkthrough of every screen and workflow in the Driftwise console, plus the API and CLI
+equivalents for the things you will want to automate. It starts with a hands-on tutorial that
+takes you around the whole closed loop in about ten minutes.
+
+> **Before you start:** run the stack with demo data (`make demo` or `.\scripts\dev.ps1 demo`,
+> see the [setup guide](setup-guide.md)) and open <http://localhost:3000>. Screenshots show the
+> console in both themes; they were captured from the console's built-in demo data, which has a
+> third model (a wine classifier) that the Docker demo seed does not create.
+
+**Contents**
+
+* [Your first closed loop in 10 minutes](#your-first-closed-loop-in-10-minutes)
+* [Concepts in one minute](#concepts-in-one-minute)
+* [Signing in and roles](#signing-in-and-roles)
+* [Finding your way around](#finding-your-way-around)
+* [Overview](#overview)
+* [Models](#models) · [Registering a model](#registering-a-model) · [Model detail](#model-detail)
+* [Training a version](#training-a-version)
+* [Reading a version](#reading-a-version)
+* [Comparing versions](#comparing-versions)
+* [Promotion gate, promote and rollback](#promotion-gate-promote-and-rollback)
+* [Serving predictions](#serving-predictions)
+* [Sending ground-truth feedback](#sending-ground-truth-feedback)
+* [Monitoring drift](#monitoring-drift)
+* [Automation policies](#automation-policies)
+* [Jobs and logs](#jobs-and-logs)
+* [Experiments and runs](#experiments-and-runs)
+* [Datasets](#datasets)
+* [Activity log](#activity-log)
+* [Settings](#settings)
+* [Keyboard shortcuts](#keyboard-shortcuts)
+
+---
+
+## Your first closed loop in 10 minutes
+
+The demo tells a story: the **Iris classifier** was trained, a weaker candidate was rejected,
+then three days ago the petal measurements in production started to drift. Live accuracy fell,
+a scheduled drift check noticed, and Driftwise retrained on labelled production data and
+promoted the result. In this tutorial you trigger that loop yourself.
+
+**1. Sign in and read the overview (1 min).** Sign in as `admin@driftwise.dev` / `driftwise`.
+The **Overview** shows traffic, latency, drift alerts and live accuracy. Note the **closed-loop
+strip** (Train → Promote → Serve → Monitor → Retrain) with the last time each step ran, and the
+Iris classifier marked **drifting** in the model health grid.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/overview-dark.png">
+  <img src="assets/screenshots/overview-light.png" alt="Overview dashboard with KPIs, the closed-loop strip, traffic charts and model health">
+</picture>
+
+**2. See the drift (2 min).** Open **Monitoring** in the sidebar and click the latest report for
+the Iris classifier. `petal_length` and `petal_width` are flagged: their PSI is far above the
+threshold and the histograms show production values (current) shifted right of the training
+data (reference). The sepal features are stable.
+
+**3. Make a prediction and correct it (1 min).** Open **Playground**, pick *Iris classifier*,
+press **Drifted sample** and then **Predict**. You get a class, the probabilities and the model
+version that answered. Under *Was this prediction right?* record the true label — this is the
+ground truth that retraining learns from.
+
+**4. Send drifted traffic (1 min).** Go to **Jobs → Launch job**, choose **Simulate traffic**,
+model *Iris classifier*, about 300 requests, drift `0.8`, drift features `petal_length` and
+`petal_width`, label fraction `0.5`, and launch. The job sends the traffic through the real
+serving path and labels half of it. (In the Docker demo the `simulator` service also sends
+light traffic continuously.)
+
+**5. Run a drift check (1 min).** Open **Models → Iris classifier** and press **Run drift check**.
+A `drift_check` job starts; when it succeeds, a new report appears on the *Monitoring* tab. With
+**Retrain on drift** enabled in the model's policy, the check also queues a
+**`retrain_pipeline`** job with trigger `drift`.
+
+> If no retrain is queued, a drift-triggered retrain already succeeded inside the policy window
+> (a cooldown that stops a persisting shift from retraining on every check). Launch a
+> **Retrain pipeline** job with **Force retrain** instead.
+
+**6. Watch the retrain and the gate (2 min).** Open the retrain job from **Jobs**. Logs stream
+live: the training frame (reference rows plus labelled production rows), the training run, the
+evaluation, and the **promotion decision** card — for example `beats_champion` with accuracy
+0.94 against the champion's 0.73, or `did_not_beat_champion`. The champion is re-scored on the candidate's own
+hold-out data, so the comparison is fair.
+
+**7. Check the result (1 min).** Back on the model, the **Versions** tab shows the new version.
+If it was promoted it carries the `champion` alias and the previous champion carries
+`previous`; otherwise it is `rejected` (or waits as `challenger` if auto-promote is off). Tick
+two versions and press **Compare** to see metric deltas and how feature importance shifted
+toward the drifted features.
+
+**8. Read the audit trail (1 min).** **Activity** lists everything that just happened — drift
+detected, retraining triggered, model trained, promoted or rejected — with who or what did it.
+If you want to undo a promotion, **Rollback** on the model page points `champion` back to
+`previous` in one click.
+
+That is the closed loop: **serve → collect feedback → detect drift → retrain on production
+data → gate → promote → serve**. The same steps from a terminal:
+
+```bash
+driftwise simulate iris-classifier --n 400 --drift 0.8 --features petal_length,petal_width
+driftwise drift iris-classifier --window-hours 1     # detects drift, queues retrain_pipeline
+driftwise worker --once --no-scheduler               # runs the retrain; the gate decides
+```
+
+If the drift check prints `"retrain_job_id": null`, the cooldown is active (a drift retrain already
+succeeded inside the window); `driftwise train iris-classifier` trains on reference + feedback and
+applies the gate right away — in our dry run it reported `beats_champion`, accuracy 0.9375 against
+the champion's 0.925 on the same 80-row hold-out, trained with 228 production rows.
+
+(In Docker, prefix them with `docker compose exec api`, for example
+`docker compose exec api driftwise drift iris-classifier --window-hours 1`; the worker
+container picks up queued jobs by itself.)
+
+---
+
+## Concepts in one minute
+
+| Term | Meaning in Driftwise |
+|---|---|
+| **Model** | A named classifier with a schema (numeric features, target, class names), a reference dataset and an automation policy. Its name equals the MLflow registered-model name. |
+| **Version** | One training run registered in MLflow. Status `candidate`, `champion`, `archived` or `rejected`. |
+| **Champion / challenger / previous** | MLflow **aliases**: the version serving traffic, the newest candidate awaiting a decision, and the champion before the current one (the rollback target). |
+| **Reference data** | The curated training data that drift is measured against. It is never overwritten silently; you change it explicitly. |
+| **Feedback** | The true label attached to a logged prediction. Feedback powers live accuracy and retraining on production data. |
+| **Drift check** | A comparison of recent production inputs (a time window) with the reference data, per feature, using KS, PSI and JS. |
+| **Policy** | Per-model automation: when to check drift, the thresholds, whether to retrain and promote automatically. |
+| **Job** | Background work (train, drift check, retrain pipeline, simulate traffic) run by the worker, with logs and a result. |
+
+More terms in the [glossary](glossary.md); the maths behind them in [ML core](ml-core.md).
+
+## Signing in and roles
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/login-dark.png">
+  <img src="assets/screenshots/login-light.png" alt="Sign-in page with the animated closed-loop illustration">
+</picture>
+
+Sign in with your email and password. In demo mode the page offers the demo accounts. Sessions
+last 12 hours by default; when a session expires you are returned to the sign-in page with a
+notice and, after signing in, to the page you were on.
+
+| Role | Can |
+|---|---|
+| **viewer** | See everything: models, versions, experiments, jobs and logs, drift reports, predictions, datasets, activity. |
+| **editor** | Everything a viewer can, plus create and train models, promote and roll back, predict and send feedback, upload datasets and set references, edit policies, launch and cancel jobs, manage their own API keys. |
+| **admin** | Everything, plus manage users and see every API key. |
+
+Buttons you are not allowed to use are hidden or disabled with an explanation, and the API
+enforces the same rules (`403 forbidden` with the required role). The bootstrap admin is created
+from `DRIFTWISE_ADMIN_EMAIL` / `DRIFTWISE_ADMIN_PASSWORD` on first start; add more people under
+[Settings → Users](#settings) or with `driftwise create-user EMAIL --role editor`.
+
+## Finding your way around
+
+The sidebar groups pages by what you are doing:
+
+| Group | Pages |
+|---|---|
+| — | **Overview** |
+| Build | **Models**, **Experiments**, **Datasets** |
+| Operate | **Jobs**, **Monitoring**, **Playground** |
+| Workspace | **Activity**, **Settings** |
+
+The top bar shows breadcrumbs, a health dot (database, MLflow and worker status), the theme
+switch and your user menu. The sidebar collapses to icons (the choice is remembered) and
+becomes a drawer on phones. Press **⌘K** (macOS) or **Ctrl+K** to open the command palette and
+jump to any page or model, run an action, or switch theme.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/command-palette-dark.png">
+  <img src="assets/screenshots/command-palette-light.png" alt="Command palette listing pages, models and actions">
+</picture>
+
+## Overview
+
+The landing page answers "is everything healthy?" at a glance.
+
+* **KPI cards** — predictions and p95 latency over 24 hours, drift alerts and live accuracy over
+  7 days, each with a sparkline and the change against the previous period. (Running jobs show
+  as a badge next to **Jobs** in the sidebar.)
+* **Closed-loop strip** — Train → Promote → Serve → Monitor → Retrain, with when each step last
+  happened. A quick way to see that automation is alive.
+* **Traffic** — requests and latency as two synchronised charts.
+* **Model health** — one card per model with its drift status (`healthy`, `warning`, `drifting`,
+  `unknown`), champion version and a 14-day live-accuracy sparkline.
+* **Recent activity** — the latest events; click through to the [activity log](#activity-log).
+
+## Models
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/models-dark.png">
+  <img src="assets/screenshots/models-light.png" alt="Models list as cards with champion, challenger and drift status">
+</picture>
+
+The models page lists every model as cards or a table (your choice is remembered). Search by
+name or description and filter by drift status. Each entry shows the champion and challenger
+versions, the drift status, 24-hour predictions and live accuracy.
+
+Drift status comes from the latest drift report: **drifting** when the last check found dataset
+drift, **warning** when some features drifted or any feature's PSI is above 0.1 without
+crossing the dataset threshold, **healthy** otherwise, and **unknown** before the first check.
+
+### Registering a model
+
+Press **Create model** (editor):
+
+| Field | Notes |
+|---|---|
+| Display name | Human name, e.g. *Fraud scoring*. |
+| Name | URL-safe slug derived from the display name (e.g. `fraud-scoring`); it becomes the MLflow registered-model name and cannot change later. |
+| Dataset | A built-in dataset: **Iris** (4 features, 3 classes), **Wine** (13 features, 3 classes) or **Breast cancer** (30 features, 2 classes). |
+| Algorithm | Random forest, gradient boosting or logistic regression for the first version. |
+| Description | Optional. |
+
+Driftwise snapshots the dataset as the model's **reference data**, creates a default policy,
+queues a `train` job and takes you to the new model. Because there is no champion yet, the first
+version is promoted automatically (`no_champion`).
+
+**Your own data.** In v1.0 the console creates models from the built-in datasets. To use your own
+CSV, upload it under [Datasets](#datasets) and create the model through the API with
+`"dataset": "dataset:<id>"` and the name of the target column — see
+[Models and versions in the API guide](api.md#4-models-and-versions). Features must be numeric.
+
+### Model detail
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/model-detail-dark.png">
+  <img src="assets/screenshots/model-detail-light.png" alt="Model detail with champion and challenger, live accuracy versus offline accuracy and traffic">
+</picture>
+
+The header shows the model's status badges and its actions: **Try it** (opens the playground),
+**Run drift check**, **Train**, and promote / rollback / compare. When a challenger is waiting
+for review, a banner offers to compare and promote it. The tabs:
+
+| Tab | What it shows |
+|---|---|
+| **Overview** | Champion metrics, live accuracy (from feedback) against offline accuracy, traffic, predicted-class distribution, the feature schema with units. |
+| **Versions** | A timeline and table of every version with status, aliases, trigger (manual, schedule, drift, api, seed), algorithm and metrics; select versions to compare; promote and roll back. |
+| **Monitoring** | Drift share over time, a **feature × time PSI heatmap**, the latest check and the list of reports. |
+| **Predictions** | The prediction log (server-paginated) with a labelled/unlabelled filter, inline labelling and a correct/incorrect marker. |
+| **Policy** | The model's [automation policy](#automation-policies). |
+
+## Training a version
+
+Press **Train** on a model, or **Jobs → Launch job → Train** (editor). Choose:
+
+| Option | Meaning |
+|---|---|
+| **Algorithm** | Random forest, gradient boosting or logistic regression. |
+| **Hyperparameters** | Sliders per algorithm — random forest: trees, max depth (0 = unlimited), min samples per leaf; gradient boosting: boosting stages, learning rate, max depth; logistic regression: inverse regularisation `C`, max iterations. |
+| **Include feedback** | Train on the reference data **plus** every prediction that received a ground-truth label. Production rows are capped at 70 % of the training frame (newest kept) so a burst of traffic cannot make the model forget the reference distribution. |
+| **Auto-promote** | *Use model policy*, or override for this run. |
+
+The job builds the training frame, trains a scikit-learn pipeline with a stratified 80/20
+split and a fixed seed (training is deterministic), evaluates it (accuracy, macro F1, precision
+and recall, log loss, ROC AUC), logs the run to MLflow, registers a new version tagged
+`candidate` with the `challenger` alias, and runs the [promotion gate](#promotion-gate-promote-and-rollback).
+
+From a terminal: `driftwise train iris-classifier --algorithm gradient_boosting --no-promote`.
+Through the API: `POST /api/v1/jobs` with `{"type": "train", "model_name": "...", "params": {...}}`.
+
+## Reading a version
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/version-detail-dark.png">
+  <img src="assets/screenshots/version-detail-light.png" alt="Version detail with metrics, confusion matrix, feature importance and lineage">
+</picture>
+
+Open a version from the Versions tab.
+
+* **Metrics strip** — accuracy, macro F1, precision, recall, log loss and ROC AUC on the
+  version's held-out split.
+* **Promotion decision** — what the gate decided and why (see below).
+* **Confusion matrix** — rows are true classes, columns predicted classes; the diagonal is what
+  the model gets right. Off-diagonal cells show which classes it confuses.
+* **Feature importance** — normalised to sum to 1 (impurity importance for tree models, absolute
+  coefficients for logistic regression). After a drift retrain, importance often moves toward
+  the features that drifted.
+* **Lineage** — the MLflow run, the trigger, and how many **reference** and **production** rows
+  the version learned from.
+* **Parameters** and the **promotion trail** (who promoted or rejected it, when, and why).
+
+## Comparing versions
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/compare-dark.png">
+  <img src="assets/screenshots/compare-light.png" alt="Side-by-side comparison of three versions">
+</picture>
+
+Select two or three versions on the Versions tab and press **Compare** (the selection is kept in
+the URL, so you can share the link). You get metrics side by side with the best value highlighted
+and direction-aware deltas (lower log loss is better), parameter differences highlighted,
+overlaid feature importance and the confusion matrices. Each version is measured on its own
+held-out split, which the page notes.
+
+## Promotion gate, promote and rollback
+
+Every training run ends with a decision. The **gate** compares the candidate with the current
+champion on the candidate's held-out data — the champion is re-scored on exactly the same rows,
+so a candidate whose test split contains new production data is not compared with an old,
+easier test set.
+
+| Decision code | Promote? | When |
+|---|---|---|
+| `no_champion` | yes | There is no champion yet. |
+| `beats_champion` | yes | The candidate improves the policy's metric by at least the minimum delta. |
+| `did_not_beat_champion` | no | It does not improve enough. |
+| `below_floor` | no | It misses an absolute minimum. |
+| `metric_missing` | no | The metric cannot be compared. |
+
+What happens next depends on the policy's **auto-promote** setting:
+
+* **On** (default): a passing candidate becomes champion; a failing one is marked `rejected`.
+* **Off**: the candidate stays `challenger` for human review — the model page shows a review
+  banner. Promote it yourself or train again.
+
+**Manual promote.** On the Versions tab or a version page, press **Promote**, enter a reason and
+confirm. Any version can be promoted, including a rejected one; the reason is recorded on the
+version and in the activity log. Serving switches to the new champion immediately in the API
+process (and within `DRIFTWISE_MODEL_CACHE_TTL_SECONDS`, 15 s by default, everywhere else).
+
+**Rollback.** Press **Rollback** on the model to point `champion` back at the version holding the
+`previous` alias (or pick a version). Rolling back twice swaps the two versions back. API:
+`POST /api/v1/models/{name}/rollback`. From a terminal, promote the version you want back:
+`driftwise promote NAME VERSION --reason "..."`.
+
+## Serving predictions
+
+### In the console: the playground
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/playground-dark.png">
+  <img src="assets/screenshots/playground-light.png" alt="Prediction playground with feature sliders, probability bars and code snippets">
+</picture>
+
+**Playground** builds a form from the model's schema: a slider and a numeric input per feature,
+with ranges taken from the reference data. Presets: **Random reference row**, **Drifted sample**
+and **Reset to medians**. Press **Predict** (editor) to see the predicted class, animated
+probability bars, confidence, latency and the version that answered. A live stream lists recent
+predictions, and the **Call it from code** panel shows the same request as curl, Python and
+JavaScript, built from your current inputs.
+
+### From code: API keys
+
+Create a key under **Settings → API keys** (it is shown **once** — copy it), then:
+
+```bash
+export DRIFTWISE_API_KEY=dw_...            # PowerShell: $env:DRIFTWISE_API_KEY = "dw_..."
+curl -s -X POST http://localhost:3000/api/v1/models/iris-classifier/predict \
+  -H "X-API-Key: $DRIFTWISE_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"instances": [{"sepal_length": 5.1, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2}]}'
+```
+
+```json
+{"model_name": "iris-classifier", "model_version": 3,
+ "predictions": [{"id": "e54ac2e5-…", "prediction": "setosa", "class_index": 0,
+                  "probabilities": {"setosa": 1.0, "versicolor": 0.0, "virginica": 0.0}}],
+ "latency_ms": 7.4}
+```
+
+```python
+import os
+import httpx
+
+api = httpx.Client(base_url="http://localhost:3000/api/v1",
+                   headers={"X-API-Key": os.environ["DRIFTWISE_API_KEY"]})
+result = api.post("/models/iris-classifier/predict", json={"instances": [
+    {"sepal_length": 6.7, "sepal_width": 3.0, "petal_length": 5.8, "petal_width": 2.2}]}).json()
+prediction = result["predictions"][0]          # keep prediction["id"] for feedback
+```
+
+Port 3000 is the console's nginx, which forwards `/api`; you can also call the API directly on
+port 8000, which is also its port in no-Docker mode. Notes:
+
+* Send up to 1,000 rows per request in `instances`; `"return_probabilities": false` omits
+  probabilities.
+* Every prediction is stored with an `id` — keep it to send feedback later.
+* A row that does not match the schema returns `422 schema_error` listing missing, non-numeric
+  or null fields; a model without a champion returns `409 no_champion`.
+* An API key acts with the role of the user who created it (editor or admin to predict).
+
+The [API guide](api.md#5-predictions-and-feedback) has every endpoint with real responses; the
+interactive Swagger UI is at <http://localhost:8000/api/docs>.
+
+## Sending ground-truth feedback
+
+Ground truth often arrives later than the prediction: a loan defaults months later, an inspector
+confirms a defect at the end of the line. Attach it to the stored prediction whenever it is known:
+
+* **Console:** on the playground (*Was this prediction right?*), or on the model's
+  **Predictions** tab (inline labelling, filter by labelled/unlabelled).
+* **API, one prediction:** `POST /api/v1/predictions/{id}/feedback` with `{"label": "virginica"}`.
+* **API, in bulk:** `POST /api/v1/models/{name}/feedback` with
+  `{"items": [{"prediction_id": "...", "label": "virginica"}, ...]}`.
+
+Labels may be class names or class indices. Feedback drives two things: **live accuracy** (the
+daily accuracy series on the model overview and the overview KPI) and **retraining on production
+data** when *Include feedback* / *Learn from production* is on.
+
+## Monitoring drift
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/monitoring-dark.png">
+  <img src="assets/screenshots/monitoring-light.png" alt="Fleet monitoring with drift status, drift share sparklines and drift share by model">
+</picture>
+
+**Monitoring** shows the fleet: drift KPIs, a table with each model's drift status, drift share,
+last check and a drift-share sparkline, and a chart comparing drift share across models. A model's
+own **Monitoring** tab adds the drift-share timeline and the feature × time heatmap, which makes it
+easy to see *when* and *which* features started moving.
+
+### What a drift check does
+
+It takes the model's **reference data** and the inputs of the predictions made in the last
+**window** (24 hours by default, at least **min samples** rows), and compares them feature by
+feature with three statistics:
+
+| Statistic | In plain words | Rule of thumb |
+|---|---|---|
+| **PSI** — Population Stability Index | Splits the reference into ten equal-population bins and measures how much the share of production data in each bin moved. 0 means identical. | < 0.1 stable · 0.1–0.2 moderate · > 0.2 significant |
+| **KS** — Kolmogorov–Smirnov test | The largest gap between the two cumulative distributions, with a p-value: a small p-value means "unlikely to be the same distribution". Very sensitive on large samples. | p < 0.05 suggests a change |
+| **JS** — Jensen–Shannon distance | A symmetric, bounded (0–1) distance between the two histograms. Used for colour scales. | closer to 1 = more different |
+
+A **feature drifts** when PSI ≥ the PSI threshold (0.2), or when the KS p-value is below its
+threshold (0.05) **and** PSI is at least 0.1 — the PSI guard stops KS from flagging tiny,
+irrelevant shifts on big windows. The **dataset drifts** when the share of drifted features
+reaches the drift-share threshold (50 %). The check also compares the distribution of
+**predicted classes** (prediction drift) — useful when labels are slow to arrive — reported
+separately.
+
+### Reading a drift report
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/drift-report-dark.png">
+  <img src="assets/screenshots/drift-report-light.png" alt="Drift report with per-feature PSI, KS and JS and reference versus current histograms">
+</picture>
+
+A report shows the window, the rows compared, the drift share and verdict, then one card per
+feature with PSI, KS statistic and p-value, JS distance (each with a tooltip explaining the
+threshold), an overlaid **reference vs current histogram** and summary statistics (mean, standard
+deviation, quartiles) side by side. Filter to drifted features only. *How to read this report*
+explains the statistics in the page itself.
+
+Run a check now with **Run drift check** on the model (editor), or via
+`POST /api/v1/models/{name}/drift/check`, or `driftwise drift NAME --window-hours 6`. Scheduled
+checks run according to the policy.
+
+## Automation policies
+
+Each model's **Policy** tab (editor to change; read-only for viewers) controls its automation.
+Changes are validated, saved with who changed them, and logged as `policy.updated`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Scheduled drift checks** | on | When off, checks only run when someone launches one. |
+| **Check interval** | 60 min | How often the scheduler queues a drift check. |
+| **Window (hours)** | 24 | How much recent traffic each check looks at. |
+| **Minimum samples** | 50 | Fewer predictions in the window → the check is skipped, not guessed. |
+| **PSI threshold** | 0.20 | Feature drift when PSI is at or above this. |
+| **KS p-value** | 0.05 | Feature drift when the KS p-value is below this (and PSI ≥ 0.1). |
+| **Dataset drift share** | 0.50 | Dataset drift when this share of features drifted. |
+| **Retrain on drift** (auto-retrain) | on | Queue a `retrain_pipeline` automatically when a check finds dataset drift. |
+| **Auto-promote** | on | Promote candidates that pass the gate; off = human review. |
+| **Metric** | accuracy | What the gate compares: accuracy, f1_macro, precision_macro, recall_macro, roc_auc_ovr or log_loss (lower is better). |
+| **Minimum improvement** | 0.005 | How much better a candidate must be. |
+| **Learn from production** | on | Include labelled production predictions in training data. |
+
+Two safeguards are built in: only one retrain per model is queued or running at a time, and after
+a drift-triggered retrain succeeds no new one is queued for the length of the window — the
+reference data does not change, so a persisting shift would otherwise retrain on every check.
+
+**Choosing thresholds.** Small windows are noisy: with a few hundred rows, prefer a stricter KS
+p-value (0.01) and a higher PSI threshold (0.25) — the demo models use exactly that. Turn
+auto-promote off where a human must approve every model change. More guidance per scenario is in
+[use cases](use-cases.md).
+
+## Jobs and logs
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/jobs-dark.png">
+  <img src="assets/screenshots/jobs-light.png" alt="Jobs table with live status and progress">
+</picture>
+
+Everything that takes time is a **job**: `train`, `drift_check`, `retrain_pipeline` (drift check,
+then train and gate if drift is found or *Force retrain* is set), `simulate_traffic` and
+`seed_demo`. The jobs table refreshes every two seconds while jobs are active and filters by
+status, type and model. Each job records its **trigger**: `manual` (console), `api`,
+`schedule` (policy scheduler), `drift` (queued by a drift check) or `seed`.
+
+**Launch job** (editor) opens a form per type — the deep link `/jobs?launch=train` opens it
+directly. *Simulate traffic* takes the number of requests, a drift strength from 0 to 1, the
+features to drift (all by default) and the share of rows to label; it is how the demo creates
+realistic drift.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/job-detail-dark.png">
+  <img src="assets/screenshots/job-detail-light.png" alt="Job detail with streaming logs, progress and the promotion decision">
+</picture>
+
+A job page shows progress, **live logs** in a terminal view (follow mode, copy, colour-coded
+levels), the result summary, the promotion-gate decision for training jobs, and the parameters.
+**Cancel** removes a queued job immediately; a running job is asked to stop at its next safe
+point. A failed job keeps its error and traceback and emits a `job.failed` event.
+
+## Experiments and runs
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/experiments-dark.png">
+  <img src="assets/screenshots/experiments-light.png" alt="Experiments with a metric-over-time scatter and the runs table">
+</picture>
+
+**Experiments** reads MLflow directly: one experiment per model (`driftwise/<model>`), a scatter of
+any metric over time (click a point to open the run) and a sortable, filterable runs table with
+the linked model version. A **run** page shows metric history charts (boosting models log
+training loss per stage), parameters, tags and the artifact list (model, `confusion_matrix.json`,
+`feature_importance.json`, `schema.json`). The full MLflow UI is linked from
+**Settings → System** for anything deeper.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/run-detail-dark.png">
+  <img src="assets/screenshots/run-detail-light.png" alt="Run detail with metric history, parameters, tags and artifacts">
+</picture>
+
+## Datasets
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/datasets-dark.png">
+  <img src="assets/screenshots/datasets-light.png" alt="Datasets list with kinds, sizes and owning models">
+</picture>
+
+**Datasets** lists reference datasets, training snapshots and uploads, filterable by model.
+
+**Upload** (editor): drag a CSV onto the dialog or browse. The console previews the header and,
+when you choose a model, checks the columns against that model's schema **before** uploading
+(missing and extra columns are listed). The server validates again — a mismatch returns
+`422` with the offending columns — and stores the file under the data directory. The size limit
+is 50 MB by default.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dataset-detail-dark.png">
+  <img src="assets/screenshots/dataset-detail-light.png" alt="Dataset profile with target distribution, per-feature histograms and a preview table">
+</picture>
+
+A dataset page shows its **profile** — target class balance, per-feature histograms and
+statistics (mean, standard deviation, quartiles, missing values) — and a 50-row preview.
+
+**Set as reference** (editor) makes a dataset the model's new reference data, after a
+confirmation. Do this deliberately, for example after you have validated a new data collection
+process: drift is measured against the reference, and retraining starts from it.
+
+## Activity log
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/activity-dark.png">
+  <img src="assets/screenshots/activity-light.png" alt="Activity timeline grouped by day with severity and type filters">
+</picture>
+
+**Activity** is the audit trail: a timeline grouped by day of every lifecycle event — models
+created, trained, promoted, rejected, rolled back; drift detected and cleared; retrains
+triggered; jobs failed; datasets uploaded; policies updated; API keys created and revoked; users
+created. Filter by severity, type and model, and load older entries. Each event records the actor
+(a user's email, or `system` for automation) and a payload with the details. The same data is
+available from `GET /api/v1/events`.
+
+## Settings
+
+| Page | What you can do |
+|---|---|
+| **Profile** | See your name, email and role. |
+| **Appearance** | Theme (light, dark or system) and table density (comfortable or compact), stored in your browser. |
+| **API keys** | Create a key (editor) — it is shown once in a dialog that cannot be dismissed by accident — see prefix, creation and last-used times, and revoke. Admins see everyone's keys. |
+| **Users** | (admin) Add users, change roles, deactivate. You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
+| **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console, the Swagger UI and Prometheus metrics. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-api-keys-dark.png">
+  <img src="assets/screenshots/settings-api-keys-light.png" alt="API keys settings with the create button and the list of keys">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-system-dark.png">
+  <img src="assets/screenshots/settings-system-light.png" alt="System settings with component health and platform links">
+</picture>
+
+## Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| **⌘K** / **Ctrl+K** | Command palette: pages, models, actions, theme |
+| **Tab** / **Shift+Tab** | Move between controls (visible focus rings everywhere) |
+| **Enter** / **Space** | Activate the focused control |
+| **Esc** | Close dialogs, menus and the palette |
+
+A *Skip to content* link appears on the first Tab press, and every page works with a keyboard
+and a screen reader (checked automatically with axe on each main page).
+
+---
+
+**Next:** [use cases](use-cases.md) shows how to configure Driftwise for real scenarios,
+[architecture](architecture.md) explains how it works inside, and the [API guide](api.md)
+covers automation.
