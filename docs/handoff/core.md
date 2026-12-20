@@ -171,6 +171,36 @@ traffic produce 0 drifted features (max PSI 0.10), and the known-shift tests sti
 **Docs updated:** `docs/ml-core.md` §7.1.
 **Next / caveats:** none.
 
+### P1-08 — Traffic simulator and core closed-loop test  (2026-12-20)
+**What:** `core/simulate.py`: `generate_traffic` (bootstrap + 0.1 σ jitter, drift shifts
+mean by `drift·2σ` and scales spread by `1+drift`, non-negative features clipped,
+reproducible with `seed`, optional `include_target`) and `label_with_noise` (oracle model
+or the frame's own target when `true_model=None`). New
+`tests/integration/test_closed_loop.py` runs SPEC §8 end to end with only the core.
+**Why:** The demo seed, the `simulate_traffic` job and the closed-loop tests need
+realistic, controllable traffic. `include_target` models measurement drift so that
+retraining on labeled production data visibly helps (the oracle approach labels drifted
+inputs with the old decision boundary, so retraining would never win).
+**Tests / dry run:**
+- Dry run: 10 seeds × 3 datasets of undrifted traffic → 0 drifted features (this is what
+  exposed the PSI tie bug fixed in the previous entry); PSI rises monotonically with
+  `drift`.
+- Closed loop: champion live accuracy 0.555 on drifted traffic → drift detected on exactly
+  the 2 shifted features + prediction drift → retrain with 350 production rows →
+  candidate 0.94 vs champion 0.73 on the same split → `beats_champion` → promoted; fresh
+  drifted traffic 0.958 (new) vs 0.558 (old).
+- `ruff check .`, `ruff format --check .` clean; `mypy` → no issues (16 files).
+- Full suite and coverage: see the final entry.
+**Docs updated:** `docs/ml-core.md` §10 (simulator), §11 (closed loop, fair comparison).
+**Next / caveats (for the API agent):**
+- `simulate_traffic` job: `generate_traffic(reference, schema, n, drift=..., drift_features=...,
+  seed=..., include_target=True)`, predict with the champion, then label `label_fraction`
+  of the rows with `label_with_noise(rows, None, schema, noise=0.05)`; drop the target
+  column before sending features to `/predict`.
+- Fair gate: compare `candidate.metrics` with
+  `evaluate(champion_model, candidate.test_df, schema)` rather than the champion's stored
+  training metrics (SPEC §8 step 1 does not say which; the fair version is recommended).
+
 ## Spec deviations
 - Additive only so far: `SchemaError.missing/non_numeric/invalid_labels/to_dict()`,
   `DatasetSchema.n_classes`, `DatasetSchema.feature()`, `datasets.describe_builtin`,
@@ -196,3 +226,5 @@ traffic produce 0 drifted features (max PSI 0.10), and the known-shift tests sti
   subclasses `RegistryNotFoundError` / `RegistryUnavailableError`, constants `PREVIOUS`,
   `TAG_*`, `STATUS_*`. `list_experiments()` rows also include `artifact_location` and
   `tags`. `ping()` against an HTTP server calls `GET /health`.
+- Simulator additive: `generate_traffic(..., include_target=False)`;
+  `label_with_noise(df, true_model=None, ...)` uses the frame's target column.

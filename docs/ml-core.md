@@ -21,6 +21,7 @@ frame = build_training_frame(df, feedback=None, schema=schema)
 | [`drift.py`](../backend/src/driftwise/core/drift.py) | Native drift engine: KS, PSI, Jensen-Shannon, histograms, prediction drift |
 | [`promotion.py`](../backend/src/driftwise/core/promotion.py) | The promotion gate (`PromotionPolicy`, `decide`) |
 | [`registry.py`](../backend/src/driftwise/core/registry.py) | MLflow tracking + model registry wrapper driven by aliases (`RegistryClient`) |
+| [`simulate.py`](../backend/src/driftwise/core/simulate.py) | Synthetic traffic with controllable drift and noisy ground truth |
 
 The contract for every public function lives in [SPEC §5](design/SPEC.md#5-ml-core-contract-driftwisecore).
 This page explains the concepts and the maths behind them.
@@ -363,3 +364,61 @@ All public methods raise `RegistryError` subclasses instead of raw MLflow except
 (server down, network error). Against a server, set `MLFLOW_HTTP_REQUEST_MAX_RETRIES`
 and `MLFLOW_HTTP_REQUEST_TIMEOUT` to fail fast instead of retrying for minutes.
 `import driftwise.core` does not import MLflow; registry names load lazily on first use.
+
+## 10. Traffic simulator
+
+The simulator lets the demo, the docs and the tests exercise the whole loop without real
+users.
+
+`generate_traffic(reference, schema, n, drift=0.0, drift_features=None, seed=None,
+include_target=False)` bootstraps `n` reference rows and adds gaussian jitter with
+standard deviation `0.1 σ` per feature. With `drift ∈ [0, 1]` the chosen features (all by
+default) are transformed as
+
+$$
+x' = \mu + (x - \mu)(1 + d) + 2\,d\,\sigma
+$$
+
+i.e. the mean shifts by up to 2 σ and the spread grows by up to 2×. Features that are never
+negative in the reference are clipped at 0. The same `seed` always gives the same rows.
+Measured on iris `sepal_length` with 500 rows: PSI ≈ 0.02 at `drift=0`, rising
+monotonically to > 1 at `drift=1`; undrifted traffic on all three datasets produced no
+drifted feature over 10 seeds.
+
+`include_target=True` appends the target of each sampled source row. This models
+**measurement drift**: inputs shift (for example a recalibrated sensor) while the true class
+does not, so a model trained on the reference degrades and retraining on labeled production
+data helps.
+
+`label_with_noise(df, true_model, schema, noise=0.05, seed=None)` produces ground-truth
+class names: an oracle's predictions (`true_model`), or the frame's own target column when
+`true_model=None`, with each label flipped to a different random class with probability
+`noise`.
+
+## 11. The closed loop, in code
+
+[`tests/integration/test_closed_loop.py`](../backend/tests/integration/test_closed_loop.py)
+runs SPEC §8 using only `driftwise.core` (numbers from that test's data):
+
+1. Train on iris and promote v1 (`no_champion`).
+2. Serve 600 rows whose petal measurements drift (`drift=0.8`); the champion's live
+   accuracy drops to ≈ 0.56.
+3. `compute_drift` flags exactly the two shifted features and the predicted-class
+   distribution.
+4. Ground truth arrives with 5 % noise; `build_training_frame` keeps 350 production rows
+   (70 % cap) beside the 150 reference rows.
+5. The retrained candidate scores ≈ 0.94 on its held-out split versus ≈ 0.73 for the
+   champion on the **same** split, so the gate returns `beats_champion` and v2 is promoted
+   (v1 becomes `previous`).
+6. On fresh drifted traffic the new champion is right ≈ 96 % of the time versus ≈ 56 %
+   for the old one.
+
+**Fair comparison.** A candidate's metrics come from its own test split, which contains
+production rows, while the champion's stored metrics come from an older split. For a fair
+gate, score the champion on the candidate's `test_df` and pass that to `decide`:
+
+```python
+champion = registry.load_model(name)               # current champion
+champion_metrics = evaluate(champion, candidate.test_df, schema)
+decision = decide(candidate.metrics, champion_metrics, policy)
+```
