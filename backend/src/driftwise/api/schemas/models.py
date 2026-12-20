@@ -1,0 +1,189 @@
+"""Models, versions, policies and events."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import Field
+
+from driftwise.api.schemas.common import Schema
+
+DriftStatus = Literal["healthy", "warning", "drifting", "unknown"]
+Algorithm = Literal["random_forest", "gradient_boosting", "logistic_regression"]
+
+
+class VersionRef(Schema):
+    """Compact pointer to a version (used for champion / challenger)."""
+
+    version: int = Field(examples=[3])
+    metrics: dict[str, float] = Field(examples=[{"accuracy": 0.967, "f1_macro": 0.966}])
+    promoted_at: datetime | None = None
+    algorithm: str | None = Field(default=None, examples=["random_forest"])
+
+
+class ModelSummary(Schema):
+    """A managed model with its production state and health."""
+
+    name: str = Field(examples=["iris-classifier"])
+    display_name: str = Field(examples=["Iris classifier"])
+    description: str = ""
+    task: str = Field(examples=["classification"])
+    dataset: str = Field(description="Built-in dataset name or `dataset:<id>`.", examples=["iris"])
+    n_features: int = Field(examples=[4])
+    class_names: list[str] = Field(examples=[["setosa", "versicolor", "virginica"]])
+    champion: VersionRef | None = None
+    challenger: VersionRef | None = None
+    latest_version: int | None = None
+    n_versions: int = 0
+    drift_status: DriftStatus = "unknown"
+    last_drift_check_at: datetime | None = None
+    drift_share: float | None = None
+    predictions_24h: int = 0
+    live_accuracy: float | None = Field(
+        default=None, description="Accuracy on labelled predictions of the last 7 days."
+    )
+    created_at: datetime
+    updated_at: datetime
+
+
+class FeatureSchema(Schema):
+    name: str = Field(examples=["petal_length"])
+    dtype: str = "numeric"
+    description: str = ""
+    unit: str = Field(default="", examples=["cm"])
+
+
+class ModelSchema(Schema):
+    features: list[FeatureSchema]
+    target: str | None = Field(examples=["species"])
+    class_names: list[str]
+
+
+class Policy(Schema):
+    """Automation policy: drift checks, auto-retrain and the promotion gate."""
+
+    model_name: str
+    enabled: bool = Field(description="Run scheduled drift checks for this model.")
+    drift_check_interval_minutes: int = Field(examples=[60])
+    window_hours: int = Field(description="Production window compared with reference data.")
+    min_samples: int = Field(description="Minimum predictions in the window to run a check.")
+    drift_share_threshold: float = Field(description="Share of drifted features that flags drift.")
+    ks_pvalue_threshold: float
+    psi_threshold: float
+    auto_retrain: bool = Field(description="Queue a retrain pipeline when drift is detected.")
+    auto_promote: bool = Field(description="Promote candidates that pass the gate automatically.")
+    promotion_metric: str = Field(examples=["accuracy"])
+    promotion_min_delta: float = Field(description="Required improvement over the champion.")
+    include_feedback: bool = Field(description="Train on labelled production data too.")
+    updated_at: datetime
+    updated_by: str | None = None
+
+
+class PolicyUpdate(Schema):
+    """Policy fields to change; omitted fields keep their current value."""
+
+    enabled: bool | None = None
+    drift_check_interval_minutes: int | None = Field(default=None, ge=1, le=10080)
+    window_hours: int | None = Field(default=None, ge=1, le=2160)
+    min_samples: int | None = Field(default=None, ge=2, le=1_000_000)
+    drift_share_threshold: float | None = Field(default=None, ge=0.01, le=1.0)
+    ks_pvalue_threshold: float | None = Field(default=None, ge=0.0001, le=0.5)
+    psi_threshold: float | None = Field(default=None, ge=0.01, le=10.0)
+    auto_retrain: bool | None = None
+    auto_promote: bool | None = None
+    promotion_metric: (
+        Literal[
+            "accuracy", "f1_macro", "precision_macro", "recall_macro", "roc_auc_ovr", "log_loss"
+        ]
+        | None
+    ) = None
+    promotion_min_delta: float | None = Field(default=None, ge=0.0, le=0.5)
+    include_feedback: bool | None = None
+
+
+class ModelDetail(ModelSummary):
+    """Summary plus the input schema and the automation policy."""
+
+    schema_: ModelSchema = Field(alias="schema", serialization_alias="schema")
+    policy: Policy
+    reference_dataset_id: int | None = None
+    initial_job_id: int | None = Field(
+        default=None, description="Training job queued on creation (only on POST /models)."
+    )
+
+
+class ModelCreate(Schema):
+    name: str = Field(
+        pattern=r"^[a-z0-9][a-z0-9._-]{1,62}$",
+        description="Unique slug; also the MLflow registered-model name.",
+        examples=["iris-classifier"],
+    )
+    display_name: str = Field(min_length=1, max_length=200, examples=["Iris classifier"])
+    description: str = Field(default="", max_length=5000)
+    dataset: str = Field(
+        description="A built-in dataset (`iris`, `wine`, `breast_cancer`) or `dataset:<id>`.",
+        examples=["iris"],
+    )
+    train_now: bool = Field(default=True, description="Queue a training job immediately.")
+    algorithm: Algorithm | None = None
+    target: str | None = Field(
+        default=None,
+        description="Target column for `dataset:<id>` (default: `target`, else the last column).",
+    )
+
+
+class ModelUpdate(Schema):
+    display_name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+
+
+class ModelVersion(Schema):
+    """A registered model version."""
+
+    version: int
+    run_id: str | None = None
+    aliases: list[str] = Field(examples=[["champion"]])
+    status: str = Field(description="candidate | champion | archived | rejected")
+    metrics: dict[str, float]
+    params: dict[str, str]
+    tags: dict[str, str]
+    algorithm: str | None = None
+    created_at: datetime
+    promoted_at: datetime | None = None
+    promoted_by: str | None = None
+    reason: str | None = None
+    n_train: int | None = None
+    n_production_rows: int = Field(0, description="Labelled production rows used in training.")
+    trigger: str | None = Field(default=None, description="What started the training job.")
+
+
+class ModelVersionDetail(ModelVersion):
+    confusion_matrix: list[list[int]] = Field(description="Rows: true class; columns: predicted.")
+    class_names: list[str]
+    feature_importance: dict[str, float]
+
+
+class PromoteRequest(Schema):
+    reason: str | None = Field(default=None, max_length=500, examples=["Beats v2 on holdout"])
+
+
+class RollbackRequest(Schema):
+    version: int | None = Field(default=None, description="Default: the `previous` alias.")
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class CompareResponse(Schema):
+    versions: list[ModelVersionDetail]
+
+
+class Event(Schema):
+    id: int
+    type: str = Field(examples=["model.promoted"])
+    severity: Literal["info", "success", "warning", "error"]
+    model_name: str | None = None
+    title: str
+    message: str
+    payload: dict[str, Any]
+    actor: str | None = None
+    created_at: datetime

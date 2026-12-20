@@ -27,6 +27,14 @@ PASSWORD = "driftwise-test"
 _counter = itertools.count(1)
 
 
+@pytest.fixture(autouse=True)
+def _fast_bcrypt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """bcrypt cost 4 keeps auth-heavy tests fast (production uses 12)."""
+    from driftwise.services import security
+
+    monkeypatch.setattr(security, "BCRYPT_ROUNDS", 4)
+
+
 @pytest.fixture(scope="session")
 def mlflow_store(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
     root = tmp_path_factory.mktemp("mlflow")
@@ -157,3 +165,63 @@ def run_jobs(ctx: Any) -> Callable[[], int]:
         return worker.run_until_empty()
 
     return _run
+
+
+# --------------------------------------------------------------------------- module-scoped env
+class Env:
+    """A running app with users and one trained, promoted model (shared by a test module)."""
+
+    def __init__(self, ctx: Any, client: Any, auth: Auth, model: str) -> None:
+        self.ctx = ctx
+        self.client = client
+        self.auth = auth
+        self.model = model
+
+    def run_jobs(self) -> int:
+        from driftwise.worker.runner import Worker
+
+        return Worker(
+            self.ctx, worker_id="test-worker", run_scheduler=False, log_flush_interval=0.05
+        ).run_until_empty()
+
+
+def create_trained_model(
+    client: Any,
+    headers: dict[str, str],
+    run: Callable[[], int],
+    name: str,
+    dataset: str = "iris",
+    algorithm: str | None = None,
+) -> str:
+    body: dict[str, Any] = {"name": name, "display_name": name.title(), "dataset": dataset}
+    if algorithm:
+        body["algorithm"] = algorithm
+    response = client.post("/api/v1/models", json=body, headers=headers)
+    assert response.status_code == 201, response.text
+    run()
+    job = client.get(f"/api/v1/jobs/{response.json()['initial_job_id']}", headers=headers).json()
+    assert job["status"] == "succeeded", job["logs"]
+    return name
+
+
+@pytest.fixture(scope="module")
+def env(tmp_path_factory: pytest.TempPathFactory, mlflow_store: dict[str, str]) -> Iterator[Env]:
+    from fastapi.testclient import TestClient
+
+    from driftwise.api.app import create_app
+    from driftwise.services import security
+    from driftwise.services.context import AppContext
+
+    original_rounds = security.BCRYPT_ROUNDS
+    security.BCRYPT_ROUNDS = 4
+    tmp = tmp_path_factory.mktemp("env")
+    context = AppContext(make_settings(tmp, mlflow_store))
+    with TestClient(create_app(ctx=context)) as test_client:
+        auth = Auth(test_client, context)
+        holder = Env(context, test_client, auth, "")
+        holder.model = create_trained_model(
+            test_client, auth.editor, holder.run_jobs, f"shared-{uuid.uuid4().hex[:8]}"
+        )
+        yield holder
+    context.close()
+    security.BCRYPT_ROUNDS = original_rounds
