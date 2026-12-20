@@ -36,6 +36,13 @@ from driftwise.core.evaluation import (
     feature_importance,
     predict_proba_full,
 )
+from driftwise.core.promotion import (
+    REASON_CODES,
+    PromotionDecision,
+    PromotionPolicy,
+    PromotionReason,
+    decide,
+)
 from driftwise.core.schema import DatasetSchema, FeatureSpec, SchemaError
 from driftwise.core.training import (
     ALGORITHM_LABELS,
@@ -56,6 +63,7 @@ __all__ = [
     "DEFAULT_HYPERPARAMS",
     "METRIC_DIRECTIONS",
     "PREDICTION_FEATURE",
+    "REASON_CODES",
     "SOURCE_COLUMN",
     "SOURCE_PRODUCTION",
     "SOURCE_REFERENCE",
@@ -66,6 +74,9 @@ __all__ = [
     "DriftThresholds",
     "FeatureDrift",
     "FeatureSpec",
+    "PromotionDecision",
+    "PromotionPolicy",
+    "PromotionReason",
     "SchemaError",
     "TrainConfig",
     "TrainResult",
@@ -73,6 +84,7 @@ __all__ = [
     "build_training_frame",
     "compute_confusion_matrix",
     "compute_drift",
+    "decide",
     "describe_builtin",
     "evaluate",
     "export_evidently_html",

@@ -19,6 +19,7 @@ frame = build_training_frame(df, feedback=None, schema=schema)
 | [`training.py`](../backend/src/driftwise/core/training.py) | Deterministic scikit-learn pipelines (`train`, `TrainConfig`, `TrainResult`) |
 | [`evaluation.py`](../backend/src/driftwise/core/evaluation.py) | Metrics, confusion matrix, feature importance, probability alignment |
 | [`drift.py`](../backend/src/driftwise/core/drift.py) | Native drift engine: KS, PSI, Jensen-Shannon, histograms, prediction drift |
+| [`promotion.py`](../backend/src/driftwise/core/promotion.py) | The promotion gate (`PromotionPolicy`, `decide`) |
 
 The contract for every public function lives in [SPEC §5](design/SPEC.md#5-ml-core-contract-driftwisecore).
 This page explains the concepts and the maths behind them.
@@ -245,3 +246,34 @@ proportions, so the console can overlay reference and current directly.
 [Evidently](https://github.com/evidentlyai/evidently) data-drift HTML report when the
 optional extra is installed (`pip install "driftwise[evidently]"`); otherwise it raises an
 `ImportError` with that hint. Decisions always come from the native engine.
+
+## 8. Promotion gate
+
+`decide(candidate_metrics, champion_metrics, PromotionPolicy(...))` is a pure function that
+returns a `PromotionDecision(promote, reason, message, metric, candidate_value,
+champion_value, delta)`. `delta` is always signed so that **positive means the candidate
+is better**, whatever the metric's direction.
+
+| Policy field | Default | Meaning |
+|---|---|---|
+| `metric` | `accuracy` | metric compared (any key of `TrainResult.metrics`) |
+| `min_delta` | 0.005 | required improvement over the champion (≥ 0) |
+| `higher_is_better` | `True` | set `False` for losses such as `log_loss` |
+| `min_metric` | `None` | absolute floor (a ceiling when lower is better) every candidate must meet |
+
+`PromotionPolicy.for_metric("log_loss")` infers the direction from `METRIC_DIRECTIONS`.
+
+Checks run in this order and produce one of five stable reason codes:
+
+| # | Reason | Promote | When |
+|---|---|---|---|
+| 1 | `metric_missing` | no | the candidate lacks the metric, or the champion does (cannot compare safely) |
+| 2 | `below_floor` | no | the candidate misses `min_metric` |
+| 3 | `no_champion` | yes | there is no champion yet |
+| 4 | `beats_champion` | yes | `delta > 0` and `delta ≥ min_delta` |
+| 5 | `did_not_beat_champion` | no | otherwise |
+
+With `higher_is_better`, $\delta = m_{cand} - m_{champ}$; otherwise
+$\delta = m_{champ} - m_{cand}$. Comparisons use a 1e-9 tolerance so a delta of exactly
+`min_delta` passes despite floating-point noise, and `min_delta = 0` still requires a strict
+improvement, so re-training an identical model never churns the champion.
