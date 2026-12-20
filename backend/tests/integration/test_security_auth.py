@@ -202,3 +202,57 @@ def test_public_routes_answer_anonymously(client: Any) -> None:
     for method, path in PUBLIC_ROUTES:
         if method == "GET":
             assert client.get(path).status_code == 200, path
+
+
+# ------------------------------------------------------------------------- login rate limit
+def _login(client: Any, email: str, password: str) -> Any:
+    return client.post(f"{API}/auth/login", json={"email": email, "password": password})
+
+
+def test_login_is_rate_limited_after_repeated_failures(client: Any, ctx: Any) -> None:
+    limit = ctx.settings.login_max_attempts
+    assert limit == 5
+    for _ in range(limit):
+        assert _login(client, "admin@driftwise.dev", "wrong-password").status_code == 401
+    locked = _login(client, "admin@driftwise.dev", PASSWORD)  # even the right password
+    assert locked.status_code == 429
+    body = locked.json()["error"]
+    assert body["code"] == "rate_limited"
+    retry_after = int(locked.headers["retry-after"])
+    assert 1 <= retry_after <= ctx.settings.login_window_seconds
+    assert body["details"]["retry_after"] == retry_after
+    # Other accounts are not affected, and the e-mail is matched case-insensitively.
+    assert _login(client, "ADMIN@driftwise.dev ", PASSWORD).status_code == 429
+    assert _login(client, "someone@driftwise.dev", "wrong-password").status_code == 401
+
+
+def test_successful_login_resets_the_failure_count(client: Any, ctx: Any) -> None:
+    for _ in range(ctx.settings.login_max_attempts - 1):
+        _login(client, "admin@driftwise.dev", "wrong-password")
+    assert _login(client, "admin@driftwise.dev", PASSWORD).status_code == 200
+    for _ in range(ctx.settings.login_max_attempts - 1):
+        assert _login(client, "admin@driftwise.dev", "wrong-password").status_code == 401
+    assert _login(client, "admin@driftwise.dev", PASSWORD).status_code == 200
+
+
+def test_lockout_expires(client: Any, ctx: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(ctx.login_limiter, "_clock", lambda: now[0])
+    for _ in range(ctx.settings.login_max_attempts):
+        _login(client, "admin@driftwise.dev", "nope-nope")
+    assert _login(client, "admin@driftwise.dev", PASSWORD).status_code == 429
+    now[0] += ctx.settings.login_window_seconds + 1
+    assert _login(client, "admin@driftwise.dev", PASSWORD).status_code == 200
+
+
+def test_rate_limit_can_be_disabled(tmp_path: Any, mlflow_store: Any) -> None:
+    from fastapi.testclient import TestClient
+
+    from driftwise.api.app import create_app
+    from tests.conftest import make_settings
+
+    settings = make_settings(tmp_path, mlflow_store, login_max_attempts=0)
+    with TestClient(create_app(settings)) as client:
+        for _ in range(12):
+            assert _login(client, "admin@driftwise.dev", "wrong-password").status_code == 401
+        assert _login(client, "admin@driftwise.dev", PASSWORD).status_code == 200

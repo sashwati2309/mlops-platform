@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from driftwise.config import Settings, is_local_store
 from driftwise.db import migrate
 from driftwise.db.session import Database
+from driftwise.services.ratelimit import AttemptLimiter
 
 if TYPE_CHECKING:
     from driftwise.core.registry import RegistryClient
@@ -35,6 +36,10 @@ class AppContext:
         self._registry: RegistryClient | None = None
         self._registry_lock = threading.Lock()
         self._serving: PredictionService | None = None
+        self.login_limiter = AttemptLimiter(
+            max_attempts=settings.login_max_attempts,
+            window_seconds=settings.login_window_seconds,
+        )
 
     # ------------------------------------------------------------------ lazily built parts
     @property
