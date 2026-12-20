@@ -302,8 +302,8 @@ describe("data display", () => {
     );
     expect(screen.getByRole("table", { name: /Confusion matrix/ })).toBeInTheDocument();
     expect(screen.getByText("60.0%")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "hm" })).toBeInTheDocument();
-    const cells = screen.getByRole("img", { name: "hm" }).querySelectorAll("button");
+    expect(screen.getByRole("figure", { name: "hm" })).toBeInTheDocument();
+    const cells = screen.getByRole("figure", { name: "hm" }).querySelectorAll("button");
     await userEvent.hover(cells[1]!);
     expect(screen.getByText("0.5")).toBeInTheDocument();
   });

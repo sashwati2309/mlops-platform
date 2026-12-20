@@ -53,3 +53,38 @@ demoed independently of the backend that is being built in parallel.
 **Docs** — `frontend/README.md`, `docs/frontend.md` (architecture, tokens, how-tos).
 
 **Next / caveats** — pages are stubs at this commit (filled in by the following commits).
+
+---
+
+## P3-06 – P3-11 · Login, overview and model management
+
+**What**
+- P3-06 Login: split layout with an animated mesh-gradient brand panel and closed-loop illustration,
+  zod-validated form, password reveal, API error and "session expired" banners, safe `next` redirect,
+  demo-account picker when `system/info.demo_mode` is true.
+- P3-07 Overview: KPI stat cards with sparklines and deltas vs the previous 24 h, closed-loop status
+  strip (Train → Promote → Serve → Monitor → Retrain with last-run times), traffic as two synced charts
+  (requests / latency — no dual axis), recent activity feed, model health grid with 14-day live
+  accuracy sparklines.
+- P3-08 Models list: cards/table toggle (persisted), search, drift-status filter with counts, create
+  model dialog (display name → slug, dataset, algorithm, train now) that navigates to the new model.
+- P3-09 Model detail: header (badges, Try it / Run drift check / Train / promote / rollback / compare),
+  challenger review banner, routed tabs — Overview (champion metrics, live accuracy vs offline, traffic,
+  predicted-class distribution, schema), Versions (timeline + table, compare selection, promote with
+  confirm + reason, rollback), Monitoring (drift share timeline, feature × time PSI heatmap, latest
+  check, reports table), Predictions (server-paginated log, labelled filter, inline labelling,
+  correctness), Policy (react-hook-form + zod, sliders/switches with threshold tooltips, sticky save bar,
+  read-only for viewers).
+- P3-10 Version detail: metric strip, promotion decision, confusion matrix heatmap, feature importance
+  bars, lineage (run link, trigger, reference vs production rows), params, promotion trail.
+- P3-11 Compare: pick 2–3 versions (URL state), metrics with best-value highlight and direction-aware
+  deltas, param diff highlighting, overlaid importance, confusion matrices.
+
+**Tests / dry run** — isolated tree (later pages stashed): `npm run lint` 0 problems, `npm run
+typecheck` clean, `npm run test:coverage` **88 passed** (10 files; statements 84.0 %, lines 85.2 %,
+functions 75.9 %, branches 75.4 %), `npm run build` OK. Page tests cover the login flow (redirect +
+`next`, validation, bad credentials, demo picker), overview content and viewer gating, models
+search/filter/table/create/validation, promote with reason, rollback, monitoring heatmap, inline
+labelling, policy save and read-only, 404 model, version detail and compare.
+
+**Docs** — `frontend/README.md` unchanged in scope; `docs/frontend.md` already documents the patterns.

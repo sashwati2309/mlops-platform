@@ -48,7 +48,7 @@ export function Heatmap({
           <span>Hover a cell for details</span>
         )}
       </div>
-      <div role="img" aria-label={label} className="overflow-x-auto">
+      <figure aria-label={label} className="m-0 overflow-x-auto">
         <div
           className="grid min-w-[560px] gap-y-[3px]"
           style={{ gridTemplateColumns: `${rowLabelWidth}px 1fr` }}
@@ -111,7 +111,7 @@ export function Heatmap({
             ))}
           </div>
         </div>
-      </div>
+      </figure>
       <div className="mt-3 flex items-center gap-2 text-[11px] text-muted-foreground">
         <span>0</span>
         <span
