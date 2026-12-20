@@ -58,10 +58,6 @@ mlflow
 minio-data
 objectstore-data
 data
-reports
-src
-requirements.txt
-misc
 
 # Documentation (backend/README.md is kept: pyproject.toml references it)
 docs
