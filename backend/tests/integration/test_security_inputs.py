@@ -117,9 +117,12 @@ def test_predict_ignores_unknown_keys_without_building_huge_frames(
 
     monkeypatch.setattr(DatasetSchema, "validate_frame", spy)
     junk = {f"junk_{i}": i for i in range(5000)}
+    # A numeric string forces the validating path (the all-numbers fast path builds no wide
+    # frame by construction).
+    row = {**SETOSA, "sepal_length": "5.1", **junk}
     r = env.client.post(
         f"{API}/models/{env.model}/predict",
-        json={"instances": [{**SETOSA, **junk}] * 3},
+        json={"instances": [row] * 3},
         headers=env.auth.editor,
     )
     assert r.status_code == 200, r.text

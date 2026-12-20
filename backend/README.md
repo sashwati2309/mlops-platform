@@ -101,6 +101,7 @@ development.
 | `WORKER_POLL_SECONDS` | `2.0` | Queue polling interval |
 | `SCHEDULER_TICK_SECONDS` | `30` | How often the scheduler looks for due drift checks |
 | `MODEL_CACHE_TTL_SECONDS` | `15` | How often serving re-resolves the `champion` alias |
+| `MODEL_REFRESH_WAIT_SECONDS` | `1.0` | Longest a request waits for that re-check before serving the cached champion (MLflow outages never stall serving longer) |
 | `DEMO_MODE` | `false` | Shows the demo banner in the console |
 | `LOG_LEVEL` | `INFO` | Log level |
 | `LOG_JSON` | `false` | One JSON object per log line (containers) |
@@ -183,6 +184,14 @@ driftwise migrate                       # uses DRIFTWISE_DATABASE_URL
 alembic -c alembic.ini upgrade head     # same, via the Alembic CLI (run from backend/)
 alembic -c alembic.ini revision --autogenerate -m "describe the change"   # after editing db/models.py
 ```
+
+## Performance
+
+Benchmarks live in `benchmarks/` (`python -m benchmarks.generate`, `bench_api`, `bench_predict`);
+numbers and analysis are in `docs/performance.md`. With 50 k predictions the list/aggregate
+endpoints answer in ~4–130 ms (median, SQLite and Postgres, on a heavily loaded 4-CPU box; the
+overview is the slowest because it also asks MLflow), and a single-row prediction takes ≈ 7 ms
+(logistic regression) to ≈ 15 ms (200-tree forest) in-process.
 
 ## Running the tests
 

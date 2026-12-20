@@ -133,7 +133,8 @@ class Prediction(Base):
     source: Mapped[str] = mapped_column(String(20), default="api")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    label_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Indexed for the "labelled in the last 24 h" KPI (P6-02).
+    label_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
 
 
 class Job(Base):
@@ -187,11 +188,14 @@ class Event(Base):
     """Audit/activity log entry shown in the console's activity feed."""
 
     __tablename__ = "events"
+    # The per-model activity feed filters by model and pages newest first (P6-02); the composite
+    # index also serves plain model lookups, so it replaces the single-column one.
+    __table_args__ = (Index("ix_events_model_created", "model_name", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     type: Mapped[str] = mapped_column(String(60), index=True)
     severity: Mapped[str] = mapped_column(String(20), default="info")
-    model_name: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    model_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     title: Mapped[str] = mapped_column(String(300))
     message: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
