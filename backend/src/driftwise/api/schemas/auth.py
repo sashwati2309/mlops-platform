@@ -71,5 +71,5 @@ class ApiKeyCreate(Schema):
 class ApiKeyCreated(ApiKey):
     key: str = Field(
         description="The plaintext key. Shown exactly once — store it securely.",
-        examples=["dw_Q2xhdWRlIHdhcyBoZXJlIDopIQ0aB"],
+        examples=["dw_EXAMPLEexampleEXAMPLEexample00"],
     )

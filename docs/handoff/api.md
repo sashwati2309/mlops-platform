@@ -168,6 +168,27 @@ throw-away Postgres database (plus a migration-parity test that only runs there)
 **Next / caveats:** Branch coverage on Python 3.12 cannot use `sys.monitoring`, which roughly
 doubles the runtime; CI may prefer `--cov` without branch data if speed matters.
 
+### P2 docs — API guide, exported OpenAPI, end-to-end dry run  (2026-12-20)
+**What:** `docs/api.md` (auth, roles, conventions, error codes, and every endpoint group with curl
+examples and real, trimmed responses), `docs/api/openapi.json` (41 paths, exported by
+`driftwise export-openapi`), and a snapshot test that fails when the committed OpenAPI is stale.
+**Dry run (as requested):** in an empty directory, `driftwise dev --port 8765` in the background →
+`POST /auth/login` (admin) → `driftwise seed --demo` (14.3 s) → predictions with a bearer token and
+with an API key → feedback → `POST /models/iris-classifier/drift/check` → job 37 succeeded in
+0.04 s with `dataset_drift=true` and queued drift retrain job 38 → job 38 trained v4 on 219
+production rows and the gate **rejected** it (champion re-scored 0.9375 vs 0.9000 on the same
+hold-out) → policy update, dataset upload (valid + schema mismatch), user creation, 403/409/422
+examples, `/system/health` healthy with the in-process worker, `/readyz`, `/metrics` → server
+stopped cleanly ("Worker … stopped after 4 job(s)"). A second run verified the Python example
+(`200 setosa 200 True`) and the traffic numbers after the seed-latency fix.
+**Measured latency (shared, loaded 4-CPU container):** iris random forest (200 trees) single-row
+inference ≈ 7–12 ms, server-side request p95 ≈ 25 ms; breast-cancer logistic regression inference
+≈ 6 ms. The P2-06 target (p95 < 20 ms) is met for linear models but not for the 200-tree forest
+under this load: sklearn's per-tree dispatch dominates. See caveats.
+**Docs updated:** `docs/api.md`, `docs/api/openapi.json`.
+**Next / caveats:** Tokens and keys in the guide are placeholders. To speed up forest inference,
+the core could train forests with fewer trees or serve a compiled model (e.g. ONNX) — not done.
+
 ## Spec deviations
 - **Alembic location:** the migration environment lives in `backend/src/driftwise/db/alembic/`
   (not `backend/alembic/`) so migrations ship inside the wheel/container image and run via
