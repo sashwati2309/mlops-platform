@@ -142,8 +142,9 @@ Breaking changes add `!` after the type (`feat(api)!: …`) and a `BREAKING CHAN
 1. Rebase on the latest `master` and make sure `make lint test test-infra` passes locally.
 2. Open the PR and fill in the template: summary, before/after (screenshots for UI changes in
    both themes), how, the tests you ran and the docs you updated.
-3. CI must be green: backend (3.11 + 3.12), frontend, e2e, infra lint, Docker builds and the
-   compose smoke test.
+3. CI must be green: backend (Python 3.11 and 3.12 on SQLite, 3.12 on Postgres), frontend,
+   e2e, infra lint, Docker builds and the compose smoke test (bash and PowerShell smoke scripts
+   against the real demo stack).
 4. Address review comments with new commits; they are squashed or rebased on merge.
 
 ## Testing rules
@@ -157,7 +158,8 @@ These rules are not optional — they are what keeps Driftwise shippable.
    Fix the cause or ask for help in the PR.
 3. **New behaviour comes with tests**: unit tests for logic, integration tests for API, database
    and MLflow interactions, component/page tests for UI, and an e2e test for new user journeys.
-4. **Coverage never goes down.** Targets: backend ≥ 85 % lines, frontend ≥ 70 % of `src/`.
+4. **Coverage never goes down.** Floors: backend ≥ 85 % (CI runs `pytest --cov-fail-under=85`),
+   frontend ≥ 70 % lines of `src/` (thresholds in `frontend/vite.config.ts`).
 5. Tests are deterministic: fixed seeds, no network, a fresh database per test, MSW fixtures for
    the frontend.
 

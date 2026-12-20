@@ -21,13 +21,21 @@ env:
 
 jobs:
   backend:
-    name: Backend (Python ${{ matrix.python-version }})
+    name: Backend (Python ${{ matrix.python-version }}, ${{ matrix.database }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        # SQLite is the no-Docker dev default, Postgres what compose runs. With
+        # DRIFTWISE_TEST_POSTGRES_URL set, every test gets its own Postgres database.
+        include:
+          - python-version: "3.11"
+            database: sqlite
+          - python-version: "3.12"
+            database: sqlite
+          - python-version: "3.12"
+            database: postgres
     services:
       postgres:
         image: postgres:16-alpine
@@ -43,8 +51,8 @@ jobs:
       run:
         working-directory: backend
     env:
-      # Integration tests that need Postgres read this; the rest use SQLite.
-      DRIFTWISE_TEST_POSTGRES_URL: postgresql+psycopg://driftwise:driftwise@localhost:5432/driftwise_test
+      # Empty for the SQLite jobs (tests/conftest.py then uses a SQLite file per test).
+      DRIFTWISE_TEST_POSTGRES_URL: ${{ matrix.database == 'postgres' && 'postgresql+psycopg://driftwise:driftwise@localhost:5432/driftwise_test' || '' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -70,14 +78,15 @@ jobs:
         run: mypy
 
       - name: Pytest
-        run: pytest --cov --cov-report=xml --cov-report=term-missing --junitxml=junit.xml
+        # Floor from CONTRIBUTING.md; enforced here so local subset runs with --cov still work.
+        run: pytest --cov --cov-fail-under=85 --cov-report=xml --cov-report=term-missing --junitxml=junit.xml
 
       - name: Coverage summary
         if: always()
         run: |
           if [ -f .coverage ]; then
             {
-              echo "### Backend coverage (Python ${{ matrix.python-version }})"
+              echo "### Backend coverage (Python ${{ matrix.python-version }}, ${{ matrix.database }})"
               coverage report --format=markdown
             } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -86,7 +95,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: backend-coverage-py${{ matrix.python-version }}
+          name: backend-coverage-py${{ matrix.python-version }}-${{ matrix.database }}
           path: |
             backend/coverage.xml
             backend/junit.xml
@@ -311,6 +320,11 @@ jobs:
 
       - name: Smoke test
         run: ./scripts/smoke.sh --timeout 240
+
+      # The Windows script against the same stack (pwsh ships with the runner).
+      - name: Smoke test (PowerShell)
+        shell: pwsh
+        run: ./scripts/smoke.ps1 -TimeoutSeconds 60
 
       - name: Diagnostics
         if: failure()

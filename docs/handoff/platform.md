@@ -141,6 +141,62 @@ RustFS console reachable on `http://localhost:9001/rustfs/console/` (200).
 **Next / caveats:** the e2e workstream can point Playwright at a running stack with
 `E2E_BASE_URL=http://localhost:3000` (see `frontend/playwright.config.ts`).
 
+### PL-04 — CI alignment with the integrated project  (2026-12-20)
+**What (`.github/workflows/ci.yml`):**
+- **backend** matrix now covers both databases: Python 3.11 / SQLite, 3.12 / SQLite, 3.12 /
+  Postgres. Before, `DRIFTWISE_TEST_POSTGRES_URL` was set for every job, and because
+  `tests/conftest.py` then gives *every* test a Postgres database, the SQLite path (the no-Docker
+  dev default) was never tested in CI. The variable is now empty for the SQLite jobs.
+  Job names and artifact names include the database.
+- **backend** `pytest` enforces the documented floor with `--cov-fail-under=85` (CONTRIBUTING
+  said 85 % but nothing enforced it). Kept out of `pyproject.toml` on purpose so local subset
+  runs with `--cov` (e.g. `scripts/dev.sh test-backend -k foo`) still pass.
+- **compose-smoke** also runs `scripts/smoke.ps1` under `pwsh` against the real demo stack.
+- `.gitignore`: `junit.xml` (written by the CI pytest command into `backend/`).
+- `CONTRIBUTING.md`: CI job list and coverage floors match the workflow.
+**Checked and already correct:** frontend script names (`lint`, `format:check`, `typecheck`,
+`test:coverage`, `build`, `build:demo`, `test:e2e`); Playwright config at
+`frontend/playwright.config.ts` with a `webServer` running `npm run dev:mock`; compose-smoke uses
+no service names (works with `objectstore`), the demo profile, `--wait-timeout 420` (measured
+cold start 63 s) and `smoke.sh --timeout 240`; `uv pip install --system -e ".[dev,postgres]"`.
+**Tests / dry run (each CI step's command run locally):**
+- backend, exact CI steps on **Python 3.11 + Postgres 16** (throwaway container, same
+  credentials/DB as the CI service): `ruff check --output-format=github`, `ruff format --check`,
+  `mypy` clean; `pytest --cov --cov-report=xml --cov-report=term-missing --junitxml=…` →
+  **414 passed, 1 skipped, 97 %, 190 s**; `coverage report --format=markdown` OK.
+- Python 3.11 / SQLite → 413 passed, 2 skipped (148 s); Python 3.12 / Postgres → 414 passed,
+  1 skipped (233 s); exact new CI command on 3.12 / SQLite (`--cov-fail-under=85`) → 413 passed,
+  "Required test coverage of 85% reached. Total coverage: 96.78%" (224 s). All well under the
+  ~6 min budget. A subset run with `--cov=driftwise` fails the floor as intended.
+- frontend: `lint`, `format:check`, `typecheck`, `build`, `build:demo` OK; `test:coverage`
+  144 tests — see the flaky test below.
+- e2e: `CI=true npm run test:e2e` in `mcr.microsoft.com/playwright:v1.66.1-noble` (same
+  Playwright version as `package.json`). On this branch 6 tests fail: `getByLabel("Password")`
+  also matches the new "Show password" button (strict-mode violation). `wip/e2e` already fixes
+  this (`{ exact: true }`); the same command against a `git archive` of `wip/e2e` → 4 passed,
+  2 skipped (opt-in screenshots), 27 s. Nothing changed here to avoid a conflict.
+- infra job: all compose checks (incl. `.env.example` = defaults diff), `bash -n` + shellcheck,
+  `check-powershell.ps1`, `actionlint` (0 findings), `check-jsonschema` (dependabot, issue
+  forms), `ruff` + `pytest docker/mlflow` (4 passed).
+- compose-smoke replayed with the CI commands (`-p dwstack`, `DRIFTWISE_DEMO_MODE=true`):
+  `docker compose --profile demo up -d --no-build --wait --wait-timeout 420` → healthy in 63 s,
+  `./scripts/smoke.sh --timeout 240` 6/6, `down -v`. `smoke.ps1` against the real stack 6/6
+  (PL-03).
+- Developer commands: `scripts/dev.sh setup` (uv venv on Python 3.12 + `npm ci`, 15 s) →
+  `make lint` OK → `make test`: backend 413 passed / 97 %, frontend 1 flaky failure (below);
+  `pwsh scripts/dev.ps1 lint` OK; `pwsh scripts/dev.ps1 test` → backend 413 passed, frontend
+  144/144 passed; `pwsh scripts/dev.ps1 help` OK; PowerShell parser check clean.
+**Docs updated:** `CONTRIBUTING.md`, this file.
+**Next / caveats:**
+- **Flaky frontend test (owner: web/e2e):** `src/pages/__tests__/models.test.tsx` › "creates a
+  model and queues its first training job" waits for the navigation with the default 1 s
+  `waitFor` timeout; under full-suite load (vitest runs files in parallel, worse with coverage)
+  it failed in 3 of 4 full `test:coverage` runs here (plus 1 of 3 plain runs) and passes alone. It will flake in CI's
+  `test:coverage`. Fix: `waitFor(…, { timeout: 5000 })` on line 34, or
+  `configure({ asyncUtilTimeout: 5000 })` in `src/test/setup.ts`.
+- Merge `wip/e2e` before relying on the CI e2e job (Password label fix).
+- Python 3.11 + Postgres passes locally but is not a CI combination (3 jobs keep CI fast).
+
 ## Spec deviations
 | Spec | Deviation | Reason |
 |---|---|---|
