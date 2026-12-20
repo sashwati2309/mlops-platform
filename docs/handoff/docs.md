@@ -95,3 +95,21 @@ profile, set reference), activity, settings, keyboard shortcuts. Screenshots use
 **Next / caveats:** Screenshots come from the console's mock data (three models incl. a wine
 classifier); the guide says so. `backend/README.md`'s "typical loop" can hit the same cooldown
 (owned by the api workstream — worth a one-line note there).
+
+### P5-07 — Use cases (`docs/use-cases.md`)  (2026-12-20)
+**What:** Personas (solo ML engineer, small data team, platform team evaluating MLOps,
+educators/students), the shared loop, six scenarios — credit risk after a policy change,
+manufacturing QC with sensor drift, churn with seasonal drift, screening support after a
+data-collection change (explicitly non-clinical), fraud with adversarial drift, demand-level
+classification — each with problem, step-by-step handling, starting policy configuration and
+pitfalls; a settings decision table; "when not to use Driftwise"; a comparison table against
+MLflow alone, Evidently alone and cloud suites.
+**Why:** ROADMAP P5-07 and the owner's request for a use-case document.
+**Tests / dry run:** Every configuration value checked against the policy validation ranges
+(`api/schemas/models.py`, UI zod schema: interval 5–10080 min, window ≤ 720 h in the UI),
+promotion metrics against `PROMOTION_METRICS`, metric names against `metrics.py`. Scope stated
+honestly (numeric tabular classification, built-in console creation, uploads via the API, no
+native alerting, no policy floor setting). Link and anchor check → 0 broken.
+**Docs updated:** `docs/use-cases.md`.
+**Next / caveats:** Comparison-table entries for third-party products are deliberately coarse
+(✅/⚠️/—) and should be reviewed if positioning matters commercially (Phase 7).
