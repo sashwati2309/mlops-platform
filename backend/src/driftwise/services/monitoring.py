@@ -341,23 +341,29 @@ def timeline(
     if not 1 <= days <= 365:
         raise ValidationFailedError("days must be between 1 and 365", code="invalid_range")
     since = (now or utcnow()) - timedelta(days=days)
-    reports = session.scalars(
-        select(DriftReport)
+    # Plain column tuples: no ORM identity map or change tracking for hundreds of reports.
+    rows = session.execute(
+        select(
+            DriftReport.id,
+            DriftReport.created_at,
+            DriftReport.drift_share,
+            DriftReport.dataset_drift,
+            DriftReport.result,
+        )
         .where(DriftReport.model_name == model_name, DriftReport.created_at >= since)
         .order_by(DriftReport.created_at, DriftReport.id)
     ).all()
     return [
         {
-            "report_id": r.id,
-            "created_at": r.created_at,
-            "drift_share": r.drift_share,
-            "dataset_drift": r.dataset_drift,
+            "report_id": report_id,
+            "created_at": created_at,
+            "drift_share": drift_share,
+            "dataset_drift": dataset_drift,
             "features": {
-                f["feature"]: float(f.get("psi") or 0.0)
-                for f in (r.result or {}).get("features", [])
+                f["feature"]: float(f.get("psi") or 0.0) for f in (result or {}).get("features", [])
             },
         }
-        for r in reports
+        for report_id, created_at, drift_share, dataset_drift, result in rows
     ]
 
 

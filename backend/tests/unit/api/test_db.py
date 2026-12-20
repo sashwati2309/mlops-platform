@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -135,3 +136,23 @@ def test_postgres_upgrade_and_model_parity(tmp_path: Path) -> None:
             migrate.downgrade(database.engine, "base")
         finally:
             database.dispose()
+
+
+def test_registry_sets_fail_fast_mlflow_http_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from driftwise.services.context import MLFLOW_HTTP_DEFAULTS, AppContext
+    from tests.conftest import make_settings
+
+    for key in MLFLOW_HTTP_DEFAULTS:
+        monkeypatch.setenv(key, "placeholder")  # records the original value for teardown
+        monkeypatch.delenv(key)
+    monkeypatch.setenv("MLFLOW_HTTP_REQUEST_TIMEOUT", "60")  # an operator's choice wins
+    store = {"tracking_uri": "http://127.0.0.1:9", "artifact_root": str(tmp_path / "a")}
+    ctx = AppContext(make_settings(tmp_path, store))
+    try:
+        assert ctx.registry.is_remote
+        assert os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"] == "60"
+        assert os.environ["MLFLOW_HTTP_REQUEST_MAX_RETRIES"] == "2"
+    finally:
+        ctx.close()

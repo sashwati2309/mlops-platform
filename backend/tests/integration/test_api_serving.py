@@ -219,3 +219,41 @@ def test_serving_survives_registry_outage(env: Env, monkeypatch: pytest.MonkeyPa
     cold = predict(env, [SETOSA])
     assert cold.status_code == 503
     assert cold.json()["error"]["code"] == "registry_unavailable"
+
+
+def test_hanging_registry_does_not_block_serving(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A slow/hanging MLflow delays at most one request by MODEL_REFRESH_WAIT_SECONDS."""
+    import threading
+    import time
+
+    assert predict(env, [SETOSA]).status_code == 200  # warm the cache
+    release = threading.Event()
+    calls: list[float] = []
+    original = env.ctx.registry.get_alias
+
+    def hanging(*args: Any, **kwargs: Any) -> Any:
+        calls.append(time.monotonic())
+        release.wait(30)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(env.ctx.registry, "get_alias", hanging)
+    monkeypatch.setattr(env.ctx.settings, "model_cache_ttl_seconds", 0.0)
+    monkeypatch.setattr(env.ctx.settings, "model_refresh_wait_seconds", 0.3)
+    try:
+        started = time.monotonic()
+        first = predict(env, [SETOSA])
+        first_s = time.monotonic() - started
+        started = time.monotonic()
+        second = predict(env, [SETOSA])  # refresh still in flight: served at once
+        second_s = time.monotonic() - started
+        assert first.status_code == second.status_code == 200
+        assert first.json()["model_version"] == 1
+        assert first_s < 2.0
+        assert second_s < 1.0
+        assert len(calls) == 1  # no pile-up of lookups against the hanging registry
+    finally:
+        release.set()
+    deadline = time.monotonic() + 10
+    while env.ctx.serving.refresh_in_flight(env.model) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not env.ctx.serving.refresh_in_flight(env.model)

@@ -164,11 +164,68 @@ Floors venv as above. `docs/api/openapi.json` regenerated.
 their lowest versions; they were not changed (no advisories) but cannot be lowest-tested on
 3.12. The `.venv`-independent `requirements.txt` at the repo root belongs to platform.
 
+### P6-02 — Performance: indexes, SQL bucketing, predict fast path, bounded refresh  (2026-12-20)
+**What:**
+- `benchmarks/` (new, not collected by pytest): `generate.py` (demo seed + bulk synthetic
+  predictions/events/reports), `bench_api.py` (15 read endpoints, median/p95), `bench_predict.py`
+  (single-row p50/p95 in-process or `--url` over HTTP). `docs/performance.md` has the results.
+- Data: 50,000 predictions, 5,000 events, 1,000 drift reports in SQLite and in Postgres 16
+  (`hardening-pg`, throw-away container on 127.0.0.1:47823).
+- `db.base.epoch_seconds()` — portable SQL epoch seconds (`strftime('%s')` / `EXTRACT(EPOCH)`);
+  traffic buckets on it and aggregates with numpy, daily accuracy is a SQL `GROUP BY`.
+- Migration `0003`: `ix_predictions_label_at`, `ix_events_model_created` (replaces
+  `ix_events_model_name`). Postgres plans: label KPI seq scan 13 ms → index-only 0.24 ms; model
+  activity feed index scan 0.1 ms.
+- Drift timeline selects columns instead of ORM objects.
+- Predict fast path (`PredictionService._fast_frame`): all-finite-number rows skip
+  `validate_frame`; anything unusual falls back to full validation (same errors).
+- Serving: champion re-checks run on a daemon thread; the triggering request waits at most
+  `MODEL_REFRESH_WAIT_SECONDS` (new setting, 1 s), others never wait or pile up lookups.
+  `AppContext.registry` sets `MLFLOW_HTTP_REQUEST_TIMEOUT=30` / `..._MAX_RETRIES=2` unless set.
+
+**Numbers (median ms, best of three interleaved rounds; box at load ≈ 11 on 4 CPUs):**
+
+| Endpoint | SQLite before → after | Postgres before → after |
+|---|---|---|
+| traffic 7 d | 104.1 → 65.7 | 130.7 → 74.0 |
+| traffic 24 h | 19.4 → 13.4 | 23.6 → 18.1 |
+| performance 14 d | 100.7 → 55.4 | 74.4 → 44.8 |
+| overview | 108.5 → 105.3 | 130.7 → 128.8 |
+| predict, logistic regression, in-process p50 / p95 | 24.9 / 31.9 → 6.8 / 10.0 | — |
+| predict, random forest (200 trees), in-process p50 / p95 | 21.5 / 26.9 → 15.2 / 21.3 | — |
+| predict over uvicorn + httpx, LR p50 | 23.9 → 6.4–10.8 | — |
+| predict over uvicorn + httpx, RF p50 | 21.6 → 16.4–19.7 | — |
+
+Full table (15 endpoints) in `docs/performance.md`; unchanged endpoints moved ±40 % between
+rounds, so only large deltas are meaningful.
+**Why:** P6-02 — indexed queries, no whole-table loads where SQL can aggregate, cheap predict
+wins, MLflow outages must not block serving.
+**Tests / dry run:** `tests/integration/test_aggregations.py` (4, written first against the old
+code and green on SQLite **and** Postgres before and after the rewrite: boundary rows,
+fractional seconds, multi-model, KPIs); `tests/unit/api/test_serving_frames.py` (fast path ==
+validation path, unusual rows fall back, errors unchanged);
+`test_hanging_registry_does_not_block_serving` (fails before: `model_refresh_wait_seconds`
+missing; after: first request < 2 s with a hanging `get_alias`, second < 1 s, exactly one
+lookup); `test_registry_sets_fail_fast_mlflow_http_defaults`. Postgres:
+`DRIFTWISE_TEST_POSTGRES_URL=… pytest tests/unit/api tests/integration/test_aggregations.py
+tests/integration/test_api_serving.py` → 105 passed (incl. migration parity + downgrade). SQLite
+`pytest -q` → 513 passed, 2 skipped (1 min 38 s). `ruff`, `ruff format --check`, `mypy` clean.
+**Docs updated:** `docs/performance.md` (new), `backend/benchmarks/README.md` (new),
+`backend/README.md` (setting, performance section).
+**Next / caveats:** `/models` and `/overview` are dominated by MLflow round trips (one
+`get_run` per version); RF inference (~9–10 ms) is sklearn per-tree overhead; the drift timeline
+decodes full report JSON. Suggestions in `docs/performance.md` (version-list cache, ONNX or
+fewer trees, a `feature_psi` column, keyset pagination).
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.
 - Settings `LOGIN_MAX_ATTEMPTS` (5) and `LOGIN_WINDOW_SECONDS` (300); `POST /auth/login` may
   answer `429 rate_limited` with `Retry-After`.
 - Setting `MAX_REQUEST_MB` (10); any endpoint may answer `413 payload_too_large`.
+- Setting `MODEL_REFRESH_WAIT_SECONDS` (1.0); SPEC §8.2's "re-resolves the champion alias every
+  `MODEL_CACHE_TTL_SECONDS`" now happens in the background when the lookup is slow.
+- Migration `0003`: index `ix_predictions_label_at`; `ix_events_model_name` replaced by
+  `ix_events_model_created (model_name, created_at)`.
 - Production start-up additionally refuses weak/placeholder `SECRET_KEY`, short
   `ADMIN_PASSWORD` and `CORS_ORIGINS=*` (SPEC §4 only required the two secrets to be set).
