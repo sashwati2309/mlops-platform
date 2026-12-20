@@ -116,6 +116,27 @@ pickle would now be refused — Driftwise has always logged skops on MLflow 3.x,
 hand-registered versions are affected (retrain them). The skops allow-list is still a
 deserialization surface; MLflow/MinIO must stay on a private network (`SECURITY.md`).
 
+### P6-01f — Static analysis triage (bandit + ruff `S`)  (2026-12-20)
+**What:** `bandit -r backend/src` (bandit 1.9.4) reported 10 issues (7 low, 3 medium); ruff's
+`S` rules were already enabled but `S101` (assert) was ignored everywhere. Triage:
+
+| Finding | Location | Decision |
+|---|---|---|
+| B101 assert ×5 | `config.py` (`jwt_secret`, `bootstrap_password`), `api/errors.py` (3 handlers) | **Fixed**: explicit `ConfigurationError` / `typing.cast` (asserts vanish under `python -O`). `S101` is now enforced for `src/` (still allowed in tests). |
+| B104 bind all interfaces | `cli.py` `driftwise api --host` default `0.0.0.0` | **Fixed**: default is now `127.0.0.1`; the Docker image and compose already pass `--host 0.0.0.0` explicitly. |
+| B104 | `cli.py` `dev` URL banner (`host in (...)`) | **Justified** (`# noqa: S104  # nosec B104`): string comparison for a printed URL, nothing binds. |
+| B105 hard-coded password | `config.DEV_ADMIN_PASSWORD` | **Justified** (`# nosec B105`): documented dev default, refused in production. |
+| B107 hard-coded password default | `cli.py create-user --password ""` | **Justified** (`# nosec B107`): typer prompts (hidden, confirmed) whenever the option is omitted. |
+| B310 urlopen | `core/registry.py` MLflow `/health` ping | **Justified** (`# nosec B310`): scheme checked to be http/https on the line above. |
+| ruff `S311` (global ignore) | simulation | **Kept**: `random`/`numpy` RNG only drive synthetic traffic; secrets use `secrets`. |
+
+After the change `bandit -r backend/src` → **0 issues** (3 annotated skips), `ruff check` clean.
+**Tests / dry run:** `test_api_and_dev_launch_uvicorn` now asserts the `127.0.0.1` default.
+`mypy` clean; `pytest -q` → 496 passed, 2 skipped (1 min 48 s).
+**Docs updated:** `backend/README.md` (CLI table, bandit/pip-audit commands).
+**Next / caveats (platform/CI):** consider adding `bandit -r backend/src -q` and `pip-audit` to
+CI (both are clean now).
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.

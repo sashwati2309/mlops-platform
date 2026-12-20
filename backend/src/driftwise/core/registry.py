@@ -493,8 +493,9 @@ class RegistryClient:
         start = time.perf_counter()
         if self.is_remote and urlparse(self.tracking_uri).scheme in {"http", "https"}:
             url = self.tracking_uri.rstrip("/") + "/health"
-            request = urllib.request.Request(url, method="GET")  # noqa: S310 - http(s) only
-            with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310
+            # The scheme was checked just above (http/https only), so no file:// or custom schemes.
+            request = urllib.request.Request(url, method="GET")  # noqa: S310  # nosec B310
+            with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310  # nosec B310
                 if response.status != 200:  # pragma: no cover - server-side failure
                     raise RegistryUnavailableError(
                         f"MLflow health check returned {response.status}"

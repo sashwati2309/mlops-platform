@@ -19,7 +19,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 Environment = Literal["development", "production", "test"]
 
 #: Bootstrap admin (and demo users) password when none is configured outside production.
-DEV_ADMIN_PASSWORD = "driftwise"  # noqa: S105 - documented dev default, refused in production
+#: Documented development default; ``ENVIRONMENT=production`` refuses it.
+DEV_ADMIN_PASSWORD = "driftwise"  # noqa: S105  # nosec B105
 
 
 #: Minimum length of ``SECRET_KEY`` in production (HS256 wants at least 256 bits of key material).
@@ -181,13 +182,15 @@ class Settings(BaseSettings):
     @property
     def jwt_secret(self) -> str:
         """The signing key (always set after validation)."""
-        assert self.secret_key is not None
+        if self.secret_key is None:  # pragma: no cover - the model validator always fills it
+            raise ConfigurationError("SECRET_KEY is not set")
         return self.secret_key
 
     @property
     def bootstrap_password(self) -> str:
         """Password for the bootstrap admin (always set after validation)."""
-        assert self.admin_password is not None
+        if self.admin_password is None:  # pragma: no cover - the model validator always fills it
+            raise ConfigurationError("ADMIN_PASSWORD is not set")
         return self.admin_password
 
     def ensure_local_dirs(self) -> None:
