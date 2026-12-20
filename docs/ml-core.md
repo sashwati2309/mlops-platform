@@ -334,10 +334,19 @@ tags=None, dataset_info=None)` opens a run in `driftwise/<model_name>` and logs:
 | model | `mlflow.sklearn.log_model(name="model", signature, input_example)` |
 
 It then registers a new version, tags it `candidate`, points `challenger` at it and writes a
-one-line description. Models are serialised with MLflow's default **skops** format; the only
-non-standard type a Driftwise tree model contains (`sklearn.tree._tree.Tree`) is listed in
-`SKOPS_TRUSTED_TYPES` because the model was created by Driftwise itself. Pip requirements
+one-line description. Models are serialised explicitly in the **skops** format (never pickle);
+the only non-standard type a Driftwise tree model contains (`sklearn.tree._tree.Tree`) is listed
+in `SKOPS_TRUSTED_TYPES` because the model was created by Driftwise itself. Pip requirements
 are pinned explicitly, which skips MLflow's slow requirement inference.
+
+**Trust boundary for loading.** MLflow and its artifact store have no Driftwise authentication,
+so anyone who can write to them could register a crafted model. `load_model()` therefore does
+not call `mlflow.sklearn.load_model` (which unpickles, adds bundled `code_paths` to `sys.path`
+and trusts the skops allow-list stored *inside* the artifact). It downloads the artifact and
+`load_trusted_sklearn_model()` refuses pickle/cloudpickle, refuses bundled code, and runs
+`skops.io.load` with Driftwise's own `SKOPS_TRUSTED_TYPES`; anything else raises
+`UntrustedModelError` (the API answers `500 untrusted_model` and logs the reason). Keep MLflow
+and MinIO on a private network anyway: they also hold your training data and metrics.
 
 ### 9.3 Lifecycle operations
 

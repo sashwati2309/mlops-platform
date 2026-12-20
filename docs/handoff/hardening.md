@@ -97,6 +97,25 @@ against the previous `serving.py`, verified by swapping the file back). `ruff`, 
 **Next / caveats (e2e/frontend):** uploads named e.g. `*.tsv` or `*.xlsx` are now refused with a
 clear message; the console's dataset dialog may want to set `accept=".csv,.txt"`.
 
+### P6-01e — Model-loading trust boundary (MLflow artifacts)  (2026-12-20)
+**Findings:**
+
+| Severity | Issue | Fix | Test |
+|---|---|---|---|
+| High | `RegistryClient.load_model` used `mlflow.sklearn.load_model`, which (a) unpickles artifacts logged with `serialization_format="pickle"`, (b) prepends a model's bundled `code_paths` to `sys.path`, and (c) loads skops files with the allow-list stored *inside the artifact's own `MLmodel` file*. MLflow and MinIO have no Driftwise authentication, so anyone able to write to them (or to register a model version) gets code execution in the API and worker processes on the next champion load or promotion re-score. | `load_trusted_sklearn_model()`: download the artifact, refuse non-skops formats and bundled code, check the file stays inside the model dir, and call `skops.io.load(..., trusted=SKOPS_TRUSTED_TYPES)` with Driftwise's list. New `UntrustedModelError` → API `500 untrusted_model` (reason logged, not returned). New versions are logged with `serialization_format="skops"` explicitly. | `tests/integration/test_registry_trust.py`: pickle refused; a model whitelisting `builtins.abs` in its MLmodel loads with MLflow but is refused by Driftwise; bundled code refused; RF/GB/LR trained by Driftwise still load; new versions are skops. `test_untrusted_model_artifact_is_reported_not_loaded` (API envelope) |
+
+**Why:** P6-01 "MLflow model loading — confirm no arbitrary pickle loading from untrusted
+sources; document the trust boundary". It was not confirmed, so it is now enforced.
+**Tests / dry run:** trust tests fail at import before the change; afterwards
+`tests/integration/test_registry.py` (incl. the real `mlflow server` round trip) and the closed
+loop still pass. `ruff`, `ruff format --check`, `mypy` clean; `pytest -q` → 496 passed,
+2 skipped (1 min 43 s).
+**Docs updated:** `docs/ml-core.md` §9.2 (trust boundary), `backend/README.md`, `docs/api.md`.
+**Next / caveats:** model versions logged *before* this change by an MLflow that defaulted to
+pickle would now be refused — Driftwise has always logged skops on MLflow 3.x, so only
+hand-registered versions are affected (retrain them). The skops allow-list is still a
+deserialization surface; MLflow/MinIO must stay on a private network (`SECURITY.md`).
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.
