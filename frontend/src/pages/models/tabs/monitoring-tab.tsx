@@ -150,7 +150,7 @@ export function MonitoringTab({
             </PermissionGate>
           </CardHeader>
           <CardContent className="flex flex-1 flex-col">
-            {latest.isPending && latestId ? (
+            {reports.isPending || (latest.isPending && latestId) ? (
               <Skeleton className="h-40" />
             ) : lr ? (
               <>
