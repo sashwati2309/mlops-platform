@@ -44,6 +44,21 @@ def test_access_token_roundtrip() -> None:
     assert data.user_id == 7
     assert data.role == "editor"
     assert data.expires_at > datetime.now(UTC)
+    assert data.issued_at <= datetime.now(UTC) < data.expires_at
+
+
+def test_token_predates_uses_whole_seconds() -> None:
+    changed = datetime(2026, 1, 1, 12, 0, 0, 700_000, tzinfo=UTC)
+    assert security.token_predates(changed - timedelta(seconds=1), changed)
+    assert not security.token_predates(changed.replace(microsecond=0), changed)
+    assert not security.token_predates(changed + timedelta(seconds=1), changed)
+    assert not security.token_predates(changed, None)
+
+
+def test_dummy_password_check_matches_real_cost() -> None:
+    security.dummy_password_check("anything")
+    hashed = security._dummy_hash(security.BCRYPT_ROUNDS)
+    assert hashed.startswith(b"$2b$04$")  # the test suite runs bcrypt at cost 4
 
 
 def test_expired_and_tampered_tokens_fail() -> None:
@@ -60,10 +75,10 @@ def test_expired_and_tampered_tokens_fail() -> None:
 
 def test_token_type_and_subject_are_checked() -> None:
     secret = "k" * 32
-    wrong_type = jwt.encode({"sub": "1", "exp": 9_999_999_999, "typ": "refresh"}, secret)
+    wrong_type = jwt.encode({"sub": "1", "iat": 1, "exp": 9_999_999_999, "typ": "refresh"}, secret)
     with pytest.raises(jwt.InvalidTokenError, match="access"):
         security.decode_access_token(wrong_type, secret=secret)
-    bad_sub = jwt.encode({"sub": "abc", "exp": 9_999_999_999, "typ": "access"}, secret)
+    bad_sub = jwt.encode({"sub": "abc", "iat": 1, "exp": 9_999_999_999, "typ": "access"}, secret)
     with pytest.raises(jwt.InvalidTokenError, match="subject"):
         security.decode_access_token(bad_sub, secret=secret)
 

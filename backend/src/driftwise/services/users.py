@@ -143,6 +143,7 @@ def update_user(
     if password is not None:
         _check_password(password)
         user.hashed_password = security.hash_password(password)
+        user.password_changed_at = utcnow()  # signs the user out of every existing session
     session.commit()
     return user
 
@@ -163,7 +164,10 @@ def authenticate(session: Session, email: str, password: str) -> User:
     Wrong email and wrong password produce the same error so accounts cannot be enumerated.
     """
     user = get_user_by_email(session, email)
-    if user is None or not security.verify_password(password, user.hashed_password):
+    if user is None:
+        security.dummy_password_check(password)  # same cost as a wrong password
+        raise AuthenticationError("Invalid email or password", code="invalid_credentials")
+    if not security.verify_password(password, user.hashed_password):
         raise AuthenticationError("Invalid email or password", code="invalid_credentials")
     if not user.is_active:
         raise PermissionDeniedError("This account is disabled", code="account_disabled")
@@ -252,10 +256,13 @@ def authenticate_api_key(session: Session, plaintext: str) -> User:
     """Resolve an API key to its (active) owner and stamp ``last_used_at``."""
     if not security.looks_like_api_key(plaintext):
         raise AuthenticationError("Invalid API key", code="invalid_api_key")
-    key = session.scalar(
-        select(ApiKey).where(ApiKey.hashed_key == security.hash_api_key(plaintext))
-    )
-    if key is None or key.revoked_at is not None:
+    digest = security.hash_api_key(plaintext)
+    key = session.scalar(select(ApiKey).where(ApiKey.hashed_key == digest))
+    # The indexed lookup finds the candidate; the constant-time compare is defence in depth so the
+    # final decision never depends on a short-circuiting string comparison.
+    if key is None or not security.digests_equal(key.hashed_key, digest):
+        raise AuthenticationError("Invalid or revoked API key", code="invalid_api_key")
+    if key.revoked_at is not None:
         raise AuthenticationError("Invalid or revoked API key", code="invalid_api_key")
     if not key.user.is_active:
         raise PermissionDeniedError("The key's owner is disabled", code="account_disabled")
