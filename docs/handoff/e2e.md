@@ -159,3 +159,44 @@ workers, 2 retries, `github` + `html` reporters, traces retained on failure; the
 is Chromium too). No change needed.
 
 **Docs** — `frontend/README.md` (testing section rewritten), `docs/frontend.md` (testing table).
+
+---
+
+## P5-03 · Screenshots and demo tour for docs (Task 3)
+
+**What**
+- `npm run screenshots` (`frontend/scripts/screenshots.mjs`, cross-platform Node): runs
+  `e2e/screenshots.spec.ts` with `SCREENSHOTS=1`, then `scripts/optimize-images.mjs` (sharp
+  0.35.6, palette PNG via libimagequant; per-file budget for the hero). Writes exactly
+  `docs/assets/screenshots/{page}-{theme}.png` for the 20 required pages × dark/light,
+  `overview-mobile-dark.png`, `playground-mobile-dark.png` and `docs/assets/hero-dark.png`
+  (1600×1000 @2x = 3200×2000).
+- The browser clock is pinned (`page.clock.install`, default `2026-12-18T14:20:00Z`, override
+  `SCREENSHOT_CLOCK`) so relative times / greetings / charts are identical between runs.
+- `npm run demo:record` (`scripts/demo-tour.mjs`): `e2e/demo-tour.spec.ts` (`DEMO_TOUR=1`) records
+  a 1280×800 video with an injected visible cursor — sign in → overview → models → iris detail →
+  monitoring → drifted report → playground "drifted sample" + predict → ⌘K → breast-cancer →
+  review & promote with a reason → toast. ffmpeg (host `/usr/bin/ffmpeg`, libwebp) speeds it up
+  1.55× to ~33 s at 960 px and writes both WebP and GIF, keeping the smaller:
+  **`demo.webp` 2.3 MB** (the GIF was 17 MB).
+- `docs/assets/README.md` documents regeneration (incl. the Docker variant).
+- Small UI fixes made while reviewing the recording: the model-monitoring "Latest check" card
+  flashed "No reports yet" while loading (now a skeleton); model-card titles wrap to two lines
+  instead of truncating at 1280 px.
+
+**Assets** (committed, after optimisation) — 42 screenshots 2.1 MB total (30–90 KB each; 5.6 MB
+before optimisation), `hero-dark.png` 148 KB (budget 900 KB), `demo.webp` 2.3 MB; folder total
+≈ 4.5 MB (limit 15 MB). All images opened and reviewed; a blank-image check over every PNG found
+none.
+
+**Tests / dry run** — screenshot spec 43 passed; demo tour 1 passed (51.7 s raw video);
+`node scripts/demo-tour.mjs --convert-only` and `node scripts/screenshots.mjs --optimize-only` ran
+on the host. Full e2e suite 74 passed / 0 failed (`--retries=0`). `npm run lint` 0 ·
+`typecheck` clean · `format:check` clean · `test:coverage` 149 passed (statements 88.24 %, branches
+78.30 %, functions 83.53 %, lines 89.96 %) · `build` / `build:demo` OK. One coverage run had a
+single failing test that did not reproduce in six further runs (3 × `test`, 3 × `test:coverage`);
+it looks timing-related under load — see "Known gaps".
+
+**Caveat** — `settings-system-*.png` show the "MinIO console" label; when `platform` lands the
+`object_store_console_url` rename, regenerate those two shots (`npm run screenshots -- -g
+settings-system`).

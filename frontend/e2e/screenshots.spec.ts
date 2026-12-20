@@ -174,7 +174,14 @@ const MOBILE: Shot[] = [
   },
 ];
 
+/**
+ * The mock story is anchored to "now". Pinning the browser clock (it still ticks) makes every
+ * relative time, greeting and chart identical between runs, so regenerated assets diff cleanly.
+ */
+const CLOCK = new Date(process.env.SCREENSHOT_CLOCK ?? "2026-12-18T14:20:00Z");
+
 async function capture(page: Page, shot: Shot, theme: Theme, file: string) {
+  await page.clock.install({ time: CLOCK });
   if (shot.anonymous) {
     await page.addInitScript((t) => localStorage.setItem("driftwise.theme", t), theme);
   } else {

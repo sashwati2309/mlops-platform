@@ -261,7 +261,7 @@ function ModelCard({ m }: { m: ModelSummary }) {
             <Boxes className="size-4" aria-hidden />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{m.display_name}</p>
+            <p className="line-clamp-2 text-sm leading-snug font-semibold">{m.display_name}</p>
             <p className="truncate font-mono text-[11px] text-muted-foreground">{m.name}</p>
           </div>
           <StatusBadge status={m.drift_status} />

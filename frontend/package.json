@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Driftwise web console — self-healing MLOps control plane UI",
+  "description": "Driftwise web console \u2014 self-healing MLOps control plane UI",
   "engines": {
     "node": ">=20.19"
   },
@@ -19,6 +19,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "screenshots": "node scripts/screenshots.mjs",
+    "demo:record": "node scripts/demo-tour.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
@@ -67,6 +69,7 @@
     "msw": "2.15.0",
     "prettier": "3.10.3",
     "prettier-plugin-tailwindcss": "0.8.1",
+    "sharp": "0.35.6",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
