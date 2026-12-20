@@ -471,10 +471,15 @@ export interface FeatureDrift {
   psi: number;
   js_distance: number;
   drifted: boolean;
-  reference_stats: DriftStats;
-  current_stats: DriftStats;
-  histogram: { bin_edges: number[]; reference: number[]; current: number[] };
+  /** Numeric features: summary statistics. Categorical (the prediction): class → proportion. */
+  reference_stats: DriftStats | CategoricalStats;
+  current_stats: DriftStats | CategoricalStats;
+  /** `labels` is present for categorical distributions (one per bin). */
+  histogram: { bin_edges: number[]; reference: number[]; current: number[]; labels?: string[] };
 }
+
+/** Class proportions of a categorical distribution, e.g. `{setosa: 0.33, …}`. */
+export type CategoricalStats = Record<string, number>;
 
 export interface DriftThresholds {
   ks_pvalue: number;

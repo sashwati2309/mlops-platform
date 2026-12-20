@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { FeatureDrift } from "@/lib/api/types";
 import { getDb } from "@/mocks/db";
-import { findHeading, renderApp } from "@/test/utils";
+import { FeatureDriftCard } from "@/pages/monitoring/report-detail";
+import { findHeading, renderApp, renderWithProviders } from "@/test/utils";
 
 describe("Jobs", () => {
   it("lists jobs with live status and filters by status", async () => {
@@ -87,6 +89,35 @@ describe("Monitoring", () => {
     expect(screen.getByText("Prediction drift")).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: /Drifted/ }));
     expect(screen.queryByText("sepal_width")).not.toBeInTheDocument();
+  });
+
+  it("renders categorical (prediction) drift from class proportions without class names", () => {
+    // The real backend sends class → proportion stats and histogram labels for the prediction;
+    // the card must not assume numeric stats (it used to crash before the model had loaded).
+    const f: FeatureDrift = {
+      feature: "prediction",
+      ks_statistic: 0.07,
+      p_value: 0.38,
+      psi: 0.024,
+      js_distance: 0.066,
+      drifted: false,
+      reference_stats: { setosa: 0.33, versicolor: 0.33, virginica: 0.34 },
+      current_stats: { setosa: 0.32, versicolor: 0.28, virginica: 0.4 },
+      histogram: {
+        bin_edges: [-0.5, 0.5, 1.5, 2.5],
+        labels: ["setosa", "versicolor", "virginica"],
+        reference: [0.33, 0.33, 0.34],
+        current: [0.32, 0.28, 0.4],
+      },
+    };
+    renderWithProviders(
+      <FeatureDriftCard
+        f={f}
+        thresholds={{ ks_pvalue: 0.01, psi: 0.25, psi_min_for_ks: 0.1, drift_share: 0.5 }}
+      />,
+    );
+    expect(screen.getByText("prediction")).toBeInTheDocument();
+    expect(screen.queryByText("Statistic")).not.toBeInTheDocument();
   });
 });
 
