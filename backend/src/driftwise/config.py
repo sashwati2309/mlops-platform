@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = Field(default=2.0, gt=0)
     scheduler_tick_seconds: float = Field(default=30.0, gt=0)
     model_cache_ttl_seconds: float = Field(default=15.0, ge=0)
+    model_refresh_wait_seconds: float = Field(
+        default=1.0,
+        ge=0,
+        description="How long a request waits for a champion re-check before serving the "
+        "cached model (the check continues in the background; spec addition, P6-02).",
+    )
 
     demo_mode: bool = False
     log_level: str = "INFO"

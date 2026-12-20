@@ -1,8 +1,9 @@
 """Prediction log queries, ground-truth feedback and time-series aggregation.
 
-Aggregations (traffic buckets, latency percentiles, daily live accuracy) are computed in Python over
-the raw rows of the requested window. That keeps the SQL portable between SQLite and Postgres and
-is fast for the volumes a single Driftwise deployment logs (tens of thousands of rows per day).
+Time buckets are computed in SQL as whole epoch seconds (:class:`~driftwise.db.base.epoch_seconds`,
+portable between SQLite and Postgres). Daily accuracy is a ``GROUP BY`` in the database; traffic
+needs latency percentiles, so it fetches ``(second, latency, class)`` tuples — plain numbers, no
+per-row ``datetime`` objects — and aggregates them with numpy.
 """
 
 from __future__ import annotations
@@ -14,10 +15,10 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from driftwise.db.base import utcnow
+from driftwise.db.base import epoch_seconds, utcnow
 from driftwise.db.models import MLModel, Prediction
 from driftwise.errors import NotFoundError, ValidationFailedError
 
@@ -166,11 +167,17 @@ def bulk_feedback(
 
 
 # --------------------------------------------------------------------------- aggregates
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
 def _floor(ts: datetime, bucket: timedelta) -> datetime:
-    epoch = datetime(1970, 1, 1, tzinfo=UTC)
-    seconds = int((ts - epoch).total_seconds())
+    seconds = int((ts - _EPOCH).total_seconds())
     step = int(bucket.total_seconds())
-    return epoch + timedelta(seconds=seconds - seconds % step)
+    return _EPOCH + timedelta(seconds=seconds - seconds % step)
+
+
+def _epoch(ts: datetime) -> int:
+    return int((ts - _EPOCH).total_seconds())
 
 
 def _p95(values: Iterable[float]) -> float:
@@ -180,9 +187,30 @@ def _p95(values: Iterable[float]) -> float:
 
 def latency_stats(values: Sequence[float]) -> tuple[float, float]:
     """``(mean, p95)`` in ms, both 0.0 for an empty window."""
-    if not values:
+    if len(values) == 0:
         return 0.0, 0.0
     return round(float(np.mean(values)), 4), _p95(values)
+
+
+def _bucket_latencies(
+    seconds: np.ndarray, latencies: np.ndarray, step: int
+) -> dict[int, tuple[int, float, float]]:
+    """``{bucket_start: (count, mean, p95)}`` for rows grouped into ``step``-second buckets."""
+    if seconds.size == 0:
+        return {}
+    keys = seconds - seconds % step
+    order = np.argsort(keys, kind="stable")
+    keys, latencies = keys[order], latencies[order]
+    starts, first, counts = np.unique(keys, return_index=True, return_counts=True)
+    out: dict[int, tuple[int, float, float]] = {}
+    for start, index, count in zip(starts, first, counts, strict=True):
+        group = latencies[index : index + count]
+        out[int(start)] = (
+            int(count),
+            round(float(group.mean()), 4),
+            round(float(np.percentile(group, 95)), 4),
+        )
+    return out
 
 
 def traffic(
@@ -205,32 +233,37 @@ def traffic(
         raise ValidationFailedError("Too many buckets; widen bucket_minutes", code="invalid_range")
     end = now or utcnow()
     bucket = timedelta(minutes=bucket_minutes)
+    step = int(bucket.total_seconds())
     start = _floor(end - timedelta(hours=hours), bucket) + bucket
-    query = select(Prediction.created_at, Prediction.latency_ms, Prediction.prediction).where(
-        Prediction.created_at >= start, Prediction.created_at <= end
-    )
+    columns: list[Any] = [epoch_seconds(Prediction.created_at), Prediction.latency_ms]
+    if class_counts:
+        columns.append(Prediction.prediction)
+    query = select(*columns).where(Prediction.created_at >= start, Prediction.created_at <= end)
     if model_name:
         query = query.where(Prediction.model_name == model_name)
-    latencies: dict[datetime, list[float]] = defaultdict(list)
-    classes: dict[datetime, Counter[str]] = defaultdict(Counter)
-    for created_at, latency, prediction in session.execute(query):
-        key = _floor(created_at, bucket)
-        latencies[key].append(float(latency or 0.0))
-        classes[key][prediction] += 1
+    rows = session.execute(query).all()
+
+    seconds = np.fromiter((row[0] for row in rows), dtype=np.int64, count=len(rows))
+    latencies = np.fromiter((row[1] or 0.0 for row in rows), dtype=np.float64, count=len(rows))
+    stats = _bucket_latencies(seconds, latencies, step)
+    classes: dict[int, Counter[str]] = defaultdict(Counter)
+    if class_counts:
+        for second, row in zip(seconds.tolist(), rows, strict=True):
+            classes[second - second % step][row[2]] += 1
 
     series = []
     cursor = start
     while cursor <= end:
-        values = latencies.get(cursor, [])
-        avg, p95 = latency_stats(values)
+        key = _epoch(cursor)
+        count, avg, p95 = stats.get(key, (0, 0.0, 0.0))
         point: dict[str, Any] = {
             "ts": cursor,
-            "count": len(values),
+            "count": count,
             "avg_latency_ms": avg,
             "p95_latency_ms": p95,
         }
         if class_counts:
-            point["class_counts"] = dict(classes.get(cursor, {}))
+            point["class_counts"] = dict(classes.get(key, {}))
         series.append(point)
         cursor += bucket
     return series
@@ -244,28 +277,25 @@ def performance(
         raise ValidationFailedError("days must be between 1 and 365", code="invalid_range")
     end = now or utcnow()
     first_day = _floor(end, timedelta(days=1)) - timedelta(days=days - 1)
+    second = epoch_seconds(Prediction.created_at)
+    day = (second - second % 86400).label("day")
     rows = session.execute(
-        select(Prediction.created_at, Prediction.label, Prediction.prediction).where(
+        select(
+            day,
+            func.count(),
+            func.sum(case((Prediction.label == Prediction.prediction, 1), else_=0)),
+        )
+        .where(
             Prediction.model_name == model_name,
             Prediction.label.is_not(None),
             Prediction.created_at >= first_day,
         )
-    )
-    totals: Counter[datetime] = Counter()
-    correct: Counter[datetime] = Counter()
-    for created_at, label, prediction in rows:
-        day = _floor(created_at, timedelta(days=1))
-        totals[day] += 1
-        correct[day] += int(label == prediction)
+        .group_by(day)
+    ).all()
+    totals = {int(key): (int(n), int(ok or 0)) for key, n, ok in rows}
     series = []
     for i in range(days):
-        day = first_day + timedelta(days=i)
-        n = totals.get(day, 0)
-        series.append(
-            {
-                "ts": day,
-                "accuracy": round(correct[day] / n, 4) if n else None,
-                "n_labeled": n,
-            }
-        )
+        ts = first_day + timedelta(days=i)
+        n, ok = totals.get(_epoch(ts), (0, 0))
+        series.append({"ts": ts, "accuracy": round(ok / n, 4) if n else None, "n_labeled": n})
     return series

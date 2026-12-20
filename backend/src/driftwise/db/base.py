@@ -5,9 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import DateTime, MetaData
+from sqlalchemy import BigInteger, DateTime, MetaData
 from sqlalchemy.engine import Dialect
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.types import TypeDecorator
 
 #: Deterministic constraint names so Alembic migrations are identical on SQLite and Postgres.
@@ -60,3 +62,28 @@ class Base(DeclarativeBase):
     """Base class for all ORM models."""
 
     metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+class epoch_seconds(FunctionElement[int]):  # noqa: N801 - SQL function naming
+    """Whole seconds since the Unix epoch of a :class:`UTCDateTime` column, computed in SQL.
+
+    Lets aggregates bucket rows by time without materialising a Python ``datetime`` per row.
+    Fractional seconds are truncated, matching ``int(ts.timestamp())`` for post-1970 values.
+    """
+
+    type = BigInteger()
+    inherit_cache = True
+    name = "epoch_seconds"
+
+
+@compiles(epoch_seconds)
+def _epoch_seconds_default(element: epoch_seconds, compiler: Any, **kw: Any) -> str:
+    (column,) = element.clauses
+    return f"CAST(FLOOR(EXTRACT(EPOCH FROM {compiler.process(column, **kw)})) AS BIGINT)"
+
+
+@compiles(epoch_seconds, "sqlite")
+def _epoch_seconds_sqlite(element: epoch_seconds, compiler: Any, **kw: Any) -> str:
+    # UTCDateTime stores naive UTC text ("YYYY-MM-DD HH:MM:SS.ffffff"); %s truncates the fraction.
+    (column,) = element.clauses
+    return f"CAST(strftime('%s', {compiler.process(column, **kw)}) AS INTEGER)"
