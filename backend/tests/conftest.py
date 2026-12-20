@@ -1,0 +1,159 @@
+"""Shared fixtures for the Driftwise backend test suite.
+
+Isolation model:
+* every test gets a fresh SQLite application database and ``DATA_DIR`` (cheap: one migration);
+* the MLflow store (SQLite + artifact folder) is shared per session because creating it is slow —
+  tests therefore use unique model names (see ``model_name``).
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
+os.environ.setdefault("GIT_PYTHON_REFRESH", "quiet")
+
+from driftwise.config import Settings
+
+ADMIN_EMAIL = "admin@driftwise.dev"
+PASSWORD = "driftwise-test"
+_counter = itertools.count(1)
+
+
+@pytest.fixture(scope="session")
+def mlflow_store(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    root = tmp_path_factory.mktemp("mlflow")
+    return {
+        "tracking_uri": f"sqlite:///{(root / 'mlflow.db').as_posix()}",
+        "artifact_root": str(root / "artifacts"),
+    }
+
+
+def make_settings(tmp_path: Path, mlflow_store: dict[str, str], **overrides: Any) -> Settings:
+    values: dict[str, Any] = {
+        "environment": "test",
+        "database_url": f"sqlite:///{(tmp_path / 'app.db').as_posix()}",
+        "mlflow_tracking_uri": mlflow_store["tracking_uri"],
+        "mlflow_artifact_root": mlflow_store["artifact_root"],
+        "data_dir": tmp_path / "data",
+        "secret_key": "test-secret-key-with-enough-entropy-0123456789",
+        "admin_email": ADMIN_EMAIL,
+        "admin_password": PASSWORD,
+        "model_cache_ttl_seconds": 60.0,
+        "worker_poll_seconds": 0.05,
+        "scheduler_tick_seconds": 0.05,
+        "log_level": "INFO",
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+@pytest.fixture
+def settings(tmp_path: Path, mlflow_store: dict[str, str]) -> Settings:
+    return make_settings(tmp_path, mlflow_store)
+
+
+@pytest.fixture
+def ctx(settings: Settings) -> Iterator[Any]:
+    from driftwise.services.context import AppContext
+    from driftwise.services.users import ensure_bootstrap_admin
+
+    context = AppContext(settings)
+    context.migrate()
+    with context.db.session() as session:
+        ensure_bootstrap_admin(session, settings)
+    yield context
+    context.close()
+
+
+@pytest.fixture
+def session(ctx: Any) -> Iterator[Any]:
+    with ctx.db.session() as s:
+        yield s
+
+
+@pytest.fixture
+def app(ctx: Any) -> Any:
+    from driftwise.api.app import create_app
+
+    return create_app(ctx=ctx)
+
+
+@pytest.fixture
+def client(app: Any) -> Iterator[Any]:
+    from fastapi.testclient import TestClient
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def model_name() -> str:
+    """A model name unique within the shared MLflow store."""
+    return f"m{next(_counter)}-{uuid.uuid4().hex[:6]}"
+
+
+class Auth:
+    """Creates users per role and hands out request headers."""
+
+    def __init__(self, client: Any, ctx: Any) -> None:
+        self.client = client
+        self.ctx = ctx
+        self._headers: dict[str, dict[str, str]] = {}
+
+    def login(self, email: str, password: str = PASSWORD) -> dict[str, str]:
+        response = self.client.post(
+            "/api/v1/auth/login", json={"email": email, "password": password}
+        )
+        assert response.status_code == 200, response.text
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    def headers(self, role: str) -> dict[str, str]:
+        if role not in self._headers:
+            if role == "admin":
+                self._headers[role] = self.login(ADMIN_EMAIL)
+            else:
+                from driftwise.services.users import create_user
+
+                email = f"{role}@driftwise.dev"
+                with self.ctx.db.session() as s:
+                    create_user(s, email=email, name=role.title(), password=PASSWORD, role=role)
+                self._headers[role] = self.login(email)
+        return self._headers[role]
+
+    @property
+    def admin(self) -> dict[str, str]:
+        return self.headers("admin")
+
+    @property
+    def editor(self) -> dict[str, str]:
+        return self.headers("editor")
+
+    @property
+    def viewer(self) -> dict[str, str]:
+        return self.headers("viewer")
+
+
+@pytest.fixture
+def auth(client: Any, ctx: Any) -> Auth:
+    return Auth(client, ctx)
+
+
+@pytest.fixture
+def run_jobs(ctx: Any) -> Callable[[], int]:
+    """Drain the job queue synchronously in the test thread."""
+    from driftwise.worker.runner import Worker
+
+    worker = Worker(ctx, worker_id="test-worker", run_scheduler=False, log_flush_interval=0.05)
+
+    def _run() -> int:
+        return worker.run_until_empty()
+
+    return _run
