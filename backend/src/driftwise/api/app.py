@@ -19,7 +19,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from driftwise import __version__
 from driftwise.api.errors import install_error_handlers
 from driftwise.api.middleware import RequestContextMiddleware
-from driftwise.api.routers import auth, events, system
+from driftwise.api.routers import (
+    auth,
+    datasets,
+    events,
+    experiments,
+    jobs,
+    models,
+    monitoring,
+    overview,
+    predictions,
+    system,
+)
 from driftwise.config import Settings, get_settings
 from driftwise.logging import configure_logging
 from driftwise.services import users
@@ -121,6 +132,17 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
     )
 
     app.include_router(system.ops_router)
-    for module in (auth, system, events):
+    for module in (
+        auth,
+        system,
+        events,
+        overview,
+        models,
+        predictions,
+        monitoring,
+        jobs,
+        experiments,
+        datasets,
+    ):
         app.include_router(module.router, prefix=API_PREFIX)
     return app

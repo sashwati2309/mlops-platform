@@ -67,6 +67,58 @@ labels use route templates).
 **Next / caveats:** Metric route labels are rebuilt from path params because FastAPI 0.16x keeps
 included routes un-prefixed in `scope["route"]`.
 
+### P2-05 … P2-14 — Model lifecycle, serving, feedback, monitoring, datasets and the job worker  (2026-12-20)
+**What:**
+- **Models & versions** (`services.models`, `/models...`): create from a built-in dataset or an
+  uploaded one (`dataset:<id>`, optional `target`), reference data snapshotted to its own CSV
+  (never overwritten), default policy, optional initial `train` job; `ModelSummary`/`ModelDetail`
+  with champion/challenger refs, drift status (drifting / warning: any PSI > 0.1 or share > 0 /
+  healthy / unknown), 24 h traffic and 7-day live accuracy; versions, version detail (confusion
+  matrix, feature importance), compare, promote (serving cache invalidated), rollback to
+  `previous`; events for every step.
+- **Training & gate** (`services.training`): reference + labelled feedback → `build_training_frame`
+  → `train` → `log_training_run` (tags `driftwise.trigger`, dataset info) → `decide` →
+  promote / reject / leave as challenger per `auto_promote`. The champion is **re-scored on the
+  candidate's hold-out** (apples-to-apples), falling back to its logged metrics.
+- **Serving** (`services.serving`): thread-safe champion cache, alias re-resolution every
+  `MODEL_CACHE_TTL_SECONDS`, immediate invalidation on promotion, keeps serving the cached model
+  during a registry hiccup; batch predict with full probability vectors; one INSERT per request;
+  409 `no_champion` (checked first), 422 `schema_error` listing missing/non-numeric/null fields;
+  Prometheus counters/histograms.
+- **Feedback & series** (`services.predictions`): labels as class name or index (single + bulk),
+  prediction log with `labeled` filter, traffic buckets (empty buckets filled, class counts,
+  mean/p95 latency) and daily live accuracy — aggregated in Python for SQLite/Postgres parity.
+- **Monitoring** (`services.monitoring`): window query vs. reference, `compute_drift` with the
+  policy's thresholds and prediction drift, stored report, `drift.detected` / `drift.cleared` only
+  on state change, auto-queued `retrain_pipeline` (trigger `drift`) unless one is queued/running or
+  a drift retrain succeeded within the policy window (cooldown); reports, detail, timeline
+  (PSI per feature), fleet summary.
+- **Datasets** (`services.datasets`): CSV upload (size limit, parse errors, schema validation with
+  column lists), profile + 50-row preview, explicit `POST /models/{name}/reference`.
+- **Overview** KPIs (+ models, recent events, 24 h hourly traffic), **experiments & runs** linked to
+  model versions, **policies** with validated ranges.
+- **Job system** (`services.jobs`, `driftwise.worker`): atomic claim via conditional UPDATE,
+  worker loop with heartbeats and orphan recovery, per-job log capture (thread-filtered handler
+  flushed by a background thread so logs stream while running), progress, cooperative cancel,
+  failures store error + traceback and emit `job.failed`; handlers `train`, `drift_check`,
+  `retrain_pipeline`, `simulate_traffic`; policy scheduler without duplicates; in-process worker
+  thread for dev.
+- **Simulation** (`services.simulation`): traffic through the real serving path (source
+  `simulator`); ground truth is the true class of the sampled reference row (measurement drift via
+  `generate_traffic(include_target=True)`), so accuracy genuinely drops under drift and recovers
+  after retraining.
+**Why:** This is the closed loop of SPEC §8 — the product's core promise.
+**Tests / dry run:** closed-loop integration test (train → promote → traffic with drift + labels
+→ drift detected → drift-triggered retrain with `n_production_rows > 0` → promoted because the
+old champion lost accuracy on the shifted hold-out → serving switches → cooldown → events), RBAC
+matrix over every endpoint, hot reload after a promotion made "elsewhere", job claim race with
+three threads, cancel while running, log streaming, scheduler dedupe, in-process worker via the
+app lifespan, upload validation, drift detected → cleared. Results in the commit body.
+**Docs updated:** this file.
+**Next / caveats:** MLflow prints "Registered model ..." lines to stdout during training (not
+ours). The drift engine's false-positive rate depends on window size; small daily windows need
+stricter thresholds (the demo uses PSI 0.25 / KS 0.01).
+
 ## Spec deviations
 - **Alembic location:** the migration environment lives in `backend/src/driftwise/db/alembic/`
   (not `backend/alembic/`) so migrations ship inside the wheel/container image and run via
@@ -75,3 +127,19 @@ included routes un-prefixed in `scope["route"]`.
   running jobs, which SPEC §7.6 mentions) and a `worker_heartbeats` table (worker liveness for
   `/system/health`).
 - **Additional settings:** `AUTO_MIGRATE` (default `true`) and `MAX_UPLOAD_MB` (default `50`).
+- **Additional fields:** `ModelDetail.reference_dataset_id` and `initial_job_id`, `ModelVersion`
+  is returned with `description` ignored by the schema; `Job.cancel_requested`;
+  `POST /models` accepts an optional `target` for `dataset:<id>`; drift reports and job results
+  carry `job_id` / `skipped` / `reason`; train results add `champion_metrics`,
+  `champion_metrics_source`, `n_train`, `n_test`, `n_production_rows`, `algorithm`, `trigger`.
+- **`GET /events` lives in its own router**; `type` also accepts a prefix ending in `.`;
+  `GET /jobs` `status`/`type` accept comma-separated lists.
+- **Promotion gate fairness:** the champion is re-evaluated on the candidate's hold-out set instead
+  of comparing against metrics logged at its own training time (SPEC §8 says "decide(candidate,
+  champion, policy)"; this is the same call with comparable inputs).
+- **Auto-retrain cooldown:** no new drift-triggered retrain while a drift retrain succeeded within
+  the policy's `window_hours` (otherwise a persisting shift would retrain on every check because the
+  reference never changes silently).
+- **Simulator ground truth:** labels are the true class of the sampled reference row (measurement
+  drift) rather than a separately trained oracle — measured degradation instead of model
+  disagreement.

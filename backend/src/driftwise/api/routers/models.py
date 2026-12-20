@@ -1,0 +1,248 @@
+"""Models, versions, promotion/rollback, comparison, policies and reference data."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Query, status
+
+from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer
+from driftwise.api.schemas.common import error_responses
+from driftwise.api.schemas.datasets import SetReferenceRequest
+from driftwise.api.schemas.models import (
+    CompareResponse,
+    ModelCreate,
+    ModelDetail,
+    ModelSummary,
+    ModelUpdate,
+    ModelVersion,
+    ModelVersionDetail,
+    Policy,
+    PolicyUpdate,
+    PromoteRequest,
+    RollbackRequest,
+)
+from driftwise.errors import ValidationFailedError
+from driftwise.services import datasets as dataset_service
+from driftwise.services import models as model_service
+from driftwise.services import policies
+
+router = APIRouter(prefix="/models", tags=["models"])
+
+
+@router.get(
+    "", response_model=list[ModelSummary], summary="List models", responses=error_responses(401)
+)
+def list_models(_: Viewer, ctx: CtxDep, session: SessionDep) -> list[ModelSummary]:
+    """Every managed model with its champion, challenger, drift status and live accuracy."""
+    rows = model_service.list_model_rows(session)
+    return [
+        ModelSummary.model_validate(s) for s in model_service.summarize_many(ctx, session, rows)
+    ]
+
+
+@router.post(
+    "",
+    response_model=ModelDetail,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a model",
+    responses=error_responses(401, 403, 404, 409, 422),
+)
+def create_model(
+    body: ModelCreate, principal: Editor, ctx: CtxDep, session: SessionDep
+) -> ModelDetail:
+    """Register a model on a built-in dataset or an uploaded one and (by default) queue training.
+
+    The model's reference data is snapshotted to its own file and only changes when set explicitly
+    via `POST /models/{name}/reference`.
+    """
+    model, job_id = model_service.create_model(
+        ctx,
+        session,
+        name=body.name,
+        display_name=body.display_name,
+        description=body.description,
+        dataset=body.dataset,
+        train_now=body.train_now,
+        algorithm=body.algorithm,
+        target=body.target,
+        actor=principal.email,
+        trigger="api" if principal.via == "api_key" else "manual",
+    )
+    data = model_service.detail(ctx, session, model)
+    data["initial_job_id"] = job_id
+    return ModelDetail.model_validate(data)
+
+
+@router.get(
+    "/{name}",
+    response_model=ModelDetail,
+    summary="Model detail",
+    responses=error_responses(401, 404),
+)
+def get_model(name: str, _: Viewer, ctx: CtxDep, session: SessionDep) -> ModelDetail:
+    model = model_service.get_model(session, name)
+    return ModelDetail.model_validate(model_service.detail(ctx, session, model))
+
+
+@router.patch(
+    "/{name}",
+    response_model=ModelDetail,
+    summary="Rename or describe a model",
+    responses=error_responses(401, 403, 404, 422),
+)
+def update_model(
+    name: str, body: ModelUpdate, _: Editor, ctx: CtxDep, session: SessionDep
+) -> ModelDetail:
+    model = model_service.get_model(session, name)
+    model_service.update_model(
+        session, model, display_name=body.display_name, description=body.description
+    )
+    return ModelDetail.model_validate(model_service.detail(ctx, session, model))
+
+
+@router.get(
+    "/{name}/versions",
+    response_model=list[ModelVersion],
+    summary="List versions",
+    responses=error_responses(401, 404),
+)
+def list_versions(name: str, _: Viewer, ctx: CtxDep, session: SessionDep) -> list[ModelVersion]:
+    """Registered versions, newest first."""
+    model = model_service.get_model(session, name)
+    return [
+        ModelVersion.model_validate(model_service.version_dict(v))
+        for v in model_service.registry_versions(ctx, model.name)
+    ]
+
+
+@router.get(
+    "/{name}/compare",
+    response_model=CompareResponse,
+    summary="Compare versions side by side",
+    responses=error_responses(401, 404, 422),
+)
+def compare_versions(
+    name: str,
+    _: Viewer,
+    ctx: CtxDep,
+    session: SessionDep,
+    versions: Annotated[str, Query(description="Comma-separated versions, e.g. `3,4`.")],
+) -> CompareResponse:
+    try:
+        numbers = [int(v) for v in versions.split(",") if v.strip()]
+    except ValueError as exc:
+        raise ValidationFailedError(
+            "versions must be comma-separated integers", code="invalid_versions"
+        ) from exc
+    model = model_service.get_model(session, name)
+    details = model_service.compare(ctx, model, numbers)
+    return CompareResponse(versions=[ModelVersionDetail.model_validate(d) for d in details])
+
+
+@router.get(
+    "/{name}/versions/{version}",
+    response_model=ModelVersionDetail,
+    summary="Version detail",
+    responses=error_responses(401, 404),
+)
+def get_version(
+    name: str, version: int, _: Viewer, ctx: CtxDep, session: SessionDep
+) -> ModelVersionDetail:
+    """Metrics, parameters, lineage tags, confusion matrix and feature importance."""
+    model = model_service.get_model(session, name)
+    return ModelVersionDetail.model_validate(model_service.version_detail(ctx, model, version))
+
+
+@router.post(
+    "/{name}/versions/{version}/promote",
+    response_model=ModelVersion,
+    summary="Promote a version to champion",
+    responses=error_responses(401, 403, 404),
+)
+def promote_version(
+    name: str,
+    version: int,
+    principal: Editor,
+    ctx: CtxDep,
+    session: SessionDep,
+    body: PromoteRequest | None = None,
+) -> ModelVersion:
+    """Point the `champion` alias at this version; serving switches immediately."""
+    model = model_service.get_model(session, name)
+    data = model_service.promote(
+        ctx, session, model, version, actor=principal.email, reason=body.reason if body else None
+    )
+    return ModelVersion.model_validate(data)
+
+
+@router.post(
+    "/{name}/rollback",
+    response_model=ModelVersion,
+    summary="Roll back the champion",
+    responses=error_responses(401, 403, 404, 409),
+)
+def rollback(
+    name: str,
+    principal: Editor,
+    ctx: CtxDep,
+    session: SessionDep,
+    body: RollbackRequest | None = None,
+) -> ModelVersion:
+    """Return production to the version holding the `previous` alias (or a given version)."""
+    model = model_service.get_model(session, name)
+    data = model_service.rollback(
+        ctx,
+        session,
+        model,
+        version=body.version if body else None,
+        actor=principal.email,
+        reason=body.reason if body else None,
+    )
+    return ModelVersion.model_validate(data)
+
+
+@router.get(
+    "/{name}/policy",
+    response_model=Policy,
+    tags=["policies"],
+    summary="Get the automation policy",
+    responses=error_responses(401, 404),
+)
+def get_policy(name: str, _: Viewer, session: SessionDep) -> Policy:
+    model = model_service.get_model(session, name)
+    return Policy.model_validate(
+        model_service.policy_dict(policies.get_policy(session, model.name))
+    )
+
+
+@router.put(
+    "/{name}/policy",
+    response_model=Policy,
+    tags=["policies"],
+    summary="Update the automation policy",
+    responses=error_responses(401, 403, 404, 422),
+)
+def update_policy(name: str, body: PolicyUpdate, principal: Editor, session: SessionDep) -> Policy:
+    """Change drift-check cadence, thresholds, auto-retrain and the promotion gate."""
+    model = model_service.get_model(session, name)
+    policy = policies.update_policy(
+        session, model.name, body.model_dump(exclude_none=True), actor=principal.email
+    )
+    return Policy.model_validate(model_service.policy_dict(policy))
+
+
+@router.post(
+    "/{name}/reference",
+    response_model=ModelDetail,
+    tags=["datasets"],
+    summary="Set the reference dataset",
+    responses=error_responses(401, 403, 404, 422),
+)
+def set_reference(
+    name: str, body: SetReferenceRequest, principal: Editor, ctx: CtxDep, session: SessionDep
+) -> ModelDetail:
+    """Point drift checks and training at another dataset (validated against the schema)."""
+    model = model_service.get_model(session, name)
+    dataset_service.set_reference(ctx, session, model, body.dataset_id, actor=principal.email)
+    return ModelDetail.model_validate(model_service.detail(ctx, session, model))
