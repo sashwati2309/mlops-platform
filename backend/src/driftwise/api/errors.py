@@ -49,8 +49,10 @@ def error_response(
 
 async def _driftwise_error(_: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, DriftwiseError)
-    headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
-    return error_response(exc.status_code, exc.code, exc.message, exc.details, headers)
+    headers = dict(exc.headers)
+    if exc.status_code == 401:
+        headers.setdefault("WWW-Authenticate", "Bearer")
+    return error_response(exc.status_code, exc.code, exc.message, exc.details, headers or None)
 
 
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:

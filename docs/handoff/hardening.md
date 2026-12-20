@@ -31,6 +31,28 @@ password change survives (documented in `token_predates`). Tokens issued before 
 have an `iat`, so nobody is signed out by the upgrade. API keys are not revoked by a password
 change (they are separate credentials; revoke them explicitly).
 
+### P6-01b — Login brute-force protection  (2026-12-20)
+**Findings:**
+
+| Severity | Issue | Fix | Test |
+|---|---|---|---|
+| Medium | `POST /auth/login` accepted unlimited guesses (online password guessing; bcrypt cost alone allows ~4 guesses/s/core). | Dependency-free `services/ratelimit.AttemptLimiter`: sliding window of failures per `email|client-ip`, `429 rate_limited` + `Retry-After` once `LOGIN_MAX_ATTEMPTS` (5) failures fall inside `LOGIN_WINDOW_SECONDS` (300); success resets; key count bounded (LRU, 10 000) so e-mail spraying cannot exhaust memory; `0` disables. Domain errors can now carry headers (`DriftwiseError.headers`). | `tests/unit/api/test_ratelimit.py` (7), `test_login_is_rate_limited_after_repeated_failures`, `test_successful_login_resets_the_failure_count`, `test_lockout_expires`, `test_rate_limit_can_be_disabled` |
+
+**Why:** P6-01 "login brute force"; kept in-process and dependency-free as requested.
+**Tests / dry run:** unit tests written first (module missing → fail); the two lock-out
+integration tests fail against the previous router and pass with the fix. `ruff`, `ruff format
+--check`, `mypy` (76 files) clean; `pytest -q` → 437 passed, 2 skipped (1 min 27 s).
+`docs/api/openapi.json` regenerated (login documents `429`; `error_responses` knows `413`/`429`).
+**Docs updated:** `backend/README.md` (settings + security notes), `docs/api.md` (429).
+**Next / caveats (platform):** the limiter is per process (effective limit × uvicorn workers).
+Behind nginx every request comes from the proxy address unless uvicorn trusts
+`X-Forwarded-For`: set `FORWARDED_ALLOW_IPS` (uvicorn env var) to the web container's address
+or network in compose, otherwise the key degrades to "per e-mail" — which still stops guessing
+but lets an attacker lock a known account for 5 minutes. The frontend should show the 429
+message (`error.message`) on the login form; it already renders error envelopes generically.
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.
+- Settings `LOGIN_MAX_ATTEMPTS` (5) and `LOGIN_WINDOW_SECONDS` (300); `POST /auth/login` may
+  answer `429 rate_limited` with `Retry-After`.

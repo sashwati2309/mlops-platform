@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, status
 
 from driftwise.api.deps import Admin, CtxDep, Editor, SessionDep, Viewer
 from driftwise.api.schemas.auth import (
@@ -17,7 +17,9 @@ from driftwise.api.schemas.auth import (
 )
 from driftwise.api.schemas.common import error_responses
 from driftwise.db import models as orm
+from driftwise.errors import AuthenticationError, RateLimitedError
 from driftwise.services import security, users
+from driftwise.services.ratelimit import login_key
 
 router = APIRouter()
 
@@ -39,11 +41,29 @@ def _api_key(key: orm.ApiKey) -> ApiKey:
     response_model=TokenResponse,
     tags=["auth"],
     summary="Log in with email and password",
-    responses=error_responses(401, 403, 422),
+    responses=error_responses(401, 403, 422, 429),
 )
-def login(body: LoginRequest, ctx: CtxDep, session: SessionDep) -> TokenResponse:
-    """Exchange credentials for a bearer token used by the web console."""
-    user = users.authenticate(session, body.email, body.password)
+def login(body: LoginRequest, request: Request, ctx: CtxDep, session: SessionDep) -> TokenResponse:
+    """Exchange credentials for a bearer token used by the web console.
+
+    Repeated failures for the same e-mail from the same address are throttled: after
+    `LOGIN_MAX_ATTEMPTS` failures within `LOGIN_WINDOW_SECONDS` the endpoint answers
+    `429 rate_limited` with a `Retry-After` header until the window has passed.
+    """
+    limiter = ctx.login_limiter
+    key = login_key(body.email, request.client.host if request.client else None)
+    retry_after = limiter.retry_after(key)
+    if retry_after is not None:
+        raise RateLimitedError(
+            "Too many failed sign-in attempts; try again later",
+            retry_after=retry_after,
+        )
+    try:
+        user = users.authenticate(session, body.email, body.password)
+    except AuthenticationError:
+        limiter.record_failure(key)
+        raise
+    limiter.reset(key)
     token, expires_in = security.create_access_token(
         user.id,
         user.role,

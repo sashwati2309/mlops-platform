@@ -105,6 +105,8 @@ development.
 | `LOG_LEVEL` | `INFO` | Log level |
 | `LOG_JSON` | `false` | One JSON object per log line (containers) |
 | `MAX_UPLOAD_MB` | `50` | Largest accepted CSV upload |
+| `LOGIN_MAX_ATTEMPTS` | `5` | Failed logins per e-mail + client IP within the window before `429` (`0` disables) |
+| `LOGIN_WINDOW_SECONDS` | `300` | Sliding window and lock-out length for failed logins |
 
 Standard MLflow/S3 variables (`MLFLOW_S3_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, …) pass through.
 Driftwise sets `MLFLOW_DISABLE_TELEMETRY=true` unless you set it yourself.
@@ -137,7 +139,10 @@ implementation details are:
   compare, revoked keys and keys of disabled owners are refused, and a key acts with its owner's
   current role.
 * **Login** — unknown e-mails cost the same bcrypt work as wrong passwords, so accounts cannot be
-  enumerated through timing.
+  enumerated through timing. After `LOGIN_MAX_ATTEMPTS` failures for the same e-mail and client IP
+  within `LOGIN_WINDOW_SECONDS`, `POST /auth/login` answers `429 rate_limited` with `Retry-After`
+  (a success resets the count). The limiter is in-memory and per process; behind a reverse proxy
+  set uvicorn's `FORWARDED_ALLOW_IPS` to the proxy address so the real client IP is used.
 
 ## Database migrations
 

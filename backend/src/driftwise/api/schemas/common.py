@@ -44,7 +44,9 @@ def error_responses(*codes: int) -> dict[int | str, dict[str, Any]]:
         403: "Authenticated but not allowed (role too low)",
         404: "Resource not found",
         409: "Conflict with the current state",
+        413: "Request body too large",
         422: "Validation error",
+        429: "Too many attempts; see the Retry-After header",
         503: "A dependency (database or MLflow) is unavailable",
     }
     return {

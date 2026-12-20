@@ -73,6 +73,16 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = Field(default=50, ge=1, description="Largest accepted CSV upload.")
 
+    login_max_attempts: int = Field(
+        default=5,
+        ge=0,
+        description="Failed logins per e-mail and client IP within the window before a "
+        "temporary lock-out (429). 0 disables the limit.",
+    )
+    login_window_seconds: int = Field(
+        default=300, ge=1, description="Sliding window (and lock-out length) for failed logins."
+    )
+
     @field_validator("log_level")
     @classmethod
     def _upper_log_level(cls, value: str) -> str:
