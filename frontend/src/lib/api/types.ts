@@ -1,0 +1,627 @@
+/**
+ * Types mirroring the REST API contract in docs/design/SPEC.md §7 exactly.
+ * JSON is snake_case on the wire and we keep it that way end to end — no mapping layer.
+ * Timestamps are ISO-8601 UTC strings.
+ */
+
+export type ISODateString = string;
+
+// ---------------------------------------------------------------------------
+// Common
+// ---------------------------------------------------------------------------
+
+export interface Paginated<T> {
+  items: T[];
+  total: number;
+}
+
+export interface ErrorEnvelope {
+  error: { code: string; message: string; details?: Record<string, unknown> };
+}
+
+export type Role = "admin" | "editor" | "viewer";
+
+// ---------------------------------------------------------------------------
+// 7.1 Auth & users
+// ---------------------------------------------------------------------------
+
+export interface User {
+  id: number;
+  email: string;
+  name: string;
+  role: Role;
+  is_active: boolean;
+  created_at: ISODateString;
+  last_login_at: ISODateString | null;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: "bearer";
+  expires_in: number;
+  user: User;
+}
+
+export interface CreateUserRequest {
+  email: string;
+  name: string;
+  password: string;
+  role: Role;
+}
+
+export interface UpdateUserRequest {
+  name?: string;
+  role?: Role;
+  is_active?: boolean;
+  password?: string;
+}
+
+export interface ApiKey {
+  id: number;
+  name: string;
+  prefix: string;
+  created_at: ISODateString;
+  last_used_at: ISODateString | null;
+  revoked_at: ISODateString | null;
+  user_email: string;
+}
+
+export interface ApiKeyCreated extends ApiKey {
+  /** Plaintext key — returned exactly once, at creation. */
+  key: string;
+}
+
+// ---------------------------------------------------------------------------
+// 7.2 System
+// ---------------------------------------------------------------------------
+
+export interface SystemInfo {
+  app_name: string;
+  version: string;
+  environment: string;
+  demo_mode: boolean;
+  mlflow_ui_url: string;
+  minio_console_url: string;
+}
+
+export type ComponentStatus = "up" | "down";
+export type OverallHealth = "healthy" | "degraded" | "down";
+
+export interface ComponentHealth {
+  status: ComponentStatus;
+  latency_ms: number | null;
+  detail: string | null;
+}
+
+export interface SystemHealth {
+  status: OverallHealth;
+  version: string;
+  uptime_s: number;
+  components: {
+    database: ComponentHealth;
+    mlflow: ComponentHealth;
+    worker: ComponentHealth;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7.3 Overview
+// ---------------------------------------------------------------------------
+
+export interface OverviewKpis {
+  models: number;
+  predictions_24h: number;
+  avg_latency_ms_24h: number;
+  p95_latency_ms_24h: number;
+  drift_alerts_7d: number;
+  jobs_running: number;
+  live_accuracy_7d: number | null;
+  labeled_24h: number;
+}
+
+export interface TrafficPoint {
+  ts: ISODateString;
+  count: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface ModelTrafficPoint extends TrafficPoint {
+  class_counts: Record<string, number>;
+}
+
+export interface Overview {
+  kpis: OverviewKpis;
+  models: ModelSummary[];
+  recent_events: Event[];
+  traffic: TrafficPoint[];
+}
+
+// ---------------------------------------------------------------------------
+// 7.4 Models & versions
+// ---------------------------------------------------------------------------
+
+export type DriftStatus = "healthy" | "warning" | "drifting" | "unknown";
+export type VersionStatus = "candidate" | "champion" | "archived" | "rejected";
+export type Algorithm = "random_forest" | "gradient_boosting" | "logistic_regression";
+
+export type Metrics = Record<string, number>;
+
+export interface VersionRef {
+  version: number;
+  metrics: Metrics;
+  promoted_at: ISODateString | null;
+  algorithm: Algorithm | string;
+}
+
+export interface ModelSummary {
+  name: string;
+  display_name: string;
+  description: string | null;
+  task: "classification";
+  dataset: string;
+  n_features: number;
+  class_names: string[];
+  champion: VersionRef | null;
+  challenger: VersionRef | null;
+  latest_version: number | null;
+  n_versions: number;
+  drift_status: DriftStatus;
+  last_drift_check_at: ISODateString | null;
+  drift_share: number | null;
+  predictions_24h: number;
+  live_accuracy: number | null;
+  created_at: ISODateString;
+  updated_at: ISODateString;
+}
+
+export interface FeatureSchema {
+  name: string;
+  dtype: "numeric";
+  description: string;
+  unit: string;
+}
+
+export interface ModelSchema {
+  features: FeatureSchema[];
+  target: string;
+  class_names: string[];
+}
+
+export interface ModelDetail extends ModelSummary {
+  schema: ModelSchema;
+  policy: Policy;
+  /** Present on the POST /models response when train_now was requested. */
+  initial_job_id?: number | null;
+}
+
+export interface CreateModelRequest {
+  name: string;
+  display_name: string;
+  description?: string;
+  dataset: string;
+  train_now?: boolean;
+  algorithm?: Algorithm;
+}
+
+export interface UpdateModelRequest {
+  display_name?: string;
+  description?: string;
+}
+
+export type JobTrigger = "manual" | "schedule" | "drift" | "api" | "seed";
+
+export interface ModelVersion {
+  version: number;
+  run_id: string | null;
+  aliases: string[];
+  status: VersionStatus;
+  metrics: Metrics;
+  params: Record<string, string>;
+  tags: Record<string, string>;
+  algorithm: Algorithm | string;
+  created_at: ISODateString;
+  promoted_at: ISODateString | null;
+  promoted_by: string | null;
+  reason: string | null;
+  n_train: number | null;
+  n_production_rows: number | null;
+  trigger: JobTrigger | string | null;
+}
+
+export interface ModelVersionDetail extends ModelVersion {
+  confusion_matrix: number[][];
+  class_names: string[];
+  feature_importance: Record<string, number>;
+}
+
+export interface PromoteRequest {
+  reason?: string;
+}
+
+export interface RollbackRequest {
+  version?: number;
+  reason?: string;
+}
+
+export interface CompareResponse {
+  versions: ModelVersionDetail[];
+}
+
+// ---------------------------------------------------------------------------
+// 7.5 Experiments & runs
+// ---------------------------------------------------------------------------
+
+export interface Experiment {
+  id: string;
+  name: string;
+  n_runs: number;
+  last_run_at: ISODateString | null;
+}
+
+export type RunStatus = "RUNNING" | "SCHEDULED" | "FINISHED" | "FAILED" | "KILLED";
+
+export interface Run {
+  run_id: string;
+  run_name: string | null;
+  experiment_id: string;
+  experiment_name: string;
+  status: RunStatus | string;
+  start_time: ISODateString | null;
+  end_time: ISODateString | null;
+  duration_s: number | null;
+  metrics: Metrics;
+  params: Record<string, string>;
+  tags: Record<string, string>;
+  model_name: string | null;
+  model_version: number | null;
+}
+
+export interface MetricPoint {
+  step: number;
+  value: number;
+  timestamp: number | ISODateString;
+}
+
+export interface RunDetail extends Run {
+  metric_history: Record<string, MetricPoint[]>;
+  artifacts: string[];
+}
+
+// ---------------------------------------------------------------------------
+// 7.6 Jobs
+// ---------------------------------------------------------------------------
+
+export type JobType =
+  "train" | "drift_check" | "retrain_pipeline" | "simulate_traffic" | "seed_demo";
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+export interface PromotionDecision {
+  promote: boolean;
+  reason:
+    "no_champion" | "beats_champion" | "below_floor" | "did_not_beat_champion" | "metric_missing";
+  message: string;
+  metric: string;
+  candidate_value: number | null;
+  champion_value: number | null;
+  delta: number | null;
+}
+
+export interface TrainJobParams {
+  algorithm?: Algorithm;
+  hyperparams?: Record<string, number | string | boolean | null>;
+  include_feedback?: boolean;
+  auto_promote?: boolean;
+}
+
+export interface DriftCheckJobParams {
+  window_hours?: number;
+  min_samples?: number;
+}
+
+export interface RetrainJobParams extends DriftCheckJobParams, TrainJobParams {
+  force?: boolean;
+}
+
+export interface SimulateTrafficJobParams {
+  n: number;
+  drift: number;
+  drift_features?: string[];
+  label_fraction: number;
+}
+
+export type JobParams =
+  | TrainJobParams
+  | DriftCheckJobParams
+  | RetrainJobParams
+  | SimulateTrafficJobParams
+  | Record<string, unknown>;
+
+export interface JobResult {
+  // train
+  version?: number;
+  metrics?: Metrics;
+  decision?: PromotionDecision;
+  promoted?: boolean;
+  // drift_check
+  report_id?: number;
+  dataset_drift?: boolean;
+  drift_share?: number;
+  retrain_job_id?: number | null;
+  skipped?: boolean;
+  // simulate_traffic
+  n?: number;
+  labeled?: number;
+  [key: string]: unknown;
+}
+
+export interface Job {
+  id: number;
+  type: JobType;
+  model_name: string;
+  status: JobStatus;
+  trigger: JobTrigger;
+  params: JobParams;
+  result: JobResult | null;
+  error: string | null;
+  logs: string | null;
+  progress: number;
+  created_by: string | null;
+  created_at: ISODateString;
+  started_at: ISODateString | null;
+  finished_at: ISODateString | null;
+  duration_s: number | null;
+  cancel_requested?: boolean;
+}
+
+export interface CreateJobRequest {
+  type: JobType;
+  model_name: string;
+  params: JobParams;
+}
+
+export interface JobFilters {
+  model?: string;
+  status?: JobStatus;
+  type?: JobType;
+  limit?: number;
+  offset?: number;
+}
+
+// ---------------------------------------------------------------------------
+// 7.7 Serving, predictions & feedback
+// ---------------------------------------------------------------------------
+
+export type FeatureValues = Record<string, number>;
+
+export interface PredictRequest {
+  instances: FeatureValues[];
+  return_probabilities?: boolean;
+}
+
+export interface PredictionResult {
+  id: string;
+  prediction: string;
+  class_index: number;
+  probabilities: Record<string, number> | null;
+}
+
+export interface PredictResponse {
+  model_name: string;
+  model_version: number;
+  predictions: PredictionResult[];
+  latency_ms: number;
+}
+
+export type PredictionSource = "api" | "ui" | "simulator";
+
+export interface Prediction {
+  id: string;
+  model_name: string;
+  model_version: number;
+  features: FeatureValues;
+  prediction: string;
+  class_index: number;
+  probabilities: Record<string, number> | null;
+  latency_ms: number;
+  source: PredictionSource;
+  created_at: ISODateString;
+  label: string | null;
+  label_at: ISODateString | null;
+  correct: boolean | null;
+}
+
+export interface FeedbackRequest {
+  label: string;
+}
+
+export interface BatchFeedbackRequest {
+  items: { prediction_id: string; label: string }[];
+}
+
+export interface PerformancePoint {
+  ts: ISODateString;
+  accuracy: number | null;
+  n_labeled: number;
+}
+
+// ---------------------------------------------------------------------------
+// 7.8 Monitoring
+// ---------------------------------------------------------------------------
+
+export interface DriftStats {
+  mean: number;
+  std: number;
+  min: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  max: number;
+}
+
+export interface FeatureDrift {
+  feature: string;
+  ks_statistic: number;
+  p_value: number;
+  psi: number;
+  js_distance: number;
+  drifted: boolean;
+  reference_stats: DriftStats;
+  current_stats: DriftStats;
+  histogram: { bin_edges: number[]; reference: number[]; current: number[] };
+}
+
+export interface DriftThresholds {
+  ks_pvalue: number;
+  psi: number;
+  psi_min_for_ks: number;
+  drift_share: number;
+}
+
+export interface DriftReportSummary {
+  id: number;
+  model_name: string;
+  model_version: number | null;
+  created_at: ISODateString;
+  window_start: ISODateString;
+  window_end: ISODateString;
+  n_reference: number;
+  n_current: number;
+  dataset_drift: boolean;
+  drift_share: number;
+  n_drifted: number;
+  n_features: number;
+}
+
+export interface DriftReport extends DriftReportSummary {
+  features: FeatureDrift[];
+  prediction_drift: FeatureDrift | null;
+  thresholds: DriftThresholds;
+}
+
+export interface DriftTimelinePoint {
+  report_id: number;
+  created_at: ISODateString;
+  drift_share: number;
+  dataset_drift: boolean;
+  features: Record<string, number>;
+}
+
+export interface MonitoringSummaryRow {
+  model_name: string;
+  display_name: string;
+  drift_status: DriftStatus;
+  drift_share: number | null;
+  last_check_at: ISODateString | null;
+  n_drifted: number;
+  n_features: number;
+}
+
+// ---------------------------------------------------------------------------
+// 7.9 Datasets
+// ---------------------------------------------------------------------------
+
+export type DatasetKind = "reference" | "training" | "upload";
+
+export interface Dataset {
+  id: number;
+  name: string;
+  model_name: string | null;
+  kind: DatasetKind;
+  n_rows: number;
+  n_cols: number;
+  columns: string[];
+  created_by: string | null;
+  created_at: ISODateString;
+}
+
+export interface FeatureProfile {
+  mean: number;
+  std: number;
+  min: number;
+  p25: number;
+  p50: number;
+  p75: number;
+  max: number;
+  missing: number;
+  histogram: { bin_edges: number[]; counts: number[] };
+}
+
+export interface DatasetProfile {
+  n_rows: number;
+  n_cols: number;
+  features: Record<string, FeatureProfile>;
+  target: Record<string, number> | null;
+}
+
+export interface DatasetDetail extends Dataset {
+  profile: DatasetProfile;
+  preview: Record<string, number | string | null>[];
+}
+
+// ---------------------------------------------------------------------------
+// 7.10 Automation & activity
+// ---------------------------------------------------------------------------
+
+export interface Policy {
+  model_name: string;
+  enabled: boolean;
+  drift_check_interval_minutes: number;
+  window_hours: number;
+  min_samples: number;
+  drift_share_threshold: number;
+  ks_pvalue_threshold: number;
+  psi_threshold: number;
+  auto_retrain: boolean;
+  auto_promote: boolean;
+  promotion_metric: string;
+  promotion_min_delta: number;
+  include_feedback: boolean;
+  updated_at: ISODateString | null;
+  updated_by: string | null;
+}
+
+export type PolicyUpdate = Omit<Policy, "model_name" | "updated_at" | "updated_by">;
+
+export type EventSeverity = "info" | "success" | "warning" | "error";
+
+export type EventType =
+  | "model.created"
+  | "model.trained"
+  | "model.promoted"
+  | "model.rejected"
+  | "model.rolled_back"
+  | "drift.detected"
+  | "drift.cleared"
+  | "retrain.triggered"
+  | "job.failed"
+  | "dataset.uploaded"
+  | "policy.updated"
+  | "api_key.created"
+  | "api_key.revoked"
+  | "user.created";
+
+export interface Event {
+  id: number;
+  type: EventType | string;
+  severity: EventSeverity;
+  model_name: string | null;
+  title: string;
+  message: string;
+  payload: Record<string, unknown> | null;
+  actor: string | null;
+  created_at: ISODateString;
+}
+
+export interface EventFilters {
+  model?: string;
+  severity?: EventSeverity;
+  type?: string;
+  limit?: number;
+  offset?: number;
+}

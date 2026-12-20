@@ -1,0 +1,113 @@
+/**
+ * One function per endpoint in SPEC §7. Pages never call fetch directly —
+ * they use the TanStack Query hooks in ./hooks.ts which wrap these.
+ */
+import { http, type QueryParams } from "./client";
+import type * as T from "./types";
+
+const enc = encodeURIComponent;
+
+export const api = {
+  // 7.1 auth & users
+  login: (body: T.LoginRequest) =>
+    http.post<T.LoginResponse>("/auth/login", body, { skipAuthRedirect: true }),
+  me: () => http.get<T.User>("/auth/me"),
+  listUsers: () => http.get<T.User[]>("/users"),
+  createUser: (body: T.CreateUserRequest) => http.post<T.User>("/users", body),
+  updateUser: (id: number, body: T.UpdateUserRequest) => http.patch<T.User>(`/users/${id}`, body),
+  deleteUser: (id: number) => http.delete(`/users/${id}`),
+  listApiKeys: () => http.get<T.ApiKey[]>("/api-keys"),
+  createApiKey: (name: string) => http.post<T.ApiKeyCreated>("/api-keys", { name }),
+  revokeApiKey: (id: number) => http.delete(`/api-keys/${id}`),
+
+  // 7.2 system
+  systemInfo: () => http.get<T.SystemInfo>("/system/info"),
+  systemHealth: () => http.get<T.SystemHealth>("/system/health"),
+
+  // 7.3 overview
+  overview: () => http.get<T.Overview>("/overview"),
+
+  // 7.4 models & versions
+  listModels: () => http.get<T.ModelSummary[]>("/models"),
+  createModel: (body: T.CreateModelRequest) => http.post<T.ModelDetail>("/models", body),
+  getModel: (name: string) => http.get<T.ModelDetail>(`/models/${enc(name)}`),
+  updateModel: (name: string, body: T.UpdateModelRequest) =>
+    http.patch<T.ModelDetail>(`/models/${enc(name)}`, body),
+  listVersions: (name: string) => http.get<T.ModelVersion[]>(`/models/${enc(name)}/versions`),
+  getVersion: (name: string, version: number) =>
+    http.get<T.ModelVersionDetail>(`/models/${enc(name)}/versions/${version}`),
+  promote: (name: string, version: number, body: T.PromoteRequest) =>
+    http.post<T.ModelVersion>(`/models/${enc(name)}/versions/${version}/promote`, body),
+  rollback: (name: string, body: T.RollbackRequest) =>
+    http.post<T.ModelVersion>(`/models/${enc(name)}/rollback`, body),
+  compare: (name: string, versions: number[]) =>
+    http.get<T.CompareResponse>(`/models/${enc(name)}/compare`, { versions: versions.join(",") }),
+
+  // 7.5 experiments & runs
+  listExperiments: () => http.get<T.Experiment[]>("/experiments"),
+  listRuns: (params: { model?: string; experiment_id?: string; limit?: number } = {}) =>
+    http.get<T.Run[]>("/runs", params),
+  getRun: (runId: string) => http.get<T.RunDetail>(`/runs/${enc(runId)}`),
+
+  // 7.6 jobs
+  listJobs: (filters: T.JobFilters = {}) =>
+    http.get<T.Paginated<T.Job>>("/jobs", filters as QueryParams),
+  createJob: (body: T.CreateJobRequest) => http.post<T.Job>("/jobs", body),
+  getJob: (id: number) => http.get<T.Job>(`/jobs/${id}`),
+  cancelJob: (id: number) => http.post<T.Job>(`/jobs/${id}/cancel`),
+
+  // 7.7 serving, predictions & feedback
+  predict: (name: string, body: T.PredictRequest) =>
+    http.post<T.PredictResponse>(`/models/${enc(name)}/predict`, body),
+  listPredictions: (
+    name: string,
+    params: { limit?: number; offset?: number; labeled?: boolean } = {},
+  ) => http.get<T.Paginated<T.Prediction>>(`/models/${enc(name)}/predictions`, params),
+  sendFeedback: (predictionId: string, label: string) =>
+    http.post<T.Prediction>(`/predictions/${enc(predictionId)}/feedback`, { label }),
+  sendBatchFeedback: (name: string, body: T.BatchFeedbackRequest) =>
+    http.post<{ updated: number }>(`/models/${enc(name)}/feedback`, body),
+  traffic: (name: string, hours = 24, bucketMinutes = 60) =>
+    http.get<T.ModelTrafficPoint[]>(`/models/${enc(name)}/traffic`, {
+      hours,
+      bucket_minutes: bucketMinutes,
+    }),
+  performance: (name: string, days = 14) =>
+    http.get<T.PerformancePoint[]>(`/models/${enc(name)}/performance`, { days }),
+
+  // 7.8 monitoring
+  listDriftReports: (name: string, limit = 50) =>
+    http.get<T.DriftReportSummary[]>(`/models/${enc(name)}/drift/reports`, { limit }),
+  getDriftReport: (id: number) => http.get<T.DriftReport>(`/drift/reports/${id}`),
+  runDriftCheck: (name: string, body: T.DriftCheckJobParams = {}) =>
+    http.post<T.Job>(`/models/${enc(name)}/drift/check`, body),
+  driftTimeline: (name: string, days = 30) =>
+    http.get<T.DriftTimelinePoint[]>(`/models/${enc(name)}/drift/timeline`, { days }),
+  monitoringSummary: () => http.get<T.MonitoringSummaryRow[]>("/monitoring/summary"),
+
+  // 7.9 datasets
+  listDatasets: (model?: string) => http.get<T.Dataset[]>("/datasets", { model }),
+  uploadDataset: (input: {
+    file: File;
+    name: string;
+    model_name?: string;
+    kind?: T.DatasetKind;
+  }) => {
+    const form = new FormData();
+    form.set("file", input.file);
+    form.set("name", input.name);
+    if (input.model_name) form.set("model_name", input.model_name);
+    if (input.kind) form.set("kind", input.kind);
+    return http.post<T.Dataset>("/datasets", form);
+  },
+  getDataset: (id: number) => http.get<T.DatasetDetail>(`/datasets/${id}`),
+  setReference: (name: string, datasetId: number) =>
+    http.post<T.ModelDetail>(`/models/${enc(name)}/reference`, { dataset_id: datasetId }),
+
+  // 7.10 automation & activity
+  getPolicy: (name: string) => http.get<T.Policy>(`/models/${enc(name)}/policy`),
+  updatePolicy: (name: string, body: T.PolicyUpdate) =>
+    http.put<T.Policy>(`/models/${enc(name)}/policy`, body),
+  listEvents: (filters: T.EventFilters = {}) =>
+    http.get<T.Paginated<T.Event>>("/events", filters as QueryParams),
+};

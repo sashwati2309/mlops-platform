@@ -1,0 +1,278 @@
+import {
+  ChevronDown,
+  GitCompareArrows,
+  Play,
+  Radar,
+  RotateCcw,
+  SquareTerminal,
+  Crown,
+} from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
+import { LaunchJobDialog } from "@/components/jobs/launch-job-dialog";
+import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
+import { PermissionGate } from "@/components/common/permission-gate";
+import { ErrorState } from "@/components/common/states";
+import { StatusBadge } from "@/components/common/status-badge";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { errorMessage } from "@/lib/api/client";
+import { useModel, useRunDriftCheck, useVersions } from "@/lib/api/hooks";
+import { useAuth } from "@/lib/auth";
+import { MODEL_TABS } from "@/lib/constants";
+import { MonitoringTab } from "./tabs/monitoring-tab";
+import { OverviewTab } from "./tabs/overview-tab";
+import { PolicyTab } from "./tabs/policy-tab";
+import { PredictionsTab } from "./tabs/predictions-tab";
+import { VersionsTab } from "./tabs/versions-tab";
+
+type Tab = (typeof MODEL_TABS)[number];
+const TAB_LABELS: Record<Tab, string> = {
+  overview: "Overview",
+  versions: "Versions",
+  monitoring: "Monitoring",
+  predictions: "Predictions",
+  policy: "Policy",
+};
+
+export default function ModelDetailPage() {
+  const { name = "", tab: tabParam } = useParams();
+  const navigate = useNavigate();
+  const { can } = useAuth();
+  const model = useModel(name);
+  const versions = useVersions(name);
+  const driftCheck = useRunDriftCheck(name);
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [promoteOpen, setPromoteOpen] = useState(false);
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const tab: Tab = (MODEL_TABS as readonly string[]).includes(tabParam ?? "")
+    ? (tabParam as Tab)
+    : "overview";
+
+  if (tabParam && !(MODEL_TABS as readonly string[]).includes(tabParam)) {
+    return (
+      <ErrorState
+        error={new Error(`There is no "${tabParam}" tab on a model page.`)}
+        title="Page not found"
+      />
+    );
+  }
+  if (model.isError) return <ErrorState error={model.error} onRetry={() => model.refetch()} />;
+
+  const m = model.data;
+  const list = versions.data ?? [];
+  const champion = list.find((v) => v.aliases.includes("champion")) ?? null;
+  const challenger = list.find((v) => v.aliases.includes("challenger")) ?? null;
+  const previous = list.find((v) => v.aliases.includes("previous")) ?? null;
+
+  const runCheck = async () => {
+    try {
+      const job = await driftCheck.mutateAsync({});
+      toast.success(`Drift check #${job.id} queued`, {
+        action: { label: "View job", onClick: () => navigate(`/jobs/${job.id}`) },
+      });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+
+  return (
+    <>
+      <header className="mb-6">
+        {m ? (
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-semibold tracking-tight md:text-2xl">
+                  {m.display_name}
+                </h1>
+                <StatusBadge status={m.drift_status} />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
+                <code className="font-mono text-xs text-foreground/80">{m.name}</code>
+                <span aria-hidden>·</span>
+                <span>dataset {m.dataset}</span>
+                <span aria-hidden>·</span>
+                <span>
+                  {m.n_features} features → {m.class_names.length} classes
+                </span>
+                {m.champion && (
+                  <StatusBadge status="champion" label={`Champion v${m.champion.version}`} />
+                )}
+                {m.challenger && (
+                  <StatusBadge status="challenger" label={`Challenger v${m.challenger.version}`} />
+                )}
+              </div>
+              {m.description && (
+                <p className="max-w-3xl text-[13px] leading-relaxed text-muted-foreground">
+                  {m.description}
+                </p>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" asChild>
+                <Link to={`/playground?model=${m.name}`}>
+                  <SquareTerminal /> Try it
+                </Link>
+              </Button>
+              <PermissionGate capability="train">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={runCheck}
+                  loading={driftCheck.isPending}
+                >
+                  <Radar /> Run drift check
+                </Button>
+              </PermissionGate>
+              <PermissionGate capability="train">
+                <Button variant="primary" size="sm" onClick={() => setLaunchOpen(true)}>
+                  <Play /> Train
+                </Button>
+              </PermissionGate>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="secondary" size="icon-sm" aria-label="More actions">
+                    <ChevronDown />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="w-56">
+                  <DropdownMenuItem
+                    disabled={!challenger || !can("promote")}
+                    onSelect={() => setPromoteOpen(true)}
+                  >
+                    <Crown /> Promote challenger{challenger ? ` v${challenger.version}` : ""}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!previous || !can("promote")}
+                    onSelect={() => setRollbackOpen(true)}
+                  >
+                    <RotateCcw /> Roll back{previous ? ` to v${previous.version}` : ""}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={list.length < 2}
+                    onSelect={() =>
+                      navigate(
+                        `/models/${m.name}/compare?versions=${list
+                          .slice(0, 2)
+                          .map((v) => v.version)
+                          .reverse()
+                          .join(",")}`,
+                      )
+                    }
+                  >
+                    <GitCompareArrows /> Compare latest versions
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <Skeleton className="h-7 w-72" />
+            <Skeleton className="h-4 w-96" />
+          </div>
+        )}
+      </header>
+
+      {m && challenger && challenger.status === "candidate" && (
+        <Card className="mb-6 flex flex-col gap-3 border-info/30 bg-info-soft/40 p-4 sm:flex-row sm:items-center">
+          <div className="flex-1">
+            <p className="text-[13px] font-medium">
+              Challenger v{challenger.version} is waiting for review
+            </p>
+            <p className="text-[13px] text-muted-foreground">
+              {challenger.reason ??
+                "It passed the promotion gate but auto-promote is off for this model."}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="secondary" size="sm" asChild>
+              <Link
+                to={`/models/${m.name}/compare?versions=${champion?.version ?? ""},${challenger.version}`}
+              >
+                <GitCompareArrows /> Compare
+              </Link>
+            </Button>
+            <PermissionGate capability="promote">
+              <Button variant="primary" size="sm" onClick={() => setPromoteOpen(true)}>
+                <Crown /> Review &amp; promote
+              </Button>
+            </PermissionGate>
+          </div>
+        </Card>
+      )}
+
+      <Tabs
+        value={tab}
+        onValueChange={(t) =>
+          navigate(t === "overview" ? `/models/${name}` : `/models/${name}/${t}`)
+        }
+      >
+        <TabsList className="mb-6">
+          {MODEL_TABS.map((t) => (
+            <TabsTrigger key={t} value={t}>
+              {TAB_LABELS[t]}
+              {t === "versions" && list.length > 0 && (
+                <Badge variant="neutral" className="h-4 px-1.5 text-[10px]">
+                  {list.length}
+                </Badge>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        {m && (
+          <TabsContent value={tab}>
+            {tab === "overview" && <OverviewTab model={m} />}
+            {tab === "versions" && <VersionsTab model={m} versions={versions} />}
+            {tab === "monitoring" && (
+              <MonitoringTab model={m} onRunCheck={runCheck} running={driftCheck.isPending} />
+            )}
+            {tab === "predictions" && <PredictionsTab model={m} />}
+            {tab === "policy" && <PolicyTab model={m} />}
+          </TabsContent>
+        )}
+      </Tabs>
+
+      {m && (
+        <LaunchJobDialog
+          open={launchOpen}
+          onOpenChange={setLaunchOpen}
+          defaultType="train"
+          defaultModel={m.name}
+          lockModel
+        />
+      )}
+      {m && (
+        <PromoteDialog
+          modelName={m.name}
+          version={challenger}
+          champion={champion}
+          open={promoteOpen}
+          onOpenChange={setPromoteOpen}
+        />
+      )}
+      {m && (
+        <RollbackDialog
+          modelName={m.name}
+          current={champion}
+          target={previous}
+          open={rollbackOpen}
+          onOpenChange={setRollbackOpen}
+        />
+      )}
+    </>
+  );
+}
