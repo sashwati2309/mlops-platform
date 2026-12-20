@@ -371,3 +371,47 @@ so a test-only override started `uvicorn driftwise.api.app:create_app --factory`
   The API workstream should delete that file and the coordinator should keep it out of the merge.
 **Tests / dry run:** commands above; `bash -n` + shellcheck + PowerShell parse after the edits;
 `docker compose down -v` afterwards.
+
+---
+
+## Summary for the coordinator
+
+### Full-stack smoke test after merging backend + frontend + infra
+Run from the merged repository root (Linux/macOS shell; PowerShell equivalents in brackets):
+
+```bash
+docker compose pull minio postgres          # proves quay.io/minio/minio is reachable (never pulled in the sandbox)
+make test-infra                             # compose configs, shellcheck, PowerShell parse, bucket tests
+make setup && make lint && make test        # backend + frontend suites            [.\scripts\dev.ps1 setup|lint|test]
+make demo                                   # build all images, start with demo data, wait for healthy
+                                            #                                       [.\scripts\dev.ps1 demo]
+make smoke                                  # health, readiness, login, models, predict  [.\scripts\smoke.ps1]
+docker compose --profile demo ps -a         # seed: Exited (0); simulator, api, worker, web, mlflow: Up
+docker compose logs minio-init seed --tail=20
+make down && make up && make smoke          # data survives a restart (predict still works)
+make clean YES=1                            # remove containers and volumes
+```
+
+If the demo seed takes longer than the default wait, `docker compose --profile demo up -d --wait
+--wait-timeout 420` matches the CI setting.
+
+### Contracts other workstreams must meet (all listed in the entries above)
+- `driftwise api --host 0.0.0.0 --port 8000 [--reload]`, `driftwise worker`,
+  `driftwise seed --demo` (idempotent), `driftwise simulate <model> --forever` (low default rate),
+  `driftwise dev`; `GET /healthz` returns 200 without auth.
+- Backend Postgres integration tests read `DRIFTWISE_TEST_POSTGRES_URL` in CI (rename in `ci.yml`
+  if needed). Remove the committed `backend/mlflow.db` on `wip/api`.
+- Frontend: keep `DRIFTWISE_API_URL` in `vite.config.ts`, add `playwright.config.ts` with a
+  `webServer` for mock mode (CI `e2e` job), keep fonts self-hosted (CSP).
+- README (P5-04) should link CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CHANGELOG,
+  `docs/configuration.md`, `docs/deployment.md`; the setup guide (P5-05) can reuse
+  `docs/deployment.md#legacy-troubleshooting` and the troubleshooting table.
+
+### Environment notes
+- Installed in this container for testing: PowerShell 7.7.1 (packages.microsoft.com), and in
+  `/home/claude/venvs/infra`: mlflow 3.18.2, shellcheck-py, actionlint-py, pre-commit, ruff,
+  pytest, moto, boto3, check-jsonschema.
+- Base images pulled and left in place for reuse: `postgres:16-alpine`, `node:22-alpine`,
+  `nginxinc/nginx-unprivileged:1.31-alpine`, `caddy:2-alpine`, `alpine`, `busybox:stable`,
+  `python:3.12-slim`. All `driftwise-infra-test/*` images, `infra-test` containers, networks and
+  volumes were removed.
