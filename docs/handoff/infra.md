@@ -233,3 +233,43 @@ health checks and the manual bucket step.
 **Next / caveats:** `dev`, `setup`, `test*`, `lint`, `format` were only dry-run up to their
 prerequisite checks: the backend package and frontend app are not in this branch yet. Run
 `make setup && make test && make lint` (or the `dev.ps1` equivalents) after the merge.
+
+### P4-06 — CI workflow (`.github/workflows/ci.yml`)  (2026-12-20)
+**What:** Triggers: push to `master`, every pull request, manual dispatch. `concurrency` cancels
+superseded PR runs (master runs always finish); top-level `permissions: contents: read`.
+Jobs (all with timeouts):
+- **backend** — matrix Python 3.11/3.12, Postgres 16 service (`DRIFTWISE_TEST_POSTGRES_URL` exported
+  for Postgres-backed integration tests), `setup-uv` with cache keyed on `backend/pyproject.toml`,
+  `uv pip install --system -e ".[dev,postgres]"`, `ruff check` (GitHub annotations),
+  `ruff format --check`, `mypy`, `pytest --cov` (XML + JUnit), Markdown coverage table in the job
+  summary, artifacts per Python version.
+- **frontend** — Node 22 with npm cache, `npm ci`, `lint`, `format:check`, `typecheck`,
+  `test:coverage`, `build`, `build:demo`; coverage artifact.
+- **e2e** — `npx playwright install --with-deps chromium`, `npm run test:e2e` (`CI=true`);
+  report + traces uploaded on failure.
+- **infra** — compose config (default, demo profile, dev override, Caddy overlay, and a diff proving
+  `.env.example` = compose defaults), `bash -n` + shellcheck, `check-powershell.ps1` under `pwsh`,
+  `actionlint`, `pytest docker/mlflow`.
+- **docker** — Buildx builds of backend, frontend, frontend-demo and mlflow images (no push) with
+  per-image GitHub Actions cache.
+- **compose-smoke** (after docker) — reloads the three images from that cache under the names
+  compose expects, `docker compose --profile demo up -d --no-build --wait`, `scripts/smoke.sh`,
+  `ps` + logs artifact on failure, `down -v` always.
+**Why:** ROADMAP P4-06 — every PR proves lint, types, tests, builds and a real stack.
+**Tests / dry run:**
+- `actionlint` 1.7.12 (`actionlint-py`, with shellcheck integration) → 0 findings.
+- Every command of the **infra** job executed locally in sequence → all passed (4 bucket tests).
+- docker / compose-smoke steps are the same builds and commands verified in P4-01…P4-05
+  (`up --wait` with the demo profile, smoke 6/6 on the stub stack).
+- Not executable here (no GitHub runner; backend/frontend code not in this branch): backend,
+  frontend and e2e jobs. Script names match `frontend/package.json` on `wip/web` (`lint`,
+  `format:check`, `typecheck`, `test:coverage`, `build`, `build:demo`, `test:e2e`).
+**Docs updated:** this file; CONTRIBUTING.md (P4-07) describes the checks.
+**Next / caveats:**
+- **e2e** needs `frontend/playwright.config.ts` with a `webServer` that starts the mock-mode app
+  (`npm run dev:mock` or a preview of `build:demo`) — web/docs workstream (P5-01).
+- **backend**: if Postgres integration tests use another variable name than
+  `DRIFTWISE_TEST_POSTGRES_URL`, rename it in `ci.yml`.
+- `compose-smoke` waits up to 420 s for the demo seed; ROADMAP P2-17 targets < 2 min.
+- Action majors pinned by tag (`checkout@v5`, `setup-python@v6`, `setup-node@v6`, `setup-uv@v7`,
+  `upload-artifact@v5`, `docker/*@v3/v5/v6`); Dependabot keeps them current.
