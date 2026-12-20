@@ -137,6 +137,33 @@ After the change `bandit -r backend/src` → **0 issues** (3 annotated skips), `
 **Next / caveats (platform/CI):** consider adding `bandit -r backend/src -q` and `pip-audit` to
 CI (both are clean now).
 
+### P6-01g — Dependency audit  (2026-12-20)
+**What:**
+- `pip-audit -l` on the resolved environment (fastapi 0.168.3, starlette 1.11.2, mlflow 3.18.2,
+  scikit-learn 1.10.0, python-multipart 0.0.37, PyJWT 2.15.1, …): **no known vulnerabilities**.
+- `npm audit --omit=dev` and `npm audit` in `frontend/` (read-only): **0 vulnerabilities**.
+- But the *declared floors* in `backend/pyproject.toml` allowed vulnerable versions. `pip-audit`
+  of the lowest allowed versions found: starlette 0.38.6 (14 advisories, fixed by 1.3.1),
+  mlflow 3.1.0 (52, fixed by 3.18.0), scikit-learn 1.4.0 (PYSEC-2024-110, fixed by 1.5.0),
+  python-multipart 0.0.9 (14, fixed by 0.0.31), PyJWT 2.8.0 (19, fixed by 2.15.0), and the dev
+  dependency pytest 8.2.0 (PYSEC-2026-1845, fixed by 9.0.3).
+- Floors raised: `starlette>=1.3.1` (new explicit dependency), `mlflow>=3.18,<4`,
+  `scikit-learn>=1.5`, `python-multipart>=0.0.31`, `pyjwt>=2.15`, dev `pytest>=9.0.3`.
+  `uv pip compile --resolution lowest-direct` of the new floors → `pip-audit` clean.
+- Compatibility of the floors: a separate venv pinned to fastapi 0.133.0, starlette 1.3.1,
+  mlflow 3.18.0, scikit-learn 1.5.0, python-multipart 0.0.31, PyJWT 2.15.0 ran the whole suite:
+  495 passed; the only failure was the OpenAPI snapshot (older FastAPI renders schemas
+  differently — expected). It also exposed one real bug: `predict`'s `source` query parameter
+  defaulted to `""`, which does not match its own pattern and made **every** predict call 422 on
+  FastAPI versions that validate defaults. Fixed (`str | None = None`); OpenAPI regenerated.
+**Why:** P6-01 dependency audit.
+**Tests / dry run:** main venv `ruff`, `mypy` clean; `pytest -q` → 496 passed, 2 skipped.
+Floors venv as above. `docs/api/openapi.json` regenerated.
+**Docs updated:** this file; comment in `pyproject.toml`.
+**Next / caveats:** numpy/pandas/scipy floors (1.26/2.1/1.11) have no Python 3.12 wheels at
+their lowest versions; they were not changed (no advisories) but cannot be lowest-tested on
+3.12. The `.venv`-independent `requirements.txt` at the repo root belongs to platform.
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.
