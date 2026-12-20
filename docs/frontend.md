@@ -174,7 +174,18 @@ Edit `mocks/data/story.ts` (versions, drift function, accuracy curve, policy). E
 reports, events, jobs, traffic and predictions — is derived from it. `mocks/db.test.ts` asserts the
 story stays coherent.
 
-## 8. Testing
+## 8. Accessibility & responsiveness
+
+* Keyboard: skip link, visible focus rings (`--ring`), every dialog/menu/select is a Radix primitive
+  with focus management; ⌘K/Ctrl+K palette; tables are real `<table>`s with `aria-sort`.
+* Screen readers: icon-only buttons have `aria-label`s, status badges pair icon + text, charts carry
+  `aria-label`s, logs are a `role="log"` live region, toasts are announced by sonner.
+* Contrast: text tokens are ≥ 4.5:1 in both themes (enforced by `contrast.test.ts`).
+* Motion: `prefers-reduced-motion` disables animations globally and in `motion` components.
+* Layout: mobile-first; sidebar becomes a sheet below `lg`, tables scroll horizontally, multi-column
+  grids collapse at `md`/`xl`. Target widths: 375, 768, 1280 and 1440 px.
+
+## 9. Testing
 
 | Kind | Where | Notes |
 |---|---|---|
@@ -182,8 +193,8 @@ story stays coherent.
 | Contract | `mocks/handlers.test.ts`, `mocks/db.test.ts` | every endpoint through the typed client |
 | Component | `components/__tests__` | primitives, DataTable, charts, app shell, palette |
 | Page | `pages/__tests__` | full app at a route against MSW: login flow, promote, launch job, predict, API keys, policy… |
-| Accessibility | page tests run axe-core on key pages | |
-| E2E | `e2e/` (Playwright) | smoke test against the mock-mode dev server |
+| Accessibility | `pages/__tests__/a11y.test.tsx`, `styles/contrast.test.ts` | axe-core on every main page (colour contrast excluded in jsdom); token contrast ≥ 4.5:1 computed from the OKLCH values in both themes |
+| E2E | `e2e/` (Playwright) | `smoke.spec.ts` against the mock-mode dev server (desktop + mobile projects); opt-in `screenshots.spec.ts` captures every page in both themes |
 
 `npm run test:coverage` enforces global thresholds (lines/statements 70 %, functions 65 %,
 branches 60 %).

@@ -63,7 +63,8 @@ export default defineConfig(({ mode }) => {
       globals: true,
       environment: "jsdom",
       setupFiles: ["./src/test/setup.ts"],
-      css: false,
+      // Only the design-token stylesheet is loaded (raw) by tests — see src/styles/contrast.test.ts.
+      css: { include: [/globals\.css/] },
       include: ["src/**/*.test.{ts,tsx}"],
       testTimeout: 15000,
       coverage: {
