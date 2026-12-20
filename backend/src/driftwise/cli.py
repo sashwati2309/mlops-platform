@@ -386,12 +386,12 @@ def export_openapi(
     import tempfile
 
     from driftwise.api.app import create_app
-    from driftwise.config import Settings
+    from driftwise.config import Settings, sqlite_url
 
     with tempfile.TemporaryDirectory() as tmp:
         settings = Settings(
             database_url="sqlite://",
-            mlflow_tracking_uri=f"sqlite:///{Path(tmp, 'mlflow.db').as_posix()}",
+            mlflow_tracking_uri=sqlite_url(Path(tmp, "mlflow.db")),
             mlflow_artifact_root=str(Path(tmp, "artifacts")),
             data_dir=Path(tmp, "data"),
             auto_migrate=False,
@@ -399,7 +399,10 @@ def export_openapi(
         )
         schema = create_app(settings).openapi()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(schema, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    # Explicit LF: the committed document must not change when exported on Windows.
+    path.write_text(
+        json.dumps(schema, indent=2, sort_keys=False) + "\n", encoding="utf-8", newline="\n"
+    )
     typer.echo(f"Wrote OpenAPI {schema['openapi']} with {len(schema['paths'])} paths to {path}")
 
 

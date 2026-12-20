@@ -71,6 +71,10 @@ def lr_result(iris_data: tuple[pd.DataFrame, DatasetSchema]) -> TrainResult:
     return train(df, schema, TrainConfig(algorithm="logistic_regression"))
 
 
+def _tail(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")[-2000:]
+
+
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -100,13 +104,13 @@ def mlflow_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         "1",
     ]
     url = f"http://127.0.0.1:{port}"
-    with log_path.open("w") as log:
+    with log_path.open("w", encoding="utf-8") as log:
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
                 if process.poll() is not None:
-                    pytest.fail(f"mlflow server exited early:\n{log_path.read_text()[-2000:]}")
+                    pytest.fail(f"mlflow server exited early:\n{_tail(log_path)}")
                 try:
                     with urllib.request.urlopen(f"{url}/health", timeout=1) as response:
                         if response.status == 200:
@@ -114,7 +118,7 @@ def mlflow_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
                 except OSError:
                     time.sleep(0.25)
             else:
-                pytest.fail(f"mlflow server did not start:\n{log_path.read_text()[-2000:]}")
+                pytest.fail(f"mlflow server did not start:\n{_tail(log_path)}")
             yield url
         finally:
             process.terminate()
