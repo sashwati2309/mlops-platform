@@ -11,7 +11,7 @@ import io
 import logging
 import re
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -32,11 +32,26 @@ logger = logging.getLogger(__name__)
 
 PREVIEW_ROWS = 50
 MAX_COLUMNS = 500
+#: Largest number of data rows accepted in one upload (memory guard; ~10x the demo traffic).
+MAX_ROWS = 1_000_000
+#: Accepted file name extensions ("" = no extension). Content is always parsed as CSV.
+ALLOWED_EXTENSIONS = frozenset({".csv", ".txt", ""})
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def _safe_stem(name: str) -> str:
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "dataset"
     return stem[:60]
+
+
+def upload_basename(filename: str | None) -> str:
+    """The bare file name of an uploaded file, whatever OS the browser runs on.
+
+    Browsers may send a full client path (old Edge/IE send ``C:\\Users\\me\\data.csv``).
+    ``PureWindowsPath`` splits on both ``\\`` and ``/``, so no directory part survives.
+    """
+    name = PureWindowsPath(filename or "").name
+    return _CONTROL_CHARS.sub("", name).strip() or "upload.csv"
 
 
 def _relative(ctx: AppContext, path: Path) -> str:
@@ -163,6 +178,14 @@ def create_from_upload(
             code="invalid_kind",
             details={"allowed": DATASET_KINDS},
         )
+    basename = upload_basename(filename)
+    stem, extension = Path(basename).stem, Path(basename).suffix.lower()
+    if extension not in ALLOWED_EXTENSIONS:
+        raise ValidationFailedError(
+            f"Only CSV files can be uploaded (got '{extension}')",
+            code="unsupported_file_type",
+            details={"allowed": sorted(e for e in ALLOWED_EXTENSIONS if e)},
+        )
     limit = ctx.settings.max_upload_mb * 1024 * 1024
     if len(content) > limit:
         raise ValidationFailedError(
@@ -170,14 +193,23 @@ def create_from_upload(
         )
     if not content.strip():
         raise ValidationFailedError("The uploaded file is empty", code="empty_file")
+    if b"\x00" in content[:65536]:
+        raise ValidationFailedError(
+            "The file looks binary, not like a CSV text file", code="invalid_csv"
+        )
     try:
-        frame = pd.read_csv(io.BytesIO(content))
+        # utf-8-sig drops the byte-order mark Excel on Windows writes before the first header.
+        frame = pd.read_csv(io.BytesIO(content), encoding="utf-8-sig", nrows=MAX_ROWS + 1)
     except (pd.errors.ParserError, UnicodeDecodeError, ValueError) as exc:
         raise ValidationFailedError(
             f"Could not parse the file as CSV: {exc}", code="invalid_csv"
         ) from exc
     if frame.empty or frame.shape[1] == 0:
         raise ValidationFailedError("The CSV has no data rows", code="empty_file")
+    if len(frame) > MAX_ROWS:
+        raise ValidationFailedError(
+            f"At most {MAX_ROWS:,} rows are supported per upload", code="too_many_rows"
+        )
     if frame.shape[1] > MAX_COLUMNS:
         raise ValidationFailedError(
             f"At most {MAX_COLUMNS} columns are supported", code="invalid_csv"
@@ -190,9 +222,10 @@ def create_from_upload(
         schema = schema_of(model)
         _validate_against(frame, schema, require_target=kind in ("reference", "training"))
 
-    path = _write_frame(ctx, frame, "uploads", Path(filename or "upload.csv").stem)
+    path = _write_frame(ctx, frame, "uploads", stem)
+    clean_name = _CONTROL_CHARS.sub("", name or "").strip() or stem
     dataset = Dataset(
-        name=(name or Path(filename or "upload.csv").stem).strip()[:200] or "dataset",
+        name=clean_name[:200] or "dataset",
         model_name=model_name,
         kind=kind,
         path=_relative(ctx, path),

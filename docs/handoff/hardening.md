@@ -77,6 +77,26 @@ six wrong logins → `401 ×5, 429` with `retry-after: 299`.
 nginx (`client_max_body_size`) should stay ≥ `MAX_UPLOAD_MB` + 1 MB so the API, not nginx,
 produces the JSON 413.
 
+### P6-01d — Untrusted input: uploads, predictions, filters  (2026-12-20)
+**Findings:**
+
+| Severity | Issue | Fix | Test |
+|---|---|---|---|
+| Medium | Predict built `pd.DataFrame(instances)` from the raw rows, so a 10 MB body with ~1M junk keys became a frame with up to 1M columns × 1,000 rows (memory/CPU exhaustion by any editor or API key). | Only schema features are copied before the frame is built (extra keys were dropped later anyway; stored `features` unchanged). | `test_predict_ignores_unknown_keys_without_building_huge_frames` (frame width ≤ 4 with 5,000 junk keys) |
+| Low | `1e999` / `Infinity` feature values reached scikit-learn and produced `500 internal_error` ("Input X contains infinity"). | `422 schema_error` listing the non-finite fields. | `test_predict_rejects_non_finite_values` (3) |
+| Low | Uploads accepted any extension and binary files (e.g. `model.pkl`, `.xlsx` → confusing parse errors) and unbounded row counts. | Extension allow-list `.csv`/`.txt`/none (`422 unsupported_file_type`), NUL bytes in the first 64 KB → `422 invalid_csv`, at most `MAX_ROWS` = 1,000,000 rows (`422 too_many_rows`, read with `nrows` so the parser stops early). | `test_upload_rejects_non_csv_extensions` (4), `test_upload_accepts_csv_like_names` (4), `test_upload_rejects_binary_content`, `test_upload_row_limit` |
+| Low | A Windows client path (`..\..\windows\evil.csv`, `C:\Users\…\iris.csv`) kept its directory part in the dataset *name* on Linux (the stored file name was already generated and safe). | `upload_basename()` uses `PureWindowsPath(...).name` (splits on `\` and `/`) and strips control characters from file and display names. | `test_upload_names_cannot_traverse_paths` (3, also asserts the file lives under `DATA_DIR/uploads`), `test_windows_path_upload_keeps_the_file_name` |
+| Low | `GET /events?type=%.` — the prefix filter passed `%`/`_` through to `LIKE`. | `startswith(..., autoescape=True)`. | `test_event_type_prefix_filter_escapes_like_wildcards` |
+| Verified | Pagination bounds (`limit` 1–500, `offset` ≥ 0), no raw SQL other than constant `PRAGMA`s and a bound advisory-lock call, ORM everywhere, UTF-8 BOM in uploads handled (now explicit `utf-8-sig`). | — | `test_pagination_bounds` (4), `test_upload_strips_a_utf8_bom` |
+
+**Why:** P6-01 "input handling".
+**Tests / dry run:** 12 of 24 new tests failed before the fix (the two predict tests also fail
+against the previous `serving.py`, verified by swapping the file back). `ruff`, `ruff format
+--check`, `mypy` clean; `pytest -q` → 490 passed, 2 skipped (2 min 11 s).
+**Docs updated:** `docs/api.md` (upload limits, error codes), `backend/README.md` (security notes).
+**Next / caveats (e2e/frontend):** uploads named e.g. `*.tsv` or `*.xlsx` are now refused with a
+clear message; the console's dataset dialog may want to set `accept=".csv,.txt"`.
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.
