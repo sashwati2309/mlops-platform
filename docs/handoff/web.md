@@ -128,3 +128,30 @@ set-reference; activity filters; settings profile/appearance/API key copy-once +
 workstream's stash (the shared stash list) to this worktree. It was undone immediately with
 `git reset --hard HEAD` on this branch; that stash (`WIP on wip/api`) is untouched and still in the
 list. Later commits avoid `git stash` entirely.
+
+---
+
+## P3-18 · Polish: brand, accessibility, gallery, e2e harness
+
+**What**
+- Logomark redesigned (reference vs drifted wave — the first draft read as a smiley at small sizes),
+  `public/favicon.svg`, generated PNG favicon / apple-touch / 192 / 512 icons and a 1200×630 Open Graph
+  image (`scripts/generate_brand_assets.py`, Pillow), `site.webmanifest`, `robots.txt`, meta + OG tags.
+- Accessibility: axe-core audit of every main page (`a11y.test.tsx`) — fixed heading order (card
+  titles are `h2`), tab panels for routed tabs, no interactive content inside chart `img` roles, labelled
+  checkboxes, focusable scrollable log; token contrast test (`styles/contrast.test.ts`) — light-theme
+  success/warning/info were darkened to clear 4.5:1 on their soft badge backgrounds.
+- `/__ui` component gallery (dev + mock builds) showing tokens, typography and every primitive.
+- Playwright: `playwright.config.ts` (desktop 1440×900 + Pixel 7, webServer = `dev:mock`),
+  `e2e/smoke.spec.ts` (sign-in, model → versions → drift report, playground, ⌘K) and opt-in
+  `e2e/screenshots.spec.ts` (all pages, dark + light) for Phase 5.
+
+**Tests / dry run** — `npm run lint` 0, `npm run typecheck` clean, `npm run test:coverage` **136 passed**
+(15 files; statements 87.6 %, lines 89.3 %, functions 83.0 %, branches 77.3 %), `npm run build` and
+`npm run build:demo` OK, `npx playwright test --list` → 8 tests in 1 file (+ screenshots spec, skipped
+by default). `npm run dev:mock` dry run: server ready on :5173, `/mockServiceWorker.js` served,
+`VITE_API_MOCK` = "true" in mock mode.
+
+**Caveat** — Playwright browsers could not be installed in this environment (download host blocked:
+`PLAYWRIGHT_DOWNLOAD_HOST=127.0.0.1:1`), so the e2e specs and the screenshot review were not executed
+here; run `npx playwright install chromium && npm run test:e2e` locally or in CI.

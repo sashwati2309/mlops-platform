@@ -2,9 +2,8 @@ import { APP_NAME } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 /**
- * Driftwise logomark: a rounded square holding a drifting wave that loops back on itself —
- * the closed loop (train → serve → monitor → retrain). Uses currentColor-free gradients so it
- * reads on both themes.
+ * Driftwise logomark: a violet tile with two waves — the faint reference distribution and the
+ * live signal that has drifted away from it. Fixed colours so it reads on both themes.
  */
 export function LogoMark({ className, title }: { className?: string; title?: string }) {
   return (
@@ -20,10 +19,6 @@ export function LogoMark({ className, title }: { className?: string; title?: str
           <stop offset="0" stopColor="#8b5cf6" />
           <stop offset="1" stopColor="#4f46e5" />
         </linearGradient>
-        <linearGradient id="dw-wave" x1="6" y1="0" x2="26" y2="0" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#fff" stopOpacity="0.55" />
-          <stop offset="1" stopColor="#fff" />
-        </linearGradient>
       </defs>
       <rect width="32" height="32" rx="8" fill="url(#dw-bg)" />
       <rect
@@ -36,29 +31,21 @@ export function LogoMark({ className, title }: { className?: string; title?: str
         stroke="#fff"
         strokeOpacity="0.18"
       />
+      {/* Reference distribution (faint) and the live signal drifting above it. */}
       <path
-        d="M6.5 18.5c2.6 0 3.4-5 6.2-5s3.3 5 6.1 5 3.6-5 6.7-5"
+        d="M6.5 21.5c2.6 0 3.4-4 6.2-4s3.3 4 6.1 4 3.6-4 6.7-4"
         fill="none"
-        stroke="url(#dw-wave)"
-        strokeWidth="2.4"
+        stroke="#fff"
+        strokeOpacity="0.42"
+        strokeWidth="2"
         strokeLinecap="round"
       />
       <path
-        d="M22.4 22.6a8.4 8.4 0 0 1-13.6-1.2"
+        d="M6.5 15c2.6 0 3.4-5 6.2-5s3.3 5 6.1 5 3.6-5 6.7-5"
         fill="none"
         stroke="#fff"
-        strokeOpacity="0.5"
-        strokeWidth="1.6"
+        strokeWidth="2.6"
         strokeLinecap="round"
-      />
-      <path
-        d="M22.9 19.6l-.4 3.1-3-.6"
-        fill="none"
-        stroke="#fff"
-        strokeOpacity="0.5"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
       />
     </svg>
   );

@@ -35,13 +35,13 @@
   --brand: oklch(0.5 0.22 285);
   --brand-soft: oklch(0.95 0.035 285);
 
-  --success: oklch(0.52 0.14 155);
+  --success: oklch(0.47 0.13 155);
   --success-soft: oklch(0.95 0.04 155);
-  --warning: oklch(0.56 0.13 65);
+  --warning: oklch(0.5 0.12 62);
   --warning-soft: oklch(0.96 0.05 80);
   --danger: oklch(0.53 0.2 25);
   --danger-soft: oklch(0.95 0.03 25);
-  --info: oklch(0.52 0.15 245);
+  --info: oklch(0.49 0.15 245);
   --info-soft: oklch(0.95 0.03 245);
 
   /* Categorical chart slots: validated CVD-safe order (dataviz reference palette). */
