@@ -69,6 +69,22 @@ provided it. Nothing else differed from what a user runs.
 - One frontend vitest run showed a single failing test that passed in the next two full runs —
   likely timing-sensitive under load; the e2e/web owners may want to look.
 
+### PL-02 — Remove remaining legacy files  (2026-12-20)
+**What:** Deleted `requirements.txt` (pins of the removed `src/` scripts, e.g. `mlflow==2.12.1`),
+`data/reference/reference.csv` and `reports/README.md` (described the removed Evidently script),
+plus the now empty `data/` and `reports/` directories. Dropped their legacy patterns from
+`.gitignore` (`data/production.csv`, `reports/drift_*`) and `.dockerignore` (`reports`, `src`,
+`requirements.txt`, `misc`; `data` stays excluded from build contexts).
+**Why:** Leftovers of the pre-1.0 scripts; the backend ships its own datasets and declares its
+dependencies in `backend/pyproject.toml`.
+**Tests / dry run:** `git grep` for `requirements.txt`, `reference.csv`, `reports/README`,
+`data/reference` outside history docs → only `docker/mlflow/requirements.txt` (unrelated, used by
+the MLflow image) and a mock artifact name in `frontend/src/mocks/db.ts`; nothing in CI,
+Dockerfiles, scripts, Makefile or pre-commit. `docker compose --profile demo build` (all four
+images) → success; `docker compose config -q` → OK.
+**Docs updated:** this file.
+**Next / caveats:** none.
+
 ## Spec deviations
 | Spec | Deviation | Reason |
 |---|---|---|
