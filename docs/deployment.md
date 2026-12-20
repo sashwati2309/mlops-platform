@@ -59,8 +59,9 @@ healthy → `api`/`worker`
 | Small team (≤ 10 models, ≤ 50 req/s) | 2–4 | 8 GB | 40 GB SSD | One VM, everything in compose. |
 | Larger | 4–8 | 16 GB | 100 GB+ SSD | Move Postgres and object storage to managed services (RDS/Cloud SQL, S3/GCS) and run several `api` replicas behind the proxy. |
 
-Rough memory use at idle: api 250–400 MB, worker 250–400 MB (more while training), MLflow
-≈ 200 MB per worker process (`MLFLOW_WORKERS`, default 2), Postgres 100 MB, RustFS 40–100 MB,
+Rough memory use at idle (measured with the demo running): api 280 MB, worker 290 MB (more
+while training), simulator 230 MB, MLflow ≈ 700 MB (main process plus `MLFLOW_WORKERS`, default
+2, at ≈ 230 MB each), Postgres 100 MB, RustFS 40–100 MB,
 web 10 MB. Disk grows with prediction logs (Postgres) and model artifacts (object store).
 
 ## Single VM with Docker Compose

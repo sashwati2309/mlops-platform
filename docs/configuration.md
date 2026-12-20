@@ -95,6 +95,7 @@ Compose overrides the database and tracking URIs.
 | `MLFLOW_ARTIFACT_BUCKET` | `mlflow-artifacts` | objectstore-init, mlflow | Created automatically and idempotently by `objectstore-init`. |
 | `MLFLOW_WORKERS` | `2` | mlflow | Server worker processes. Each uses ~150–250 MB of RAM. |
 | `MLFLOW_ALLOWED_HOSTS` | `mlflow,mlflow:*,localhost,localhost:*,127.0.0.1,127.0.0.1:*` | mlflow | Host headers MLflow 3 accepts (fnmatch patterns, DNS-rebinding protection). Keep `mlflow` and `mlflow:*` — the api and worker use them. Add your public hostname if you expose the MLflow UI. |
+| `MLFLOW_ENABLE_JOB_EXECUTION` | `false` | mlflow | MLflow 3's built-in GenAI job runner (LLM judges, trace jobs), passed as `MLFLOW_SERVER_ENABLE_JOB_EXECUTION`. Driftwise does not use it; `true` starts ~10 extra Python processes (≈ 1.7 GB RAM). |
 | `MLFLOW_CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:5000,http://localhost:5173` | mlflow | Browser origins allowed to make state-changing calls to MLflow. |
 | `DRIFTWISE_OBJECT_STORE_IMAGE` | `rustfs/rustfs:1.1.0` | objectstore | S3-compatible server image. Default: [RustFS](https://github.com/rustfs/rustfs) (Apache-2.0), pinned to a release tag. See [Object storage](#object-storage) to use MinIO or an external S3 service. |
 | `DRIFTWISE_OBJECT_STORE_HEALTHCHECK` | `curl -fsS -o /dev/null http://127.0.0.1:9000/health/ready` | objectstore | Command the container health check runs (`CMD-SHELL`). The default is RustFS's readiness probe (storage, IAM and locks ready); MinIO images use `mc ready local`. |
@@ -186,7 +187,7 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 | Variable | Default | Purpose |
 |---|---|---|
 | `DRIFTWISE_SIMULATOR_MODEL` | `iris-classifier` | Model the `simulator` service sends traffic to. |
-| `DRIFTWISE_SIMULATOR_ARGS` | *(empty)* | Extra flags appended to `driftwise simulate <model> --forever` (see `driftwise simulate --help`). |
+| `DRIFTWISE_SIMULATOR_ARGS` | *(empty)* | Extra flags appended to `driftwise simulate <model> --forever --n 20 --interval 10` (20 predictions every 10 s, ≈ 7,000 an hour). Later flags win, e.g. `--n 50 --drift 0.3` (see `driftwise simulate --help`). |
 
 ## 7. Frontend build and dev server
 
