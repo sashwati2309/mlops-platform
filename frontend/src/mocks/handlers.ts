@@ -1,0 +1,934 @@
+/**
+ * MSW request handlers for every endpoint in SPEC §7, backed by the in-memory MockDb.
+ * Shared by the browser worker (mock/demo mode, Playwright) and the Node server (Vitest).
+ */
+import {
+  delay,
+  http,
+  HttpResponse,
+  type DefaultBodyType,
+  type HttpResponseResolver,
+  type PathParams,
+} from "msw";
+import type * as T from "@/lib/api/types";
+import { APP_VERSION, getDb, type MockDb } from "./db";
+import { rngFor } from "./prng";
+
+const API = "*/api/v1";
+
+type Ctx = { db: MockDb; user: T.User; request: Request; params: PathParams };
+
+function error(
+  status: number,
+  code: string,
+  message: string,
+  details: Record<string, unknown> = {},
+) {
+  return HttpResponse.json({ error: { code, message, details } }, { status });
+}
+
+const notFound = (what: string) => error(404, "not_found", `${what} not found.`);
+
+function tokenFor(userId: number) {
+  return `mock.${userId}.${rngFor("tok", userId).hex(24)}`;
+}
+
+function currentUser(db: MockDb, request: Request): T.User | null {
+  const auth = request.headers.get("authorization");
+  if (auth?.startsWith("Bearer ")) {
+    const parts = auth.slice(7).split(".");
+    const id = Number(parts[1]);
+    const user = db.users.find((u) => u.id === id && u.is_active);
+    if (parts[0] === "mock" && user) return stripPassword(user);
+    return null;
+  }
+  const key = request.headers.get("x-api-key");
+  if (key) {
+    const rec = db.apiKeys.find((k) => k.key === key && !k.revoked_at);
+    if (rec) {
+      rec.last_used_at = new Date().toISOString();
+      const user = db.users.find((u) => u.id === rec.userId);
+      return user ? stripPassword(user) : null;
+    }
+  }
+  return null;
+}
+
+function stripPassword(u: T.User & { password?: string }): T.User {
+  const { password: _p, ...rest } = u;
+  return rest;
+}
+
+const ROLE_RANK: Record<T.Role, number> = { viewer: 0, editor: 1, admin: 2 };
+
+/** Realistic latency in the browser; instant in tests. */
+async function networkDelay() {
+  if (import.meta.env.MODE === "test") return;
+  await delay(90 + Math.random() * 220);
+}
+
+/**
+ * Wrap a resolver with auth + role checks and the job engine tick.
+ * `role: null` = public endpoint.
+ */
+function route<P extends PathParams = PathParams, B extends DefaultBodyType = DefaultBodyType>(
+  role: T.Role | null,
+  resolver: (ctx: Ctx & { params: P; body: B }) => Response | Promise<Response>,
+): HttpResponseResolver<P, B> {
+  return async ({ request, params }) => {
+    await networkDelay();
+    const db = getDb();
+    db.tick();
+    let user: T.User | null = null;
+    if (role !== null) {
+      user = currentUser(db, request);
+      if (!user) return error(401, "unauthorized", "Authentication required. Sign in again.");
+      if (ROLE_RANK[user.role] < ROLE_RANK[role]) {
+        return error(
+          403,
+          "forbidden",
+          `This action requires the ${role} role (you are ${user.role}).`,
+          { required_role: role },
+        );
+      }
+    }
+    let body = undefined as B;
+    if (request.method !== "GET" && request.method !== "DELETE") {
+      const ct = request.headers.get("content-type") ?? "";
+      if (ct.includes("application/json")) body = (await request.json().catch(() => ({}))) as B;
+    }
+    return resolver({ db, user: user as T.User, request, params: params as P, body });
+  };
+}
+
+function intParam(url: URL, key: string, fallback: number, max = 500) {
+  const v = Number(url.searchParams.get(key));
+  return Number.isFinite(v) && v > 0 ? Math.min(max, v) : fallback;
+}
+
+function paginate<X>(items: X[], url: URL): T.Paginated<X> {
+  const limit = intParam(url, "limit", 50);
+  const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
+  return { items: items.slice(offset, offset + limit), total: items.length };
+}
+
+const NAME_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
+
+export const handlers = [
+  // --- system (public) -------------------------------------------------------
+  http.get(
+    "*/healthz",
+    route(null, () => HttpResponse.json({ status: "ok" })),
+  ),
+  http.get(
+    "*/readyz",
+    route(null, () =>
+      HttpResponse.json({ status: "ready", components: { database: "up", mlflow: "up" } }),
+    ),
+  ),
+  http.get(
+    "*/metrics",
+    route(null, ({ db }) => {
+      const lines = [
+        "# HELP driftwise_predictions_total Predictions served",
+        "# TYPE driftwise_predictions_total counter",
+        ...db.models.map(
+          (m) => `driftwise_predictions_total{model="${m.name}"} ${db.predictions24h(m)}`,
+        ),
+        "# HELP driftwise_drift_share Latest dataset drift share",
+        "# TYPE driftwise_drift_share gauge",
+        ...db.models.map(
+          (m) => `driftwise_drift_share{model="${m.name}"} ${db.summary(m).drift_share ?? 0}`,
+        ),
+      ];
+      return new HttpResponse(lines.join("\n") + "\n", {
+        headers: { "Content-Type": "text/plain; version=0.0.4" },
+      });
+    }),
+  ),
+  http.get(
+    `${API}/system/info`,
+    route(null, () =>
+      HttpResponse.json<T.SystemInfo>({
+        app_name: "Driftwise",
+        version: APP_VERSION,
+        environment: "demo",
+        demo_mode: true,
+        mlflow_ui_url: "http://localhost:5000",
+        minio_console_url: "http://localhost:9001",
+      }),
+    ),
+  ),
+  http.get(
+    `${API}/system/health`,
+    route("viewer", ({ db }) => {
+      const running = db.jobs.find((j) => j.status === "running");
+      const queued = db.jobs.filter((j) => j.status === "queued").length;
+      return HttpResponse.json<T.SystemHealth>({
+        status: "healthy",
+        version: APP_VERSION,
+        uptime_s: Math.round((Date.now() - db.bootMs) / 1000) + 3 * 86400 + 4 * 3600,
+        components: {
+          database: { status: "up", latency_ms: 1.3, detail: "PostgreSQL 16.6 · pool 3/20" },
+          mlflow: { status: "up", latency_ms: 8.7, detail: "MLflow 3.7 · registry reachable" },
+          worker: {
+            status: "up",
+            latency_ms: null,
+            detail: running
+              ? `Running job #${running.id}${queued ? ` · ${queued} queued` : ""}`
+              : "Idle · heartbeat 2s ago",
+          },
+        },
+      });
+    }),
+  ),
+
+  // --- auth & users ----------------------------------------------------------
+  http.post(
+    `${API}/auth/login`,
+    route<PathParams, T.LoginRequest>(null, ({ db, body }) => {
+      const user = db.users.find(
+        (u) => u.email.toLowerCase() === String(body?.email ?? "").toLowerCase(),
+      );
+      if (!user || body.password !== user.password)
+        return error(401, "invalid_credentials", "Incorrect email or password.");
+      if (!user.is_active)
+        return error(403, "inactive_user", "This account has been deactivated. Contact an admin.");
+      user.last_login_at = new Date().toISOString();
+      return HttpResponse.json<T.LoginResponse>({
+        access_token: tokenFor(user.id),
+        token_type: "bearer",
+        expires_in: 720 * 60,
+        user: stripPassword(user),
+      });
+    }),
+  ),
+  http.get(
+    `${API}/auth/me`,
+    route("viewer", ({ user }) => HttpResponse.json(user)),
+  ),
+  http.get(
+    `${API}/users`,
+    route("admin", ({ db }) => HttpResponse.json(db.users.map(stripPassword))),
+  ),
+  http.post(
+    `${API}/users`,
+    route<PathParams, T.CreateUserRequest>("admin", ({ db, body, user }) => {
+      if (!body?.email?.includes("@"))
+        return error(422, "validation_error", "A valid email is required.", { field: "email" });
+      if (db.users.some((u) => u.email.toLowerCase() === body.email.toLowerCase()))
+        return error(409, "conflict", "A user with this email already exists.");
+      if (!body.password || body.password.length < 8)
+        return error(422, "validation_error", "Password must be at least 8 characters.", {
+          field: "password",
+        });
+      const rec = {
+        id: Math.max(...db.users.map((u) => u.id)) + 1,
+        email: body.email,
+        name: body.name || body.email.split("@")[0]!,
+        role: body.role ?? "viewer",
+        is_active: true,
+        created_at: new Date().toISOString(),
+        last_login_at: null,
+        password: body.password,
+      };
+      db.users.push(rec);
+      db.addEvent({
+        type: "user.created",
+        severity: "info",
+        model_name: null,
+        title: "User created",
+        message: `${rec.name} (${rec.role}) was added to the workspace.`,
+        payload: { user_id: rec.id },
+        actor: user.email,
+      });
+      return HttpResponse.json(stripPassword(rec), { status: 201 });
+    }),
+  ),
+  http.patch(
+    `${API}/users/:id`,
+    route<{ id: string }, T.UpdateUserRequest>("admin", ({ db, params, body, user }) => {
+      const rec = db.users.find((u) => u.id === Number(params.id));
+      if (!rec) return notFound("User");
+      if (
+        rec.id === user.id &&
+        ((body.role && body.role !== "admin") || body.is_active === false)
+      ) {
+        return error(409, "conflict", "You can't demote or deactivate your own account.");
+      }
+      Object.assign(rec, {
+        ...(body.name !== undefined && { name: body.name }),
+        ...(body.role && { role: body.role }),
+        ...(body.is_active !== undefined && { is_active: body.is_active }),
+        ...(body.password && { password: body.password }),
+      });
+      return HttpResponse.json(stripPassword(rec));
+    }),
+  ),
+  http.delete(
+    `${API}/users/:id`,
+    route<{ id: string }>("admin", ({ db, params, user }) => {
+      const id = Number(params.id);
+      if (id === user.id) return error(409, "conflict", "You can't delete your own account.");
+      const idx = db.users.findIndex((u) => u.id === id);
+      if (idx < 0) return notFound("User");
+      db.users.splice(idx, 1);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+  http.get(
+    `${API}/api-keys`,
+    route("editor", ({ db, user }) => {
+      const keys = db.apiKeys.filter((k) => user.role === "admin" || k.userId === user.id);
+      return HttpResponse.json(keys.map(({ key: _k, userId: _u, ...rest }) => rest));
+    }),
+  ),
+  http.post(
+    `${API}/api-keys`,
+    route<PathParams, { name?: string }>("editor", ({ db, body, user }) => {
+      const name = String(body?.name ?? "").trim();
+      if (!name) return error(422, "validation_error", "Name is required.", { field: "name" });
+      const r = rngFor("newkey", name, Date.now());
+      const key = `dw_${r.hex(40)}`;
+      const rec = {
+        id: Math.max(0, ...db.apiKeys.map((k) => k.id)) + 1,
+        name,
+        prefix: key.slice(0, 8),
+        created_at: new Date().toISOString(),
+        last_used_at: null,
+        revoked_at: null,
+        user_email: user.email,
+        key,
+        userId: user.id,
+      };
+      db.apiKeys.push(rec);
+      db.addEvent({
+        type: "api_key.created",
+        severity: "info",
+        model_name: null,
+        title: "API key created",
+        message: `${name} (${rec.prefix}…) for ${user.email}`,
+        payload: { api_key_id: rec.id },
+        actor: user.email,
+      });
+      const { userId: _u, ...out } = rec;
+      return HttpResponse.json<T.ApiKeyCreated>(out, { status: 201 });
+    }),
+  ),
+  http.delete(
+    `${API}/api-keys/:id`,
+    route<{ id: string }>("editor", ({ db, params, user }) => {
+      const rec = db.apiKeys.find((k) => k.id === Number(params.id));
+      if (!rec || (user.role !== "admin" && rec.userId !== user.id)) return notFound("API key");
+      rec.revoked_at ??= new Date().toISOString();
+      db.addEvent({
+        type: "api_key.revoked",
+        severity: "warning",
+        model_name: null,
+        title: "API key revoked",
+        message: `${rec.name} (${rec.prefix}…) revoked`,
+        payload: { api_key_id: rec.id },
+        actor: user.email,
+      });
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+
+  // --- overview --------------------------------------------------------------
+  http.get(
+    `${API}/overview`,
+    route("viewer", ({ db }) => HttpResponse.json(db.overview())),
+  ),
+
+  // --- models & versions -----------------------------------------------------
+  http.get(
+    `${API}/models`,
+    route("viewer", ({ db }) => HttpResponse.json(db.models.map((m) => db.summary(m)))),
+  ),
+  http.post(
+    `${API}/models`,
+    route<PathParams, T.CreateModelRequest>("editor", ({ db, body, user }) => {
+      if (!body?.name || !NAME_RE.test(body.name)) {
+        return error(
+          422,
+          "validation_error",
+          "Name must be 3–64 lowercase letters, digits or hyphens.",
+          { field: "name" },
+        );
+      }
+      if (db.model(body.name))
+        return error(409, "conflict", `A model named '${body.name}' already exists.`);
+      if (!["iris", "wine", "breast_cancer"].includes(body.dataset))
+        return error(422, "validation_error", `Unknown dataset '${body.dataset}'.`, {
+          field: "dataset",
+        });
+      const m = db.createModel(body, user.email);
+      let initialJob: number | null = null;
+      if (body.train_now !== false) {
+        initialJob = db.enqueue({
+          type: "train",
+          model: m,
+          params: { algorithm: body.algorithm ?? "random_forest", include_feedback: false },
+          createdBy: user.email,
+          trigger: "manual",
+        }).id;
+      }
+      return HttpResponse.json<T.ModelDetail>(
+        { ...db.detail(m), initial_job_id: initialJob },
+        { status: 201 },
+      );
+    }),
+  ),
+  http.get(
+    `${API}/models/:name`,
+    route<{ name: string }>("viewer", ({ db, params }) => {
+      const m = db.model(params.name);
+      return m ? HttpResponse.json(db.detail(m)) : notFound(`Model '${params.name}'`);
+    }),
+  ),
+  http.patch(
+    `${API}/models/:name`,
+    route<{ name: string }, T.UpdateModelRequest>("editor", ({ db, params, body }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      if (body.display_name !== undefined) m.displayName = body.display_name;
+      if (body.description !== undefined) m.description = body.description;
+      m.updatedMs = Date.now();
+      return HttpResponse.json(db.detail(m));
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/versions`,
+    route<{ name: string }>("viewer", ({ db, params }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      return HttpResponse.json([...m.versions].reverse().map((v) => db.version(m, v)));
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/versions/:v`,
+    route<{ name: string; v: string }>("viewer", ({ db, params }) => {
+      const m = db.model(params.name);
+      const v = m?.versions.find((x) => x.version === Number(params.v));
+      if (!m || !v) return notFound(`Version ${params.v} of '${params.name}'`);
+      return HttpResponse.json(db.version(m, v, true));
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/versions/:v/promote`,
+    route<{ name: string; v: string }, T.PromoteRequest>("editor", ({ db, params, body, user }) => {
+      const m = db.model(params.name);
+      const v = m?.versions.find((x) => x.version === Number(params.v));
+      if (!m || !v) return notFound(`Version ${params.v} of '${params.name}'`);
+      if (v.status === "rejected" && !body?.reason) {
+        return error(422, "reason_required", "Promoting a rejected version requires a reason.", {
+          field: "reason",
+        });
+      }
+      return HttpResponse.json(
+        db.version(m, db.promote(m, v.version, user.email, body?.reason ?? null)),
+      );
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/rollback`,
+    route<{ name: string }, T.RollbackRequest>("editor", ({ db, params, body, user }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const v = db.rollback(m, body?.version, user.email, body?.reason ?? null);
+      if (!v) return error(409, "no_previous", "There is no previous champion to roll back to.");
+      return HttpResponse.json(db.version(m, v));
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/compare`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const wanted = (new URL(request.url).searchParams.get("versions") ?? "")
+        .split(",")
+        .map(Number)
+        .filter(Boolean);
+      const versions = wanted
+        .map((n) => m.versions.find((v) => v.version === n))
+        .filter((v): v is NonNullable<typeof v> => !!v);
+      if (versions.length < 2)
+        return error(
+          422,
+          "validation_error",
+          "Pass at least two existing versions, e.g. ?versions=3,4.",
+        );
+      return HttpResponse.json<T.CompareResponse>({
+        versions: versions.map((v) => db.version(m, v, true)),
+      });
+    }),
+  ),
+
+  // --- experiments & runs ----------------------------------------------------
+  http.get(
+    `${API}/experiments`,
+    route("viewer", ({ db }) => HttpResponse.json(db.experiments())),
+  ),
+  http.get(
+    `${API}/runs`,
+    route("viewer", ({ db, request }) => {
+      const url = new URL(request.url);
+      const model = url.searchParams.get("model");
+      const exp = url.searchParams.get("experiment_id");
+      const limit = intParam(url, "limit", 100);
+      const runs = db.runs
+        .filter((r) => (!model || r.model_name === model) && (!exp || r.experiment_id === exp))
+        .sort((a, b) => b.startMs - a.startMs)
+        .slice(0, limit)
+        .map((r) => db.run(r));
+      return HttpResponse.json(runs);
+    }),
+  ),
+  http.get(
+    `${API}/runs/:runId`,
+    route<{ runId: string }>("viewer", ({ db, params }) => {
+      const r = db.runs.find((x) => x.run_id === params.runId);
+      return r ? HttpResponse.json(db.run(r, true)) : notFound("Run");
+    }),
+  ),
+
+  // --- jobs ------------------------------------------------------------------
+  http.get(
+    `${API}/jobs`,
+    route("viewer", ({ db, request }) => {
+      const url = new URL(request.url);
+      const model = url.searchParams.get("model");
+      const status = url.searchParams.get("status");
+      const type = url.searchParams.get("type");
+      const items = db.jobs
+        .filter(
+          (j) =>
+            (!model || j.model_name === model) &&
+            (!status || j.status === status) &&
+            (!type || j.type === type),
+        )
+        .sort((a, b) => b.createdMs - a.createdMs)
+        .map((j) => db.job(j));
+      return HttpResponse.json(paginate(items, url));
+    }),
+  ),
+  http.post(
+    `${API}/jobs`,
+    route<PathParams, T.CreateJobRequest>("editor", ({ db, body, user }) => {
+      const valid: T.JobType[] = [
+        "train",
+        "drift_check",
+        "retrain_pipeline",
+        "simulate_traffic",
+        "seed_demo",
+      ];
+      if (!body || !valid.includes(body.type))
+        return error(422, "validation_error", "Unknown job type.", { field: "type" });
+      const m = db.model(body.model_name);
+      if (!m) return notFound(`Model '${body.model_name}'`);
+      if (body.type === "simulate_traffic") {
+        const p = body.params as T.SimulateTrafficJobParams;
+        if (p.drift !== undefined && (p.drift < 0 || p.drift > 1))
+          return error(422, "validation_error", "drift must be between 0 and 1.", {
+            field: "params.drift",
+          });
+      }
+      const job = db.enqueue({
+        type: body.type,
+        model: m,
+        params: body.params ?? {},
+        createdBy: user.email,
+        trigger: "manual",
+      });
+      return HttpResponse.json(db.job(job), { status: 201 });
+    }),
+  ),
+  http.get(
+    `${API}/jobs/:id`,
+    route<{ id: string }>("viewer", ({ db, params }) => {
+      const j = db.jobs.find((x) => x.id === Number(params.id));
+      return j ? HttpResponse.json(db.job(j)) : notFound(`Job #${params.id}`);
+    }),
+  ),
+  http.post(
+    `${API}/jobs/:id/cancel`,
+    route<{ id: string }>("editor", ({ db, params }) => {
+      const existing = db.jobs.find((x) => x.id === Number(params.id));
+      if (!existing) return notFound(`Job #${params.id}`);
+      if (!["queued", "running"].includes(existing.status))
+        return error(409, "conflict", `Job #${existing.id} already ${existing.status}.`);
+      return HttpResponse.json(db.job(db.cancelJob(existing.id)!));
+    }),
+  ),
+
+  // --- serving, predictions & feedback --------------------------------------
+  http.post(
+    `${API}/models/:name/predict`,
+    route<{ name: string }, T.PredictRequest>("editor", ({ db, params, body, request }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const champ = m.versions.find((v) => v.aliases.includes("champion"));
+      if (!champ)
+        return error(
+          409,
+          "no_champion",
+          `Model '${m.name}' has no champion version yet. Train and promote one first.`,
+        );
+      const instances = body?.instances ?? [];
+      if (!instances.length)
+        return error(422, "validation_error", "instances must contain at least one row.");
+      const names = m.def.features.map((f) => f.name);
+      for (const [i, row] of instances.entries()) {
+        const missing = names.filter((n) => row[n] === undefined || row[n] === null);
+        const nonNumeric = names.filter((n) => row[n] !== undefined && typeof row[n] !== "number");
+        if (missing.length || nonNumeric.length) {
+          return error(422, "schema_error", `Row ${i} does not match the ${m.name} schema.`, {
+            row: i,
+            missing,
+            non_numeric: nonNumeric,
+          });
+        }
+      }
+      const source: T.PredictionSource = request.headers.get("x-api-key") ? "api" : "ui";
+      const started = performance.now();
+      const preds = instances.map((row) =>
+        db.predictOne(m, Object.fromEntries(names.map((n) => [n, row[n]!])), source),
+      );
+      const latency = Math.max(
+        preds.reduce((a, p) => a + p.latency_ms, 0) / preds.length,
+        performance.now() - started,
+      );
+      return HttpResponse.json<T.PredictResponse>({
+        model_name: m.name,
+        model_version: champ.version,
+        predictions: preds.map((p) => ({
+          id: p.id,
+          prediction: p.prediction,
+          class_index: p.class_index,
+          probabilities: body.return_probabilities === false ? null : p.probabilities,
+        })),
+        latency_ms: Math.round(latency * 100) / 100,
+      });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/predictions`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const url = new URL(request.url);
+      const labeledRaw = url.searchParams.get("labeled");
+      const labeled = labeledRaw === null || labeledRaw === "" ? undefined : labeledRaw === "true";
+      return HttpResponse.json(
+        db.predictions(m, {
+          limit: intParam(url, "limit", 50),
+          offset: Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0),
+          labeled,
+        }),
+      );
+    }),
+  ),
+  http.post(
+    `${API}/predictions/:id/feedback`,
+    route<{ id: string }, T.FeedbackRequest>("editor", ({ db, params, body }) => {
+      try {
+        const p = db.feedback(params.id, String(body?.label ?? ""));
+        return p ? HttpResponse.json(p) : notFound("Prediction");
+      } catch (e) {
+        return error(422, "validation_error", (e as Error).message, { field: "label" });
+      }
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/feedback`,
+    route<{ name: string }, T.BatchFeedbackRequest>("editor", ({ db, params, body }) => {
+      if (!db.model(params.name)) return notFound(`Model '${params.name}'`);
+      let updated = 0;
+      for (const item of body?.items ?? []) {
+        try {
+          if (db.feedback(item.prediction_id, item.label)) updated++;
+        } catch {
+          /* skip invalid label */
+        }
+      }
+      return HttpResponse.json({ updated });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/traffic`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const url = new URL(request.url);
+      return HttpResponse.json(
+        db.traffic(
+          m,
+          intParam(url, "hours", 24, 24 * 14),
+          intParam(url, "bucket_minutes", 60, 1440),
+        ),
+      );
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/performance`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      return HttpResponse.json(db.performance(m, intParam(new URL(request.url), "days", 14, 90)));
+    }),
+  ),
+
+  // --- monitoring ------------------------------------------------------------
+  http.get(
+    `${API}/models/:name/drift/reports`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const limit = intParam(new URL(request.url), "limit", 50);
+      return HttpResponse.json(
+        db.reports
+          .filter((r) => r.model === m.name)
+          .reverse()
+          .slice(0, limit)
+          .map((r) => db.reportSummary(r)),
+      );
+    }),
+  ),
+  http.get(
+    `${API}/drift/reports/:id`,
+    route<{ id: string }>("viewer", ({ db, params }) => {
+      const r = db.reports.find((x) => x.id === Number(params.id));
+      return r ? HttpResponse.json(db.report(r)) : notFound(`Drift report #${params.id}`);
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/drift/check`,
+    route<{ name: string }, T.DriftCheckJobParams>("editor", ({ db, params, body, user }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const job = db.enqueue({
+        type: "drift_check",
+        model: m,
+        params: body ?? {},
+        createdBy: user.email,
+        trigger: "manual",
+      });
+      return HttpResponse.json(db.job(job), { status: 201 });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/drift/timeline`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const days = intParam(new URL(request.url), "days", 30, 365);
+      const cutoff = Date.now() - days * 86_400_000;
+      return HttpResponse.json<T.DriftTimelinePoint[]>(
+        db.reports
+          .filter((r) => r.model === m.name && r.t >= cutoff)
+          .map((r) => ({
+            report_id: r.id,
+            created_at: new Date(r.t).toISOString(),
+            drift_share: r.share,
+            dataset_drift: r.datasetDrift,
+            features: Object.fromEntries(r.features.map((f) => [f.feature, f.psi])),
+          })),
+      );
+    }),
+  ),
+  http.get(
+    `${API}/monitoring/summary`,
+    route("viewer", ({ db }) => {
+      return HttpResponse.json<T.MonitoringSummaryRow[]>(
+        db.models.map((m) => {
+          const s = db.summary(m);
+          const last = db.reports.filter((r) => r.model === m.name).at(-1);
+          return {
+            model_name: m.name,
+            display_name: m.displayName,
+            drift_status: s.drift_status,
+            drift_share: s.drift_share,
+            last_check_at: s.last_drift_check_at,
+            n_drifted: last?.nDrifted ?? 0,
+            n_features: m.def.features.length,
+          };
+        }),
+      );
+    }),
+  ),
+
+  // --- datasets --------------------------------------------------------------
+  http.get(
+    `${API}/datasets`,
+    route("viewer", ({ db, request }) => {
+      const model = new URL(request.url).searchParams.get("model");
+      return HttpResponse.json(
+        db.datasets
+          .filter((d) => !model || d.model_name === model)
+          .sort((a, b) => b.createdMs - a.createdMs)
+          .map(publicDataset),
+      );
+    }),
+  ),
+  http.post(
+    `${API}/datasets`,
+    route("editor", async ({ db, request, user }) => {
+      const form = await request.formData();
+      const file = form.get("file");
+      const name = String(form.get("name") ?? "").trim();
+      const modelName = (form.get("model_name") as string | null) || null;
+      const kind = ((form.get("kind") as string | null) || "upload") as T.DatasetKind;
+      // Duck-typed: the File class differs between browsers, undici and jsdom.
+      if (!file || typeof file === "string" || typeof (file as Blob).text !== "function") {
+        return error(422, "validation_error", "A CSV file is required.", { field: "file" });
+      }
+      if (!name) return error(422, "validation_error", "Name is required.", { field: "name" });
+      const csv = await (file as Blob).text();
+      const header = (csv.split(/\r?\n/)[0] ?? "")
+        .split(",")
+        .map((c) => c.trim().replace(/^"|"$/g, ""));
+      if (header.length < 2)
+        return error(422, "invalid_csv", "The file has no header row or only one column.");
+      if (modelName) {
+        const m = db.model(modelName);
+        if (!m) return notFound(`Model '${modelName}'`);
+        const missing = m.def.features.map((f) => f.name).filter((f) => !header.includes(f));
+        if (missing.length)
+          return error(
+            422,
+            "schema_error",
+            `CSV is missing ${missing.length} required column(s) for ${modelName}.`,
+            { missing },
+          );
+      }
+      const ds = db.uploadDataset({
+        name,
+        model_name: modelName,
+        kind,
+        csv,
+        createdBy: user.email,
+      });
+      return HttpResponse.json(publicDataset(ds), { status: 201 });
+    }),
+  ),
+  http.get(
+    `${API}/datasets/:id`,
+    route<{ id: string }>("viewer", ({ db, params }) => {
+      const ds = db.datasets.find((d) => d.id === Number(params.id));
+      if (!ds) return notFound(`Dataset #${params.id}`);
+      return HttpResponse.json<T.DatasetDetail>({
+        ...publicDataset(ds),
+        profile: db.datasetProfile(ds),
+        preview: db.datasetRows(ds).slice(0, 50),
+      });
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/reference`,
+    route<{ name: string }, { dataset_id: number }>("editor", ({ db, params, body, user }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const ds = db.datasets.find((d) => d.id === Number(body?.dataset_id));
+      if (!ds) return notFound("Dataset");
+      const missing = m.def.features.map((f) => f.name).filter((f) => !ds.columns.includes(f));
+      if (missing.length)
+        return error(
+          422,
+          "schema_error",
+          `Dataset is missing ${missing.length} column(s) required by ${m.name}.`,
+          { missing },
+        );
+      m.referenceDatasetId = ds.id;
+      ds.model_name = m.name;
+      ds.kind = "reference";
+      db.addEvent({
+        type: "policy.updated",
+        severity: "info",
+        model_name: m.name,
+        title: "Reference dataset changed",
+        message: `Drift is now measured against ${ds.name} (${ds.n_rows.toLocaleString("en-US")} rows).`,
+        payload: { dataset_id: ds.id },
+        actor: user.email,
+      });
+      return HttpResponse.json(db.detail(m));
+    }),
+  ),
+
+  // --- automation & activity -------------------------------------------------
+  http.get(
+    `${API}/models/:name/policy`,
+    route<{ name: string }>("viewer", ({ db, params }) => {
+      const m = db.model(params.name);
+      return m ? HttpResponse.json(m.policy) : notFound(`Model '${params.name}'`);
+    }),
+  ),
+  http.put(
+    `${API}/models/:name/policy`,
+    route<{ name: string }, T.PolicyUpdate>("editor", ({ db, params, body, user }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const errs: Record<string, string> = {};
+      if (body.drift_check_interval_minutes < 5)
+        errs.drift_check_interval_minutes = "Must be at least 5 minutes.";
+      if (body.window_hours < 1 || body.window_hours > 24 * 30)
+        errs.window_hours = "Must be between 1 and 720 hours.";
+      if (body.drift_share_threshold <= 0 || body.drift_share_threshold > 1)
+        errs.drift_share_threshold = "Must be in (0, 1].";
+      if (body.psi_threshold <= 0) errs.psi_threshold = "Must be positive.";
+      if (Object.keys(errs).length)
+        return error(422, "validation_error", "Policy is invalid.", { fields: errs });
+      const changed = Object.entries(body)
+        .filter(([k, v]) => (m.policy as unknown as Record<string, unknown>)[k] !== v)
+        .map(([k]) => k);
+      m.policy = {
+        ...m.policy,
+        ...body,
+        model_name: m.name,
+        updated_at: new Date().toISOString(),
+        updated_by: user.email,
+      };
+      db.addEvent({
+        type: "policy.updated",
+        severity: "info",
+        model_name: m.name,
+        title: "Automation policy updated",
+        message: changed.length ? `Changed: ${changed.join(", ")}.` : "Saved with no changes.",
+        payload: { changed },
+        actor: user.email,
+      });
+      return HttpResponse.json(m.policy);
+    }),
+  ),
+  http.get(
+    `${API}/events`,
+    route("viewer", ({ db, request }) => {
+      const url = new URL(request.url);
+      const model = url.searchParams.get("model");
+      const severity = url.searchParams.get("severity");
+      const type = url.searchParams.get("type");
+      const items = [...db.events]
+        .reverse()
+        .filter(
+          (e) =>
+            (!model || e.model_name === model) &&
+            (!severity || e.severity === severity) &&
+            (!type || e.type === type || e.type.startsWith(`${type}.`)),
+        );
+      return HttpResponse.json(paginate(items, url));
+    }),
+  ),
+];
+
+function publicDataset(ds: MockDb["datasets"][number]): T.Dataset {
+  return {
+    id: ds.id,
+    name: ds.name,
+    model_name: ds.model_name,
+    kind: ds.kind,
+    n_rows: ds.n_rows,
+    n_cols: ds.n_cols,
+    columns: ds.columns,
+    created_by: ds.created_by,
+    created_at: ds.created_at,
+  };
+}

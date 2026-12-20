@@ -1,0 +1,81 @@
+import { Check, Copy } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { cn, copyToClipboard } from "@/lib/utils";
+
+export function CopyButton({
+  value,
+  label = "Copy",
+  className,
+}: {
+  value: string;
+  label?: string;
+  className?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        const ok = await copyToClipboard(value);
+        if (ok) {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1600);
+        } else {
+          toast.error("Couldn't copy to clipboard");
+        }
+      }}
+      aria-label={copied ? "Copied" : label}
+      className={cn(
+        "inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        className,
+      )}
+    >
+      {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+    </button>
+  );
+}
+
+export function CodeBlock({
+  code,
+  language,
+  className,
+  title,
+}: {
+  code: string;
+  language?: string;
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "group relative overflow-hidden rounded-lg border border-border bg-zinc-950 text-zinc-100 dark:bg-black/40",
+        className,
+      )}
+    >
+      {(title || language) && (
+        <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
+          <span className="font-mono text-[11px] tracking-wider text-zinc-400 uppercase">
+            {title ?? language}
+          </span>
+          <CopyButton
+            value={code}
+            label="Copy code"
+            className="text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+          />
+        </div>
+      )}
+      {!title && !language && (
+        <CopyButton
+          value={code}
+          label="Copy code"
+          className="absolute top-2 right-2 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
+        />
+      )}
+      <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
