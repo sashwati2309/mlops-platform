@@ -101,7 +101,9 @@ def _apply_dev_defaults() -> None:
 # ----------------------------------------------------------------------------- servers
 @app.command()
 def api(
-    host: Annotated[str, typer.Option(help="Interface to bind.")] = "0.0.0.0",  # noqa: S104
+    host: Annotated[
+        str, typer.Option(help="Interface to bind (containers pass --host 0.0.0.0).")
+    ] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
     reload: Annotated[bool, typer.Option(help="Auto-reload on code changes (dev).")] = False,
     workers: Annotated[int, typer.Option(help="Uvicorn worker processes.")] = 1,
@@ -168,7 +170,9 @@ def dev(
         ctx = _context()
         seed_service.seed_demo(ctx, log=lambda msg: typer.echo(f"  {msg}", err=True))
         ctx.close()
-    base = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}"  # noqa: S104
+    # Only builds the URL printed for humans; nothing binds here.
+    local = host in ("127.0.0.1", "0.0.0.0")  # noqa: S104  # nosec B104
+    base = f"http://{'localhost' if local else host}:{port}"
     typer.secho(f"\n  {settings.app_name} dev server", bold=True, err=True)
     typer.echo(f"  API          {base}/api/v1", err=True)
     typer.echo(f"  Swagger UI   {base}/api/docs", err=True)
@@ -356,7 +360,8 @@ def create_user(
             confirmation_prompt=True,
             help="Password (prompted when omitted).",
         ),
-    ] = "",
+        # The empty default is a placeholder: typer prompts whenever the option is omitted.
+    ] = "",  # nosec B107
 ) -> None:
     """Create a console user."""
     from driftwise.errors import DriftwiseError
