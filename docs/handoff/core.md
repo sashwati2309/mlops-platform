@@ -117,6 +117,48 @@ ceilings, NaN/None/non-numeric metrics, policy validation, JSON round trip.
 Map policy fields: `promotion_metric` → `metric`, `promotion_min_delta` → `min_delta`,
 direction via `PromotionPolicy.for_metric(...)`.
 
+### P1-07 — MLflow registry wrapper using aliases  (2026-12-20)
+**What:** `core/registry.py`: `RegistryClient` with every SPEC §5.6 method, plus
+`rollback`, `get_version_artifacts`, `get_version_schema`, `list_run_artifacts`;
+`ModelVersionInfo` / `RunInfo` (+ convenience properties such as `algorithm`,
+`promoted_at`, `n_production_rows`, `duration_s`, `model_name`, `model_version`);
+exceptions `RegistryError`, `RegistryNotFoundError`, `RegistryUnavailableError`;
+constants for aliases, tags and statuses. `driftwise.core` exports registry names lazily
+(importing the package no longer imports MLflow; covered by a subprocess test).
+**Why:** Replaces the legacy stage-based `evaluate_promote.py` with an alias-based
+lifecycle that the API, worker and console share.
+**Tests / dry run:**
+- Dry run against a real `mlflow server` (sqlite backend, `--artifacts-destination`):
+  log → promote → load → artifacts, verified by hand, then automated as
+  `test_remote_server_round_trip` (the fixture starts `python -m mlflow server` on a free
+  port and stops it afterwards).
+- Integration tests (`tests/integration/test_registry.py`, marked `integration`, temp
+  sqlite store): train → log → challenger → promote → idempotent promote → second version
+  → promote → `previous` + `archived` → load champion and predict (matches the in-memory
+  model) → rollback (twice) → reject flow → runs/experiments/metric history (boosting
+  `train_loss` curve) → artifact JSON, nested artifacts, run-less versions, deleted
+  experiment restore, creation race, not-found errors, unreachable server fails fast.
+- `ruff check .`, `ruff format --check .` clean; `mypy` → no issues (15 files).
+- `pytest -q tests --cov=driftwise.core` → 197 passed, 1 skipped (Evidently) in 39 s;
+  core coverage 99 % (registry.py 97 %, all other modules 100 %).
+**Docs updated:** `docs/ml-core.md` §9.
+**Next / caveats (for the API agent):**
+- Rollback endpoint: `registry.rollback(name, actor=..., reason=..., version=None)`.
+- Version detail: `registry.get_version_artifacts(name, v)` returns
+  `confusion_matrix`, `class_names`, `feature_importance`, `schema`.
+- `ModelVersionInfo.params` values are strings (MLflow params). Use the typed properties
+  (`n_train`, `n_production_rows`, `algorithm`, `trigger`, `promoted_at`, `promoted_by`,
+  `reason`) for the `ModelVersion` payload.
+- `list_runs(..., model_name=...)` filters by the `driftwise.model_name` run tag.
+- `list_experiments()` returns `last_run_at` as `datetime | None` and hides an empty
+  `Default` experiment.
+- MLflow resolves `models:/` URIs with its **global** tracking URI; `RegistryClient` sets it
+  temporarily under a lock (`_fluent()`), so concurrent API + worker threads are safe.
+- Infra: set `MLFLOW_DISABLE_TELEMETRY=true` (MLflow 3.18 phones home; the proxy blocks
+  it) and `MLFLOW_HTTP_REQUEST_MAX_RETRIES=2`, `MLFLOW_HTTP_REQUEST_TIMEOUT=10` for the
+  api/worker containers.
+- The registry is synchronous and each `log_training_run` takes ~1 s locally.
+
 ## Spec deviations
 - Additive only so far: `SchemaError.missing/non_numeric/invalid_labels/to_dict()`,
   `DatasetSchema.n_classes`, `DatasetSchema.feature()`, `datasets.describe_builtin`,
@@ -136,3 +178,9 @@ direction via `PromotionPolicy.for_metric(...)`.
 - `decide(..., policy=None)` (defaults to `PromotionPolicy()`). Additive:
   `PromotionPolicy.for_metric`, policy validation, `PromotionDecision.to_dict`,
   `REASON_CODES`, `PromotionReason`.
+- Registry additive: `RegistryClient.rollback`, `get_version_artifacts`,
+  `get_version_schema`, `list_run_artifacts`, `list_runs(model_name=...)`,
+  `RunInfo.experiment_name` (last field, default `None`), dataclass properties, exception
+  subclasses `RegistryNotFoundError` / `RegistryUnavailableError`, constants `PREVIOUS`,
+  `TAG_*`, `STATUS_*`. `list_experiments()` rows also include `artifact_location` and
+  `tags`. `ping()` against an HTTP server calls `GET /health`.
