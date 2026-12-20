@@ -201,6 +201,30 @@ inputs with the old decision boundary, so retraining would never win).
   `evaluate(champion_model, candidate.test_df, schema)` rather than the champion's stored
   training metrics (SPEC §8 step 1 does not say which; the fair version is recommended).
 
+### Summary — Phase 1 complete  (2026-12-20)
+**Final verification (from `backend/`, venv Python 3.12):**
+- `ruff check .` → All checks passed · `ruff format --check .` → 34 files already formatted
+- `mypy` → Success: no issues found in 16 source files
+- `pytest -q tests --cov` → **220 passed, 1 skipped** (Evidently extra not installed) in 45 s
+  - `pytest -m "not integration"` → 200 passed, 1 skipped in 5.5 s
+  - `pytest -m integration` → 20 passed in 27 s (includes a real `mlflow server`)
+- Coverage of `driftwise.core`: **99 %** line+branch (schema, datasets, training,
+  evaluation, drift, promotion, simulate, `__init__`: 100 %; registry: 97 %, the
+  uncovered lines are pagination and defensive MLflow error branches).
+
+**Public API** (`from driftwise.core import ...`): schema (`DatasetSchema`, `FeatureSpec`,
+`SchemaError`), datasets (`load_builtin`, `describe_builtin`, `infer_schema`, `split`,
+`profile`, `build_training_frame`, `BUILTIN_DATASETS`), training (`train`, `TrainConfig`,
+`TrainResult`, `ALGORITHMS`, `DEFAULT_HYPERPARAMS`), evaluation (`evaluate`,
+`predict_proba_full`, ...), drift (`compute_drift`, `DriftThresholds`, `DriftResult`,
+`FeatureDrift`, `psi`, `js_distance`), promotion (`decide`, `PromotionPolicy`,
+`PromotionDecision`), registry (lazy: `RegistryClient`, `ModelVersionInfo`, `RunInfo`,
+`CHAMPION`/`CHALLENGER`/`PREVIOUS`, `Registry*Error`), simulator (`generate_traffic`,
+`label_with_noise`).
+
+**Not done / left to others:** `backend/README.md` was not edited (shared with the API
+workstream; the core is documented in `docs/ml-core.md`). No new dependencies were added.
+
 ## Spec deviations
 - Additive only so far: `SchemaError.missing/non_numeric/invalid_labels/to_dict()`,
   `DatasetSchema.n_classes`, `DatasetSchema.feature()`, `datasets.describe_builtin`,
