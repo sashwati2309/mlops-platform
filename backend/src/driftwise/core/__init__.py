@@ -52,6 +52,7 @@ from driftwise.core.promotion import (
     decide,
 )
 from driftwise.core.schema import DatasetSchema, FeatureSpec, SchemaError
+from driftwise.core.simulate import generate_traffic, label_with_noise
 from driftwise.core.training import (
     ALGORITHM_LABELS,
     ALGORITHMS,
@@ -143,8 +144,10 @@ __all__ = [
     "evaluate",
     "export_evidently_html",
     "feature_importance",
+    "generate_traffic",
     "infer_schema",
     "js_distance",
+    "label_with_noise",
     "load_builtin",
     "predict_proba_full",
     "profile",
