@@ -1,0 +1,36 @@
+# Production overlay: HTTPS with Caddy in front of the web console.
+#
+#   docker compose -f docker-compose.yml -f docker/caddy/compose.caddy.yml up -d
+#
+# Requires DRIFTWISE_DOMAIN and DRIFTWISE_ACME_EMAIL in .env, and ports 80/443
+# open to the internet for the ACME HTTP/TLS challenges. Keep
+# DRIFTWISE_BIND_ADDRESS=127.0.0.1 so only Caddy is publicly reachable.
+# Full guide: docs/deployment.md
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DRIFTWISE_DOMAIN: ${DRIFTWISE_DOMAIN:?Set DRIFTWISE_DOMAIN to the public hostname of the console}
+      ACME_EMAIL: ${DRIFTWISE_ACME_EMAIL:?Set DRIFTWISE_ACME_EMAIL to a contact address for Let's Encrypt}
+    ports:
+      - "${DRIFTWISE_HTTP_PORT:-80}:80"
+      - "${DRIFTWISE_HTTPS_PORT:-443}:443"
+      - "${DRIFTWISE_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web:
+        condition: service_started
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,65 @@
+# Development overrides with hot reload.
+#
+#   cp docker-compose.override.example.yml docker-compose.override.yml
+#   Copy-Item docker-compose.override.example.yml docker-compose.override.yml   # PowerShell
+#   docker compose up -d --build
+#
+# docker compose merges docker-compose.override.yml automatically (it is
+# git-ignored, so tweak it freely). With it:
+#   * api      reloads on every change under backend/src (bind mount + --reload)
+#   * worker   runs the same mounted source (restart it to pick up changes:
+#              `docker compose restart worker`)
+#   * web-dev  Vite dev server with HMR on http://localhost:5173, proxying
+#              /api to the api container
+#   * postgres is reachable from the host on localhost:5432 (psql, DBeaver, ...)
+#
+# The production-style console on :3000 keeps working alongside.
+
+services:
+  api:
+    command: ["api", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    working_dir: /workspace/backend
+    environment:
+      # Import driftwise from the mounted source instead of the installed copy.
+      PYTHONPATH: /workspace/backend/src
+      DRIFTWISE_LOG_JSON: "false"
+      DRIFTWISE_LOG_LEVEL: DEBUG
+    volumes:
+      - driftwise-data:/data
+      - ./backend:/workspace/backend:ro
+
+  worker:
+    working_dir: /workspace/backend
+    environment:
+      PYTHONPATH: /workspace/backend/src
+      DRIFTWISE_LOG_JSON: "false"
+      DRIFTWISE_LOG_LEVEL: DEBUG
+    volumes:
+      - driftwise-data:/data
+      - ./backend:/workspace/backend:ro
+
+  web-dev:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    environment:
+      # Read by frontend/vite.config.ts for the dev proxy target.
+      DRIFTWISE_API_URL: http://api:8000
+      # Reliable file watching through Docker Desktop bind mounts (Windows/macOS).
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./frontend:/app
+      # Keep Linux node_modules inside the container, never on the host mount.
+      - web-dev-node-modules:/app/node_modules
+    depends_on:
+      api:
+        condition: service_started
+
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+volumes:
+  web-dev-node-modules:
