@@ -51,8 +51,37 @@ or network in compose, otherwise the key degrades to "per e-mail" — which stil
 but lets an attacker lock a known account for 5 minutes. The frontend should show the 429
 message (`error.message`) on the login form; it already renders error envelopes generically.
 
+### P6-01c — HTTP layer, configuration guard rails and logging  (2026-12-20)
+**Findings:**
+
+| Severity | Issue | Fix | Test |
+|---|---|---|---|
+| Medium | Request bodies were unbounded: Starlette spools multipart files to disk before the upload endpoint sees them (the 50 MB check ran *after* the whole file was received), and JSON bodies had no limit — disk/memory exhaustion by any editor or, for `/auth/login`, anonymously. | Pure-ASGI `BodySizeLimitMiddleware`: refuses a declared `Content-Length` above the limit at once and counts chunked bodies as they stream, answering `413 payload_too_large` itself and signalling a disconnect to the app. New setting `MAX_REQUEST_MB` (10); uploads get `MAX_UPLOAD_MB` + 1 MB. | `tests/unit/api/test_middleware.py` (stops reading after the 4th 1 KB chunk with a 3 KB limit), `test_oversized_json_body_is_rejected_before_parsing`, `test_body_limit_is_enforced_while_streaming`, `test_upload_limit_uses_max_upload_mb`; curl dry run against uvicorn (chunked and declared, both 413) |
+| Medium | Production accepted any `SECRET_KEY`, including the public compose default `dev-only-insecure-secret-key-change-me-…` (anyone could forge admin tokens) or a 1-character key. | `config.secret_key_problem()`: ≥ 32 chars, ≥ 10 distinct characters, no placeholder markers (`change-me`, `insecure`, `dev-only`, `example`, …). | `test_production_rejects_weak_secret_keys` (4 cases), `test_weak_secret_keys_are_fine_outside_production` |
+| Low | Production accepted `CORS_ORIGINS=*` and a 1-character bootstrap admin password. | Both refused at start-up. | `test_production_rejects_wildcard_cors`, `test_production_rejects_short_admin_password` |
+| Low | CORS sent `Access-Control-Allow-Credentials: true` with `allow_methods/headers=*`; credentials are never cookies here. | `allow_credentials=False`, explicit method/header lists, `Retry-After` exposed, preflight cached 10 min. | `test_cors_allows_only_configured_origins_without_credentials` |
+| Low | No security headers on API responses. | `SecurityHeadersMiddleware`: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `COOP same-origin`, deny-all CSP for JSON (docs pages get a CSP allowing jsDelivr), `Cache-Control: no-store` under `/api/v1`. | `test_security_headers_on_api_responses`, `test_docs_pages_keep_a_csp_that_lets_them_render` |
+| Low | Log injection: client `X-Request-ID` (any 64 chars) was echoed and logged; URL-decoded paths and names with `\n` could forge text log lines. | Request ids must match `[A-Za-z0-9._:-]{1,64}` (else a fresh id); `TextFormatter` escapes CR/LF/ESC in messages (tracebacks stay multi-line). JSON logs were already safe. | `test_unsafe_request_ids_are_replaced` (4), `test_safe_request_ids_are_kept`, `test_text_formatter_neutralises_log_injection`, `test_text_formatter_keeps_tracebacks_multiline` |
+| Verified | Unhandled errors answer a generic `500 internal_error` without the exception text or a traceback, in production and development. | — | `test_unhandled_errors_never_leak_details` |
+
+**Why:** P6-01 "input handling" and "secrets & config".
+**Tests / dry run:** tests first (13 failing), then green. `ruff`, `ruff format --check`, `mypy`
+(76 files) clean; `pytest -q` → 466 passed, 2 skipped (1 min 52 s). Dry run: `driftwise api` on
+:8771 with `DRIFTWISE_MAX_REQUEST_MB=1` → 3 MB chunked and declared bodies both `413`; headers
+present on a cross-origin GET with no `Access-Control-Allow-Origin` for `https://evil.example`;
+six wrong logins → `401 ×5, 429` with `retry-after: 299`.
+**Docs updated:** `backend/README.md` (`MAX_REQUEST_MB`, security notes incl. `/metrics`),
+`docs/api.md` (413).
+**Next / caveats (platform):** the compose default `DRIFTWISE_SECRET_KEY` is now *refused* when
+`DRIFTWISE_ENVIRONMENT=production` — intended; the deployment docs should say to generate one.
+nginx (`client_max_body_size`) should stay ≥ `MAX_UPLOAD_MB` + 1 MB so the API, not nginx,
+produces the JSON 413.
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.
 - Settings `LOGIN_MAX_ATTEMPTS` (5) and `LOGIN_WINDOW_SECONDS` (300); `POST /auth/login` may
   answer `429 rate_limited` with `Retry-After`.
+- Setting `MAX_REQUEST_MB` (10); any endpoint may answer `413 payload_too_large`.
+- Production start-up additionally refuses weak/placeholder `SECRET_KEY`, short
+  `ADMIN_PASSWORD` and `CORS_ORIGINS=*` (SPEC §4 only required the two secrets to be set).

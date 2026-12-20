@@ -41,6 +41,22 @@ class JsonFormatter(logging.Formatter):
 
 TEXT_FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
 
+_CONTROL_ESCAPES = str.maketrans({"\n": "\\n", "\r": "\\r", "\x1b": "\\x1b"})
+
+
+class TextFormatter(logging.Formatter):
+    """Human-readable formatter that neutralises log injection.
+
+    Messages often contain user-controlled values (request paths, dataset or model names). Line
+    breaks and terminal escape characters in the *message* are escaped so a crafted value cannot
+    forge extra log lines; tracebacks appended by ``exc_info`` stay multi-line. (The JSON
+    formatter is safe by construction.)
+    """
+
+    def formatMessage(self, record: logging.LogRecord) -> str:  # noqa: N802 - logging API
+        record.message = record.message.translate(_CONTROL_ESCAPES)
+        return super().formatMessage(record)
+
 
 def configure_logging(level: str = "INFO", *, json_logs: bool = False) -> None:
     """Configure the root logger once (idempotent: re-running replaces the Driftwise handler)."""
@@ -50,7 +66,7 @@ def configure_logging(level: str = "INFO", *, json_logs: bool = False) -> None:
             root.removeHandler(handler)
     handler = logging.StreamHandler(sys.stderr)
     handler.set_name(_HANDLER_NAME)
-    handler.setFormatter(JsonFormatter() if json_logs else logging.Formatter(TEXT_FORMAT))
+    handler.setFormatter(JsonFormatter() if json_logs else TextFormatter(TEXT_FORMAT))
     root.addHandler(handler)
     root.setLevel(level.upper())
     # Third-party libraries are chatty at INFO; keep their warnings only.
