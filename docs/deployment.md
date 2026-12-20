@@ -247,8 +247,9 @@ patch releases. Major Postgres upgrades (16 → 17) need a dump and restore.
 
 ## Monitoring and logs
 
-* **Health:** `GET /healthz` (liveness), `GET /readyz` (database, MLflow and worker), and the
-  console's *Settings → System* page. Docker health status: `docker compose ps`.
+* **Health:** `GET /healthz` (liveness), `GET /readyz` (database and MLflow),
+  `GET /api/v1/system/health` (adds the worker heartbeat; needs a login), and the console's
+  *Settings → System* page. Docker health status: `docker compose ps`.
 * **Metrics:** `GET /metrics` exposes Prometheus metrics (requests, latency, predictions, drift
   share, jobs). Scrape it from the internal network (`api:8000/metrics`) rather than the public
   URL.

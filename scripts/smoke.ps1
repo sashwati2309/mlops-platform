@@ -148,7 +148,7 @@ Write-Host "Driftwise smoke test -> $BaseUrl" -ForegroundColor White
 Wait-ForEndpoint '/healthz' 'API liveness'
 Write-Pass 'liveness   GET /healthz -> 200'
 Wait-ForEndpoint '/readyz' 'API readiness'
-Write-Pass 'readiness  GET /readyz -> 200 (database, MLflow and worker reachable)'
+Write-Pass 'readiness  GET /readyz -> 200 (database and MLflow reachable)'
 
 $info = Invoke-Api -Path '/api/v1/system/info'
 if ($info.Status -ne 200) { Stop-Smoke "GET /api/v1/system/info -> $($info.Status)" $info.Raw }
