@@ -69,6 +69,36 @@ promotion gate compares.
   default hyperparams use whichever the installed version supports and `C` is translated.
 - Training drops rows with NaN features (no imputation in v1.0).
 
+### P1-05, P1-09 — Drift engine and optional Evidently export  (2026-12-20)
+**What:** `core/drift.py` with `DriftThresholds` (validated, `is_drifted()`, `to_dict()`),
+`FeatureDrift`, `DriftResult` (`to_dict()` JSON-safe, `from_dict()`, `drifted_features`,
+`thresholds` field), `psi`, `js_distance`, `compute_drift` (per-feature KS / PSI / JS,
+stats, 20-bin overlay histograms as proportions, prediction drift), `to_json_safe`, and
+`export_evidently_html` behind the optional extra.
+**Why:** Drift checks are what trigger automatic retraining; the output feeds the
+monitoring pages directly (overlay charts, heatmaps).
+**Tests / dry run:**
+- Hypothesis property tests: PSI ≥ 0 and finite for arbitrary samples, identical samples
+  give PSI ≈ 0 and JS ≈ 0, JS in [0, 1]. Known-shift fixtures (1.5 σ shift on 3 of 4 iris
+  features) are detected; identical and resampled data are not flagged. JS matches
+  `scipy.spatial.distance.jensenshannon(base=2)`.
+- Evidently is not installed: the "missing extra gives install hint" test runs, the real
+  export test is skipped via `pytest.importorskip`, and the wrapper is exercised with a
+  stubbed module.
+- `ruff check .`, `ruff format --check .` clean; `mypy` → no issues (13 files).
+- `pytest -q tests/unit/core` → 137 passed, 1 skipped (Evidently) in 3.8 s;
+  `driftwise.core` coverage 100 %.
+**Docs updated:** `docs/ml-core.md` §7 (formulas, thresholds, output format).
+**Next / caveats (for the API agent):**
+- Store `DriftResult.to_dict()` in `drift_reports.result`; it already contains
+  `thresholds` and `drifted_features`. The timeline endpoint can read
+  `features[i]["psi"]` per feature.
+- Prediction drift entry: `feature == "prediction"`, `ks_statistic` = total variation
+  distance, `p_value` = chi-square p-value, stats are class proportions keyed by class
+  name, histogram has an extra `labels` list.
+- Prediction drift needs *both* sequences; for reference predictions either predict the
+  reference frame with the champion or pass the reference labels.
+
 ## Spec deviations
 - Additive only so far: `SchemaError.missing/non_numeric/invalid_labels/to_dict()`,
   `DatasetSchema.n_classes`, `DatasetSchema.feature()`, `datasets.describe_builtin`,
@@ -80,3 +110,8 @@ promotion gate compares.
   `build_pipeline`, `resolve_hyperparams`, `ALGORITHMS`, `ALGORITHM_LABELS`, evaluation
   helpers `compute_confusion_matrix`, `feature_importance`, `predict_proba_full`,
   `METRIC_DIRECTIONS`. Extra param `n_production_rows_test`.
+- `compute_drift(..., thresholds=None, ...)` (defaults to `DriftThresholds()`), plus a
+  keyword-only `bins`. Additive: `DriftResult.thresholds` (last field, has a default),
+  `DriftResult.drifted_features`, `DriftResult.from_dict`, `FeatureDrift.to_dict/from_dict`,
+  `DriftThresholds.is_drifted/to_dict` (and validation), `to_json_safe`,
+  `PREDICTION_FEATURE`.

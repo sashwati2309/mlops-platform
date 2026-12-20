@@ -18,6 +18,7 @@ frame = build_training_frame(df, feedback=None, schema=schema)
 | [`datasets.py`](../backend/src/driftwise/core/datasets.py) | Built-in datasets, splitting, profiling, the closed-loop training frame |
 | [`training.py`](../backend/src/driftwise/core/training.py) | Deterministic scikit-learn pipelines (`train`, `TrainConfig`, `TrainResult`) |
 | [`evaluation.py`](../backend/src/driftwise/core/evaluation.py) | Metrics, confusion matrix, feature importance, probability alignment |
+| [`drift.py`](../backend/src/driftwise/core/drift.py) | Native drift engine: KS, PSI, Jensen-Shannon, histograms, prediction drift |
 
 The contract for every public function lives in [SPEC §5](design/SPEC.md#5-ml-core-contract-driftwisecore).
 This page explains the concepts and the maths behind them.
@@ -160,3 +161,87 @@ Production windows are messy, so evaluation is defensive:
 columns = predicted). `feature_importance` uses `feature_importances_` for tree ensembles
 and the mean absolute coefficient across classes for logistic regression (meaningful
 because inputs are standardised), normalised to sum to 1 and sorted descending.
+
+## 7. Drift detection
+
+Driftwise ships its own small drift engine ([ADR 0002](adr/0002-native-drift-engine.md)):
+three well-known statistics per feature, an explicit decision rule, and output designed for
+charts. `compute_drift(reference, current, schema, thresholds, reference_predictions,
+current_predictions)` compares a reference frame (the model's training data) with a
+current window (recent production inputs). Non-finite values are ignored per feature;
+either frame needs at least 2 rows.
+
+### 7.1 Statistics
+
+**Kolmogorov–Smirnov test** (`scipy.stats.ks_2samp`). The statistic is the largest gap
+between the two empirical CDFs, $D = \sup_x |F_{ref}(x) - F_{cur}(x)|$, with a p-value for
+"both samples come from the same distribution". It is sensitive, so on large windows it
+flags shifts too small to matter; Driftwise therefore pairs it with PSI.
+
+**Population Stability Index.** Bin edges are the reference deciles (each bin holds about
+10 % of the reference; the outer bins are open-ended so unseen extremes still count).
+With reference proportions $r_i$ and current proportions $c_i$, both floored at
+$\varepsilon = 10^{-4}$ so empty bins do not produce infinities:
+
+$$
+\mathrm{PSI} = \sum_i (c_i - r_i)\,\ln\frac{c_i}{r_i}
+$$
+
+Every term is non-negative (the two factors always share a sign), so PSI ≥ 0, and identical
+samples give exactly 0. Rule of thumb: < 0.1 stable, 0.1–0.2 moderate, > 0.2 significant.
+A constant reference column gets a dedicated bin around its value so any change shows.
+
+**Jensen–Shannon distance** over the same bins, with base-2 logarithms so it lies in
+$[0, 1]$:
+
+$$
+\mathrm{JS}(r, c) = \sqrt{\tfrac{1}{2} D_{KL}(r \,\|\, m) + \tfrac{1}{2} D_{KL}(c \,\|\, m)},
+\qquad m = \tfrac{1}{2}(r + c)
+$$
+
+It is symmetric and bounded, which makes it a good colour scale for heatmaps.
+
+### 7.2 Decision rule
+
+| Threshold (`DriftThresholds`) | Default | Meaning |
+|---|---|---|
+| `psi` | 0.2 | a feature drifts when PSI ≥ 0.2 … |
+| `ks_pvalue` | 0.05 | … or when the KS p-value < 0.05 … |
+| `psi_min_for_ks` | 0.1 | … **and** PSI ≥ 0.1 (guards against KS over-sensitivity) |
+| `drift_share` | 0.5 | the dataset drifts when ≥ 50 % of features drift |
+
+Policies in the API map their `psi_threshold`, `ks_pvalue_threshold` and
+`drift_share_threshold` onto these fields.
+
+### 7.3 Prediction drift
+
+When both prediction sequences are given (class indices or names), the predicted class
+distributions are compared. For this categorical entry (`feature = "prediction"`):
+`psi` and `js_distance` use the class proportions as bins, `ks_statistic` holds the
+**total variation distance** $\frac{1}{2}\sum_k |r_k - c_k|$, and `p_value` comes from a
+chi-square test of homogeneity on the 2 × K count table. Its stats dicts map class name →
+proportion and its histogram adds a `labels` list. Prediction drift is reported separately
+and does not count towards `drift_share`.
+
+### 7.4 Output
+
+`DriftResult.to_dict()` is JSON-safe (`NaN`/`inf` become `null`) and is what the API stores
+in `drift_reports.result`; `DriftResult.from_dict()` reads it back. Each `FeatureDrift` has:
+
+```json
+{"feature": "petal_length", "ks_statistic": 0.52, "p_value": 1.4e-18, "psi": 3.1,
+ "js_distance": 0.61, "drifted": true,
+ "reference_stats": {"mean": 3.76, "std": 1.77, "min": 1.0, "p25": 1.6, "p50": 4.35, "p75": 5.1, "max": 6.9},
+ "current_stats": {"mean": 6.40, "...": "..."},
+ "histogram": {"bin_edges": [/* 21 edges */], "reference": [/* 20 proportions */], "current": [/* 20 */]}}
+```
+
+The histogram uses 20 equal-width bins over the combined range of both samples and stores
+proportions, so the console can overlay reference and current directly.
+
+### 7.5 Optional Evidently report
+
+`export_evidently_html(reference, current, schema, path)` writes an
+[Evidently](https://github.com/evidentlyai/evidently) data-drift HTML report when the
+optional extra is installed (`pip install "driftwise[evidently]"`); otherwise it raises an
+`ImportError` with that hint. Decisions always come from the native engine.
