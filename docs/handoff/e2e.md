@@ -200,3 +200,32 @@ it looks timing-related under load — see "Known gaps".
 **Caveat** — `settings-system-*.png` show the "MinIO console" label; when `platform` lands the
 `object_store_console_url` rename, regenerate those two shots (`npm run screenshots -- -g
 settings-system`).
+
+---
+
+## Real-backend check (Task 4)
+
+**What** — venv `/home/claude/venvs/e2e` (uv, Python 3.12, `pip install -e "backend[dev]"`);
+`driftwise dev --demo --port 8391` in a temp dir (SQLite + local MLflow, in-process worker, seeded),
+`npm run dev` with `DRIFTWISE_API_URL=http://127.0.0.1:8391` on :5393, Playwright from the Docker
+image. New opt-in spec `frontend/e2e/real-stack.spec.ts` (`E2E_REAL_STACK=1`): sign in through the
+real JWT flow → model detail → the most-drifted report → playground predict, plus a sweep over
+every route (overview, models + 5 tabs, version, compare, experiments, run, jobs, job, monitoring,
+report, playground, datasets, dataset, activity, 5 settings pages) asserting no crash, no
+`pageerror` and no ErrorState. Captures in `/tmp/e2e-real/` (overview, model-detail,
+drift-report, playground, dark) were reviewed: same quality as mock mode.
+
+**Contract mismatch found and fixed (frontend)** — the real API sends the *prediction* drift as a
+categorical distribution: `reference_stats`/`current_stats` are class → proportion maps and the
+histogram has `labels`. The UI assumed numeric stats and the drift report **crashed**
+(`Cannot read properties of undefined (reading 'toPrecision')`) whenever the model query hadn't
+resolved yet. Now: `FeatureDrift` stats are `DriftStats | CategoricalStats` and the histogram has
+optional `labels` (`src/lib/api/types.ts`); `isNumericStats()` (`src/lib/domain.ts`) guards the
+statistics table; labels come from the payload first. The mock `predictionDrift()` now emits the
+same shape as the backend, and a page test renders a categorical card without class names.
+
+**Observations (no change needed)** — `GET /overview` returns 24 hourly traffic points, so the
+Predictions KPI shows no "vs previous 24 h" delta against the real API (the mock returns 48); the
+UI handles both. Backend access log: 70/70 requests 200 during the visual run.
+
+**Tests** — real-stack spec 2 passed (31 s). Servers stopped afterwards.

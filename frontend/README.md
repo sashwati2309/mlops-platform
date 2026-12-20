@@ -116,6 +116,16 @@ Tests tagged `@mobile` also run on the `mobile` project (Pixel 7). The mock API 
 wall-clock time; a test can speed them up with `startSignedIn(page, role, theme, { jobSpeed: 4 })`,
 which sets `localStorage["driftwise.mock.jobSpeed"]` (mock mode only).
 
+`real-stack.spec.ts` is an opt-in smoke test against a **real** backend (no mocks): it signs in,
+browses a model, opens a drift report, predicts, and visits every route checking that nothing
+crashes or shows an error state:
+
+```bash
+cd backend && driftwise dev --demo          # API on :8000 with two weeks of seeded history
+cd frontend && npm run dev                   # console on :5173, proxied to the API
+E2E_REAL_STACK=1 PW_BASE_URL=http://localhost:5173 npx playwright test real-stack --project=chromium
+```
+
 Run against a server that is already up (e.g. `npm run preview` of `build:demo`, or another port):
 
 ```bash

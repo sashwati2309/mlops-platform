@@ -4,7 +4,7 @@
  * by drift × 2 SD and spread grows by 1 + drift/2), compute the same numbers the backend's
  * core/drift.py produces: KS statistic + p-value, PSI, JS distance, stats and histograms.
  */
-import type { DriftStats, DriftThresholds, FeatureDrift } from "@/lib/api/types";
+import type { CategoricalStats, DriftStats, DriftThresholds, FeatureDrift } from "@/lib/api/types";
 import { hash01, round } from "../prng";
 import {
   mixtureCdf,
@@ -206,19 +206,9 @@ export function predictionDrift(
     ks = Math.max(ks, Math.abs(cumR - cumC));
   });
   const pValue = ksPValue(ks, nReference, nCurrent);
-  const statsOf = (p: number[]): DriftStats => {
-    const mean = p.reduce((a, v, i) => a + v * i, 0);
-    const variance = p.reduce((a, v, i) => a + v * (i - mean) ** 2, 0);
-    return {
-      mean: round(mean),
-      std: round(Math.sqrt(variance)),
-      min: 0,
-      p25: 0,
-      p50: 1,
-      p75: 1,
-      max: classNames.length - 1,
-    };
-  };
+  // Like the backend: categorical stats are class proportions, and the histogram carries labels.
+  const statsOf = (p: number[]): CategoricalStats =>
+    Object.fromEntries(classNames.map((c, i) => [c, round(p[i] ?? 0)]));
   return {
     feature: "prediction",
     ks_statistic: round(ks),
@@ -231,6 +221,7 @@ export function predictionDrift(
     current_stats: statsOf(current),
     histogram: {
       bin_edges: classNames.map((_, i) => i - 0.5).concat(classNames.length - 0.5),
+      labels: classNames,
       reference: reference.map((v) => round(v)),
       current: current.map((v) => round(v)),
     },

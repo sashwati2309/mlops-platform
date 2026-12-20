@@ -1,3 +1,4 @@
+import type { CategoricalStats, DriftStats } from "@/lib/api/types";
 /** Static domain metadata shared by forms (create model, launch job). */
 
 export const BUILTIN_DATASETS = [
@@ -23,4 +24,9 @@ export function slugify(s: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
+}
+
+/** Numeric drift statistics (vs. the class proportions sent for categorical distributions). */
+export function isNumericStats(s: DriftStats | CategoricalStats): s is DriftStats {
+  return typeof (s as DriftStats).mean === "number" && typeof (s as DriftStats).p50 === "number";
 }
