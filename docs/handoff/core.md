@@ -159,6 +159,18 @@ lifecycle that the API, worker and console share.
   api/worker containers.
 - The registry is synchronous and each `log_training_run` takes ~1 s locally.
 
+### P1-05 follow-up — Tie-robust PSI bin edges  (2026-12-20)
+**What:** `_quantile_cuts` now places each decile edge at the midpoint between neighbouring
+distinct reference values.
+**Why:** While dry-running the simulator, undrifted iris traffic flagged `petal_width`
+(PSI ≈ 0.23 on every seed) because 20 % of its values tie at 0.2 cm and the quantile edge
+sat exactly on that value. After the fix, 10 seeds × 3 builtin datasets of undrifted
+traffic produce 0 drifted features (max PSI 0.10), and the known-shift tests still pass.
+**Tests / dry run:** new regression test (30 % ties: old edges give PSI 1.28, new 0.002);
+`pytest -q tests/unit` → 198 passed, 1 skipped; ruff/mypy clean.
+**Docs updated:** `docs/ml-core.md` §7.1.
+**Next / caveats:** none.
+
 ## Spec deviations
 - Additive only so far: `SchemaError.missing/non_numeric/invalid_labels/to_dict()`,
   `DatasetSchema.n_classes`, `DatasetSchema.feature()`, `datasets.describe_builtin`,
