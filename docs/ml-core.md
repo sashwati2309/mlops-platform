@@ -182,6 +182,10 @@ flags shifts too small to matter; Driftwise therefore pairs it with PSI.
 
 **Population Stability Index.** Bin edges are the reference deciles (each bin holds about
 10 % of the reference; the outer bins are open-ended so unseen extremes still count).
+Each edge is moved to the midpoint between the neighbouring distinct reference values, so
+rounded or discrete measurements (iris petal widths are recorded to 0.1 cm and 30 values
+equal 0.2) never sit exactly on an edge; without this, identical-but-jittered data can
+show a PSI above 1.
 With reference proportions $r_i$ and current proportions $c_i$, both floored at
 $\varepsilon = 10^{-4}$ so empty bins do not produce infinities:
 

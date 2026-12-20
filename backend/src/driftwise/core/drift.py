@@ -197,7 +197,14 @@ def _quantile_cuts(reference: np.ndarray, bins: int) -> np.ndarray:
     if low == high:  # constant reference: isolate the constant in its own bin
         step = max(abs(low), 1.0) * 1e-9
         return np.array([low - step, low + step])
-    return np.unique(np.quantile(reference, np.linspace(0.0, 1.0, bins + 1))[1:-1])
+    quantiles = np.quantile(reference, np.linspace(0.0, 1.0, bins + 1))[1:-1]
+    # Move each cut to the midpoint between neighbouring distinct reference values so
+    # that tied (rounded/discrete) measurements never sit exactly on a bin edge.
+    distinct = np.unique(reference)
+    upper = np.searchsorted(distinct, quantiles, side="right")
+    valid = upper < distinct.size
+    cuts = (distinct[upper[valid] - 1] + distinct[upper[valid]]) / 2.0
+    return np.unique(cuts)
 
 
 def _bin_proportions(values: np.ndarray, cuts: np.ndarray) -> np.ndarray:
