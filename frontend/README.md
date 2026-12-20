@@ -42,19 +42,21 @@ directly (CORS must allow the console origin).
 
 ## Scripts
 
-| Script                            | What it does                                                                             |
-| --------------------------------- | ---------------------------------------------------------------------------------------- |
-| `npm run dev`                     | Dev server on :5173 with the API proxy                                                   |
-| `npm run dev:mock`                | Dev server with MSW mock mode (`--mode mock`)                                            |
-| `npm run build`                   | Type-check + production build into `dist/`                                               |
-| `npm run build:demo`              | Static demo build with mocks baked in (`--mode demo`); deploy anywhere with SPA fallback |
-| `npm run preview`                 | Serve `dist/` on :4173                                                                   |
-| `npm run lint`                    | ESLint, zero warnings allowed                                                            |
-| `npm run typecheck`               | `tsc -b --noEmit`                                                                        |
-| `npm run test` / `test:watch`     | Vitest unit, component and page tests                                                    |
-| `npm run test:coverage`           | Tests with V8 coverage (thresholds enforced in `vite.config.ts`)                         |
-| `npm run test:e2e`                | Playwright end-to-end suite (incl. axe) against the mock-mode dev server                 |
-| `npm run format` / `format:check` | Prettier                                                                                 |
+| Script                            | What it does                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------------- |
+| `npm run dev`                     | Dev server on :5173 with the API proxy                                                      |
+| `npm run dev:mock`                | Dev server with MSW mock mode (`--mode mock`)                                               |
+| `npm run build`                   | Type-check + production build into `dist/`                                                  |
+| `npm run build:demo`              | Static demo build with mocks baked in (`--mode demo`); deploy anywhere with SPA fallback    |
+| `npm run preview`                 | Serve `dist/` on :4173                                                                      |
+| `npm run lint`                    | ESLint, zero warnings allowed                                                               |
+| `npm run typecheck`               | `tsc -b --noEmit`                                                                           |
+| `npm run test` / `test:watch`     | Vitest unit, component and page tests                                                       |
+| `npm run test:coverage`           | Tests with V8 coverage (thresholds enforced in `vite.config.ts`)                            |
+| `npm run test:e2e`                | Playwright end-to-end suite (incl. axe) against the mock-mode dev server                    |
+| `npm run format` / `format:check` | Prettier                                                                                    |
+| `npm run screenshots`             | Regenerate `docs/assets` screenshots + hero and optimise them (see `docs/assets/README.md`) |
+| `npm run demo:record`             | Record the README demo tour and convert it to `docs/assets/demo.webp` (needs ffmpeg)        |
 
 ## Environment
 
