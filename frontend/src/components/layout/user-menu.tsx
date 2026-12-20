@@ -20,11 +20,9 @@ export function UserMenu() {
   if (!user) return null;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        className="rounded-full ring-offset-2 ring-offset-background outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={`Account menu for ${user.name}`}
-      >
+      <DropdownMenuTrigger className="rounded-full ring-offset-2 ring-offset-background outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Avatar name={user.name} className="size-7" />
+        <span className="sr-only">Account menu for {user.name}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-60">
         <DropdownMenuLabel className="flex items-center gap-3 py-2">

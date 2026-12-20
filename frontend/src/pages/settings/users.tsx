@@ -155,7 +155,7 @@ function UserRow({ u, self }: { u: User; self: boolean }) {
     }
   };
   return (
-    <TableRow className={!u.is_active ? "opacity-60" : undefined}>
+    <TableRow className={!u.is_active ? "text-muted-foreground" : undefined}>
       <TableCell>
         <div className="flex items-center gap-3">
           <Avatar name={u.name} />

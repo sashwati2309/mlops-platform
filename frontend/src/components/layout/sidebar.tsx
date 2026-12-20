@@ -92,7 +92,7 @@ export function SidebarNav({
       {NAV.map((group, gi) => (
         <div key={gi} className="flex flex-col gap-0.5">
           {group.label && !collapsed && (
-            <p className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-muted-foreground/70 uppercase">
+            <p className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
               {group.label}
             </p>
           )}

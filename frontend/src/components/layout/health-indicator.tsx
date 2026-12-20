@@ -43,7 +43,6 @@ export function HealthIndicator({ className }: { className?: string }) {
     <Tooltip content={content} side="bottom" align="end">
       <Link
         to="/settings/system"
-        aria-label={label}
         className={cn(
           "inline-flex h-8 items-center gap-2 rounded-md px-2 text-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
           className,
@@ -53,6 +52,7 @@ export function HealthIndicator({ className }: { className?: string }) {
         <span className="hidden xl:inline">
           {status === "healthy" ? "Operational" : status === "unknown" ? "Checking" : label}
         </span>
+        <span className="sr-only xl:hidden">{label}</span>
       </Link>
     </Tooltip>
   );
