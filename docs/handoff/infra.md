@@ -39,3 +39,46 @@ unprivileged, cache-friendly rebuilds.
 - Contract for the API workstream: `driftwise api` must accept `--host` and `--port` (and `--reload` for the dev override), and serve `GET /healthz`.
 - Alembic: the image copies `backend/alembic.ini` and `backend/alembic/` to `/app` (the working directory). Packaging migrations inside `driftwise/` would be more robust; either works.
 - Size: depending on `mlflow-skinny` + explicit scikit-learn instead of full `mlflow` would cut roughly 300 MB — backend decision.
+
+### P4-02 — Frontend image (`docker/frontend.Dockerfile`, `docker/nginx/templates/`)  (2026-12-20)
+**What:** `node:22-alpine` build stage (`npm ci` cached on the lockfile, then
+`npm run build` or `npm run build:demo` chosen by `--build-arg BUILD_MODE=production|demo`,
+anything else fails the build) → `nginxinc/nginx-unprivileged:1.31-alpine` runtime (UID
+101, port 8080). The nginx config is an envsubst template rendered at start-up:
+- SPA fallback (`try_files $uri $uri/ /index.html`), but a missing `/assets/*` file is a real 404.
+- `/api/`, `/healthz`, `/readyz`, `/metrics` proxied to `$DRIFTWISE_API_UPSTREAM` (default
+  `api:8000`) with `X-Forwarded-*` headers; `X-Forwarded-Proto` from an outer TLS proxy is kept.
+- The upstream is resolved at request time via the container's resolvers
+  (`NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1`), so the console starts before the API and recovers
+  when the API container is replaced.
+- gzip; `/assets/*` → `public, max-age=31536000, immutable`; `index.html`, deep links and
+  `mockServiceWorker.js` → `no-cache`.
+- Security headers on every static response: CSP (overridable via `DRIFTWISE_CSP`),
+  `nosniff`, `X-Frame-Options: DENY` + `frame-ancestors 'none'`, `Referrer-Policy`,
+  `Permissions-Policy`, `Cross-Origin-Opener-Policy`; `server_tokens off`.
+- `client_max_body_size` from `DRIFTWISE_MAX_UPLOAD_SIZE` (default `100m`) for dataset uploads.
+- `/web-healthz` for the container's own `HEALTHCHECK` (busybox `wget`).
+**Why:** SPEC §3/§9: one origin for the SPA and the API (no CORS in production), deep links,
+correct caching, safe defaults.
+**Tests / dry run:** throwaway Vite 8 app in `/tmp/infra-fe-test` (outside the repo) with the
+same `build`/`build:demo` scripts and a fake `public/mockServiceWorker.js`, plus a Python echo
+server as dummy upstream on a private network (`infra-test-fe`):
+- both modes build; `BUILD_MODE=bogus` fails with the explicit message.
+- API down → `/api/v1/system/info` 502; echo started afterwards → 200 without restarting nginx (lazy DNS works).
+- `/`, `/index.html`, `/models/iris-classifier`, `/settings/api-keys` → 200 `text/html` (SPA shell).
+- `/healthz`, `/readyz`, `/metrics`, `/api/v1/models?limit=5` → proxied with path and query intact.
+- `/assets/does-not-exist.js` → 404; `/healthzfoo`, `/apix` → SPA (not proxied).
+- asset headers: `immutable` cache + CSP + nosniff + DENY + Referrer-Policy; deep link `no-cache`.
+- 6 KB asset served with `Content-Encoding: gzip`, `Vary: Accept-Encoding`.
+- `X-Forwarded-Proto: https` from the client reaches the upstream as `https`.
+- 5 MB POST to `/api/v1/datasets` reaches the upstream intact.
+- `DRIFTWISE_API_UPSTREAM=echo-alt:8000` override routes to the other container.
+- `nginx -t` passes; process runs as `uid=101(nginx)`; demo image `HEALTHCHECK` → `healthy`; demo bundle contains the demo mode string.
+- Cleaned up: containers, network and `/tmp/infra-fe-*` removed.
+**Docs updated:** this file.
+**Next / caveats:**
+- The CSP allows only same-origin scripts, fonts and XHR (fonts are self-hosted via
+  `@fontsource`, as the web workstream already does). Anything loaded from a CDN would need
+  `DRIFTWISE_CSP` widened.
+- Sourcemaps are built (`build.sourcemap: true` in vite.config.ts) and served; harmless for an
+  open-source project.
