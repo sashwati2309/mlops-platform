@@ -273,3 +273,32 @@ Jobs (all with timeouts):
 - `compose-smoke` waits up to 420 s for the demo seed; ROADMAP P2-17 targets < 2 min.
 - Action majors pinned by tag (`checkout@v5`, `setup-python@v6`, `setup-node@v6`, `setup-uv@v7`,
   `upload-artifact@v5`, `docker/*@v3/v5/v6`); Dependabot keeps them current.
+
+### P4-08 — Release workflow (`.github/workflows/release.yml`) — prepared, not triggered  (2026-12-20)
+**What:** Triggered **only** by pushing a tag matching `v*.*.*` (no branch, PR or schedule
+triggers; each job is additionally guarded by `startsWith(github.ref, 'refs/tags/v')` through
+the `verify` dependency). Jobs:
+1. **verify** — fails unless the tag equals `__version__` in `backend/src/driftwise/__init__.py`
+   and `version` in `frontend/package.json`.
+2. **images** — matrix backend/frontend/mlflow; QEMU + Buildx multi-arch (`linux/amd64`,
+   `linux/arm64` for Apple-silicon users), GHCR login with `GITHUB_TOKEN` (`packages: write` on
+   this job only), `docker/metadata-action` tags `{{version}}`, `{{major}}.{{minor}}`, `{{major}}`
+   (not for 0.x), short SHA and `latest` (auto: stable releases only), OCI labels, `VERSION` /
+   `VCS_REF` build args, provenance + SBOM attestations, GHA cache. Images:
+   `ghcr.io/${{ github.repository }}/{backend,frontend,mlflow}`.
+3. **github-release** — `gh release create --verify-tag --generate-notes` with a prepended block
+   listing the image references and how to run them; tags with a `-` suffix become pre-releases.
+   `contents: write` on this job only.
+**Why:** ROADMAP P4-08. Reproducible, attested images for the deployment guide's "published
+images" path; nothing publishes without an explicit tag.
+**Tests / dry run:**
+- `actionlint` → 0 findings (both workflows).
+- The `verify` script was extracted and run against copies of the version files: `v1.0.0` → pass,
+  `v1.0.1` → `::error::Tag v1.0.1 does not match: backend is 1.0.0, frontend is 1.0.0`, exit 1.
+- `gh release create --help` confirms `--generate-notes` + `--notes-file` combine (notes prepended)
+  and `--verify-tag`.
+- No tag was created and nothing was pushed.
+**Docs updated:** `docs/deployment.md#using-published-images` (P4-04 commit) documents the image
+names; CONTRIBUTING.md (P4-07) documents how to cut a release.
+**Next / caveats:** after the first release, make the GHCR packages public in the GitHub UI
+(packages are private by default) so `docker compose pull` works without a login.
