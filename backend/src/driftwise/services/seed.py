@@ -257,8 +257,16 @@ def _serve(
     outcome = ctx.serving.predict(
         session, model, records, source="simulator", created_at=stamps[0], commit=False
     )
-    for row, stamp in zip(outcome.rows, stamps, strict=True):
+    # Batch inference amortises latency to ~0.05 ms per row; record what a single request costs
+    # (measured once on this champion) with realistic jitter instead.
+    loaded = ctx.serving.get(model.name)
+    started = time.perf_counter()
+    ctx.serving.infer(loaded, schema, frame[schema.feature_names].iloc[:1].astype("float64"))
+    single_ms = (time.perf_counter() - started) * 1000
+    jitter = rng.lognormal(0.0, 0.35, size=len(frame))
+    for row, stamp, factor in zip(outcome.rows, stamps, jitter, strict=True):
         row.created_at = stamp
+        row.latency_ms = round(single_ms * float(factor), 4)
     mask = rng.random(len(frame)) < label_fraction
     labeled = 0
     if mask.any():
