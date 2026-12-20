@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Driftwise — Self-healing MLOps</title>
+    <meta
+      name="description"
+      content="Driftwise trains, ships, monitors and retrains machine-learning models on autopilot. A closed-loop MLOps control plane with drift detection, gated promotion and a polished console."
+    />
+    <meta name="theme-color" content="#0c0c10" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Driftwise — Self-healing MLOps" />
+    <meta
+      property="og:description"
+      content="Train, ship, monitor and retrain models on autopilot. Drift detection, gated promotion and live performance in one console."
+    />
+    <meta property="og:image" content="/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      // Apply the persisted theme before first paint to avoid a flash.
+      (function () {
+        try {
+          var t = localStorage.getItem("driftwise.theme") || "dark";
+          var dark =
+            t === "dark" ||
+            (t === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.classList.toggle("dark", dark);
+          document.documentElement.style.colorScheme = dark ? "dark" : "light";
+          var d = localStorage.getItem("driftwise.density");
+          if (d) document.documentElement.dataset.density = d;
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Driftwise needs JavaScript enabled to run the console.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
