@@ -34,3 +34,23 @@ export function renderWithProviders(ui: React.ReactElement) {
   const user = userEvent.setup();
   return { ...render(<Providers queryClient={queryClient}>{ui}</Providers>), user, queryClient };
 }
+
+/**
+ * Run axe-core on a container. Colour contrast is excluded because jsdom has no layout or
+ * computed colours; contrast is checked against the design tokens separately (docs/frontend.md).
+ */
+export async function expectNoA11yViolations(container: Element = document.body) {
+  const axe = (await import("axe-core")).default;
+  const results = await axe.run(container, {
+    rules: { "color-contrast": { enabled: false }, region: { enabled: false } },
+  });
+  const summary = results.violations.map(
+    (v) =>
+      `${v.id}: ${v.help} (${v.nodes.length})\n  ${v.nodes
+        .slice(0, 3)
+        .map((n) => n.html.slice(0, 160))
+        .join("\n  ")}`,
+  );
+  if (summary.length)
+    throw new Error(`axe found ${summary.length} violation(s):\n${summary.join("\n")}`);
+}

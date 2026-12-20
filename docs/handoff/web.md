@@ -88,3 +88,43 @@ search/filter/table/create/validation, promote with reason, rollback, monitoring
 labelling, policy save and read-only, 404 model, version detail and compare.
 
 **Docs** — `frontend/README.md` unchanged in scope; `docs/frontend.md` already documents the patterns.
+
+---
+
+## P3-12 – P3-17 · Experiments, jobs, monitoring, playground, datasets, activity, settings
+
+**What**
+- P3-12 Experiments: experiment selector cards, metric-vs-time scatter (selectable metric, click to
+  open), sortable/filterable runs table; run detail with metric-history charts, params, tags, artifacts.
+- P3-13 Jobs: server-paginated table with live status/progress (2 s polling while active), status /
+  type / model filters, launch dialog deep-linkable via `?launch=<type>` (type-specific forms:
+  algorithm + hyper-parameter sliders, feedback/auto-promote, drift window, retrain force, simulate
+  n/drift/features/label fraction); job detail with terminal-style streaming logs (follow toggle,
+  copy, colour-coded levels), progress, promotion-gate decision card, result summary, params, cancel,
+  and cache invalidation + toast when a watched job finishes.
+- P3-14 Monitoring: fleet KPIs and table with drift sparklines, drift share by model chart; drift
+  report with summary, per-feature cards (PSI/KS/p/JS with threshold tooltips, reference vs current
+  histogram, stats comparison), drifted-only filter, prediction drift and an explainer.
+- P3-15 Playground: model picker (URL state), schema-driven sliders + numeric inputs with ranges from
+  the reference dataset profile, presets (random reference row, drifted sample, reset), animated
+  probability bars, confidence/latency/version, correct/incorrect feedback, live recent-predictions
+  stream, curl/Python/JavaScript snippets built from the current inputs.
+- P3-16 Datasets: list with model filter; upload dialog with drag-and-drop, client-side CSV header
+  preview, schema validation (missing/extra columns) before upload; dataset detail with target
+  distribution, per-feature histograms + stats, preview table, "set as reference" confirmation.
+- P3-17 Activity timeline grouped by day with severity/type/model filters and "load older"; Settings:
+  profile + role cards, appearance (theme previews, density), API keys (create → copy-once dialog that
+  can't be dismissed by clicking outside, revoke with confirm), users (admin only: add, role change,
+  deactivate, self-protection), system (component health, build info, MLflow/MinIO/API docs links).
+
+**Tests / dry run** — `npm run lint` 0 problems, `npm run typecheck` clean, `npm run test:coverage`
+**111 passed** (13 files; statements 87.5 %, lines 89.3 %, functions 83.0 %, branches 77.1 %),
+`npm run build` OK. New page tests: job filters, launch simulate/train jobs, job decision/logs,
+streaming + cancel, failed job; fleet monitoring and drift report filter; playground predict +
+feedback, snippets, viewer gating; experiments filter and run detail; dataset upload validation and
+set-reference; activity filters; settings profile/appearance/API key copy-once + revoke/users/system.
+
+**Note** — while verifying this group in isolation an earlier `git stash pop` briefly applied another
+workstream's stash (the shared stash list) to this worktree. It was undone immediately with
+`git reset --hard HEAD` on this branch; that stash (`WIP on wip/api`) is untouched and still in the
+list. Later commits avoid `git stash` entirely.
