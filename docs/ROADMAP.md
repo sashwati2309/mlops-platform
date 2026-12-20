@@ -122,8 +122,8 @@ Merge in order 1 → 6. Each PR is reviewable on its own and keeps the build gre
 |---|---|---|---|
 | P4-01 | `docker/backend.Dockerfile` (multi-stage, non-root, healthcheck) | Image builds; `driftwise --help` runs | P1-01 |
 | P4-02 | `docker/frontend.Dockerfile` (build → nginx, SPA fallback, `/api` proxy, gzip, cache headers) | Image builds; SPA deep links work | P3-01 |
-| P4-03 | `docker/mlflow.Dockerfile` (MLflow 3.x + psycopg + boto3) | Server healthy against Postgres + MinIO | — |
-| P4-04 | `docker-compose.yml` rewrite: postgres, minio, minio-init, mlflow, api, worker, web; `demo` profile (seed + simulator); healthchecks; named volumes; `.env.example` | `docker compose up` from clean clone works on Linux; no host-specific paths | P4-01..03 |
+| P4-03 | `docker/mlflow.Dockerfile` (MLflow 3.x + psycopg + boto3) | Server healthy against Postgres + S3 object store (RustFS) | — |
+| P4-04 | `docker-compose.yml` rewrite: postgres, objectstore (RustFS), objectstore-init, mlflow, api, worker, web; `demo` profile (seed + simulator); healthchecks; named volumes; `.env.example` | `docker compose up` from clean clone works on Linux; no host-specific paths | P4-01..03 |
 | P4-05 | One-command scripts: `Makefile`, `scripts/dev.sh`, `scripts/dev.ps1` (up, demo, down, logs, test, lint, dev without Docker) | Each target dry-run; PowerShell parity documented | P4-04 |
 | P4-06 | CI: backend (ruff, mypy, pytest + coverage on 3.11/3.12), frontend (lint, typecheck, vitest coverage, build), docker build, compose smoke test | All jobs green on the PR | P1–P3 |
 | P4-07 | Repo hygiene: pre-commit, Dependabot, issue/PR templates, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CHANGELOG | Present and linked from README | — |

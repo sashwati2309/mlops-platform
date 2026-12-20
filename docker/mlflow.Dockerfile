@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1.7
 #
 # MLflow 3.x tracking server + model registry for Driftwise, with the Postgres
-# driver (psycopg 3) and boto3 for S3/MinIO artifact storage.
+# driver (psycopg 3) and boto3 for S3 artifact storage (RustFS, MinIO, AWS S3, ...).
 #
 # Built on python:3.12-slim rather than ghcr.io/mlflow/mlflow so the image runs
 # as a non-root user, pins every dependency in docker/mlflow/requirements.txt
 # (watched by Dependabot) and builds wherever PyPI is reachable.
 #
-# The same image runs the one-shot `minio-init` service, which creates the
+# The same image runs the one-shot `objectstore-init` service, which creates the
 # artifact bucket with docker/mlflow/create_bucket.py.
 #
 # Build from the repository root:

@@ -37,7 +37,7 @@ self-healing MLOps platform that trains, ships, monitors and retrains models on 
   feature histograms, prediction playground, datasets, activity log and settings; dark and
   light themes, command palette and a fully mocked demo mode.
 - **One-command setup** on Windows, macOS and Linux — rewritten Docker Compose stack
-  (Postgres, MinIO, MLflow, API, worker, web) with health-gated startup, automatic bucket
+  (Postgres, RustFS object storage, MLflow, API, worker, web) with health-gated startup, automatic bucket
   creation, a `demo` profile with seeded models and live traffic, `Makefile`, `scripts/dev.sh`
   and `scripts/dev.ps1`, a no-Docker dev mode and full-stack smoke tests.
 - **Production deployment** — non-root multi-stage images, nginx with security headers, a Caddy
@@ -58,6 +58,13 @@ self-healing MLOps platform that trains, ships, monitors and retrains models on 
 - Configuration comes from environment variables with documented defaults instead of values
   hard-coded in scripts and compose files.
 
+- **Object storage:** the default S3 store is now [RustFS](https://github.com/rustfs/rustfs)
+  (Apache-2.0) instead of MinIO, whose Community Edition images are no longer published. The
+  compose services are `objectstore` / `objectstore-init` (volume `objectstore-data`), settings
+  are `DRIFTWISE_OBJECT_STORE_*` (image, endpoint, credentials, ports, console URL) and the API
+  field `minio_console_url` is now `object_store_console_url`. MinIO or any external S3 service
+  is a configuration change; `DRIFTWISE_MINIO_CONSOLE_URL` is still read as a deprecated alias.
+
 ### Removed
 
 - The Streamlit dashboard, the per-script Docker images (`docker/Dockerfile.*`) and the
@@ -68,8 +75,8 @@ self-healing MLOps platform that trains, ships, monitors and retrains models on 
 - The reference dataset is no longer overwritten by retraining.
 - The inference service no longer crashes when no model has been promoted yet.
 - `MLFOW_REGISTRY_URI` typo in the legacy inference image.
-- Manual steps on a fresh install (exporting `.env` in PowerShell, creating the MinIO bucket by
-  hand) are automated.
+- Manual steps on a fresh install (exporting `.env` in PowerShell, creating the artifact bucket
+  by hand in the MinIO console) are automated.
 
 [Unreleased]: https://github.com/sashwati2309/mlops-platform/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/sashwati2309/mlops-platform/releases/tag/v1.0.0

@@ -7099,9 +7099,9 @@
             "type": "string",
             "title": "Mlflow Ui Url"
           },
-          "minio_console_url": {
+          "object_store_console_url": {
             "type": "string",
-            "title": "Minio Console Url"
+            "title": "Object Store Console Url"
           }
         },
         "type": "object",
@@ -7111,7 +7111,7 @@
           "environment",
           "demo_mode",
           "mlflow_ui_url",
-          "minio_console_url"
+          "object_store_console_url"
         ],
         "title": "SystemInfo"
       },

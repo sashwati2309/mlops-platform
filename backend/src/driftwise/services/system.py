@@ -26,7 +26,7 @@ def info(ctx: AppContext) -> dict[str, Any]:
         "environment": s.environment,
         "demo_mode": s.demo_mode,
         "mlflow_ui_url": s.mlflow_ui_url,
-        "minio_console_url": s.minio_console_url,
+        "object_store_console_url": s.object_store_console_url,
     }
 
 
