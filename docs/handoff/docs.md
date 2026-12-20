@@ -113,3 +113,24 @@ native alerting, no policy floor setting). Link and anchor check → 0 broken.
 **Docs updated:** `docs/use-cases.md`.
 **Next / caveats:** Comparison-table entries for third-party products are deliberately coarse
 (✅/⚠️/—) and should be reviewed if positioning matters commercially (Phase 7).
+
+### P5-08 — Architecture (`docs/architecture.md`)  (2026-12-20)
+**What:** System context, component diagram and table, backend layering, predict request flow
+(sequence diagram incl. cache/alias resolution), the closed loop (sequence diagram), job
+lifecycle (state diagram), data model ERD matching `db/models.py` (incl. `worker_heartbeats`,
+`jobs.worker_id/cancel_requested`, FK vs logical relations, indexes), registry aliases and tags,
+security model, deployment topology, observability, design decisions linking ADRs 0001–0006
+plus documented trade-offs, extensibility points.
+**Why:** ROADMAP P5-08.
+**Tests / dry run:**
+- `node /tmp/docs-tools/check-mermaid.mjs README.md docs/*.md docs/design/SPEC.md` → all
+  blocks parse with mermaid 11 (architecture.md: 9 diagrams).
+- Security claims checked in code: API keys matched by SHA-256 digest (`services/users.py`),
+  `typ=access` JWT (`services/security.py`), production guard (`config.py`), orphan recovery after
+  2 min (`worker/runner.py`), atomic claim (`services/jobs.py`). A first draft claimed
+  constant-time key comparison; corrected to "matched by digest".
+- Link and anchor check → 0 broken.
+**Docs updated:** `docs/architecture.md`.
+**Next / caveats:** ADR 0005 is titled "Postgres and MinIO"; the architecture page notes that the
+bundled S3 server is now RustFS. The coordinator may want an ADR amendment from the platform
+workstream.
