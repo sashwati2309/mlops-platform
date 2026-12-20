@@ -348,3 +348,26 @@ names; CONTRIBUTING.md (P4-07) documents how to cut a release.
   production refuses default secrets); the P6-01 security review should confirm each claim
   against the implementation.
 - Enable *Private vulnerability reporting* in the repository settings so the SECURITY.md link works.
+
+### Integration check against the API workstream (`wip/api` @ 2ae462d)  (2026-12-20)
+**What:** Built the backend image from `git archive wip/api backend` (outside this worktree —
+nothing merged) and ran it in the compose stack. `driftwise.cli` does not exist on `wip/api` yet,
+so a test-only override started `uvicorn driftwise.api.app:create_app --factory`.
+**Results:**
+- Packaged Alembic environment present in the image (`driftwise/db/alembic`, `0001_initial_schema`).
+- API start-up against Postgres: `Database schema is at head`, bootstrap admin created,
+  `Driftwise API 1.0.0 ready`; container healthy via the image `HEALTHCHECK`.
+- Through the web container's nginx: `/readyz` 200 with `database: up (postgresql)` and
+  `mlflow: up (http)` — confirms the `MLFLOW_SERVER_ALLOWED_HOSTS` setting accepts the backend's
+  `mlflow:5000` Host header; `/api/v1/system/info` 200; login 200; `/api/v1/system/health`
+  `degraded` only because the stub worker sends no heartbeat (expected); `/metrics` serves
+  Prometheus text. `smoke.sh` passed liveness, readiness, system, login and stopped at
+  `GET /api/v1/models` → 404 (router not on `wip/api` yet) — expected at this stage.
+**Fixes from this check (this commit):**
+- `/readyz` checks the database and MLflow only, so the smoke scripts and the deployment guide no
+  longer claim it covers the worker (`/api/v1/system/health` does).
+- `wip/api` commits `backend/mlflow.db`; `.dockerignore` now excludes `**/*.db`, `**/*.sqlite`,
+  `**/mlruns`, `**/mlartifacts` so local state never enters an image (context probe: excluded).
+  The API workstream should delete that file and the coordinator should keep it out of the merge.
+**Tests / dry run:** commands above; `bash -n` + shellcheck + PowerShell parse after the edits;
+`docker compose down -v` afterwards.

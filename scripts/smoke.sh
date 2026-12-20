@@ -93,7 +93,7 @@ echo "${BOLD}Driftwise smoke test${RESET} → $BASE_URL"
 wait_for /healthz "API liveness"
 ok "liveness   GET /healthz → 200"
 wait_for /readyz "API readiness"
-ok "readiness  GET /readyz → 200 (database, MLflow and worker reachable)"
+ok "readiness  GET /readyz → 200 (database and MLflow reachable)"
 
 status="$(request GET /api/v1/system/info)"
 [[ "$status" == "200" ]] || fail "GET /api/v1/system/info → $status"
