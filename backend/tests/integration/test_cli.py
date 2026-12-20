@@ -72,7 +72,7 @@ def test_export_openapi(tmp_path: Path) -> None:
     out = tmp_path / "docs" / "openapi.json"
     result = invoke("export-openapi", str(out))
     assert result.exit_code == 0, result.output
-    spec = json.loads(out.read_text())
+    spec = json.loads(out.read_text(encoding="utf-8"))
     assert spec["info"]["title"] == "Driftwise API"
     assert "/api/v1/models/{name}/predict" in spec["paths"]
 

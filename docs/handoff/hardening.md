@@ -217,6 +217,29 @@ tests/integration/test_api_serving.py` → 105 passed (incl. migration parity + 
 decodes full report JSON. Suggestions in `docs/performance.md` (version-list cache, ONNX or
 fewer trees, a `feature_psi` column, keyset pagination).
 
+### P6-03 — Cross-platform verification  (2026-12-20)
+**What:** grepped the backend for string path joins, `os.path`, SQLite URL building, text I/O
+without an encoding and CSV writing.
+
+| Finding | Fix | Test |
+|---|---|---|
+| pandas writes CSVs with `os.linesep`, so datasets stored on Windows had CRLF and differed byte-wise from Linux (also the seeded sample upload). | `to_csv(..., encoding="utf-8", lineterminator="\n")`; reads pass `encoding="utf-8"` explicitly. | `test_stored_csv_files_use_lf_line_endings` (monkeypatches `os.linesep = "\r\n"`; fails on the old code) |
+| `driftwise export-openapi` used `write_text` without `newline`, so on Windows the committed `docs/api/openapi.json` would be rewritten with CRLF. | `newline="\n"`. | `test_export_openapi_writes_utf8_with_lf` |
+| SQLite URLs were assembled ad hoc with f-strings. | `config.sqlite_url(path)` (forward slashes from any `PurePath` flavour); used by `export-openapi`. | `test_sqlite_url_from_any_path_flavour` (Windows drive paths via `PureWindowsPath`, POSIX absolute/relative, checked with SQLAlchemy's `make_url`), `test_sqlite_url_accepts_strings` |
+| `sqlite_path` with Windows URLs (forward slashes, backslashes, query string). | Already correct; documented. | `test_sqlite_path_keeps_windows_drive_letters` (3) |
+| Tests read/wrote text without an encoding (`test_openapi_snapshot`, `test_cli`, `test_drift`, MLflow server log in `conftest`) — fails on Windows with a non-UTF-8 locale for non-ASCII content. | Explicit `encoding="utf-8"`. | suite |
+| Verified fine: no `os.path`, all paths via `pathlib`; dataset paths stored relative with `/` (`as_posix`); generated file names contain no `:` or reserved device names; MLflow artifact roots via `Path.resolve().as_uri()`; Windows client paths in uploads (P6-01d); UTF-8 BOM uploads (P6-01d); `signal.SIGTERM` handler is valid on Windows. | — | — |
+
+**Tests / dry run:** new tests failed before (collection error / CRLF), pass after. `ruff`,
+`ruff format --check`, `mypy` clean; `pytest -q` → 523 passed, 2 skipped (1 min 53 s).
+**Docs updated:** `backend/README.md` (*Windows notes*).
+**Proposed text for the setup guide (docs workstream):** "On Windows use forward slashes in
+SQLite URLs (`sqlite:///C:/Users/you/driftwise/app.db`); all files Driftwise writes are UTF-8
+with LF line endings; uploaded CSVs from Excel ('CSV UTF-8', with BOM, CRLF) are accepted.
+Set environment variables in PowerShell with `$env:DRIFTWISE_X = "value"`."
+**Next / caveats:** not executed on a real Windows host in this container; behaviour is covered
+by `PureWindowsPath`-based tests and by forcing `os.linesep`.
+
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
   the error codes.

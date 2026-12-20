@@ -174,6 +174,23 @@ implementation details are:
   latencies but no payloads or credentials; keep it on the internal network (the web container
   does not proxy it).
 
+## Windows notes
+
+The backend runs unchanged on Windows (PowerShell), macOS and Linux:
+
+* **Database URLs** — use forward slashes, also with a drive letter:
+  `$env:DRIFTWISE_DATABASE_URL = "sqlite:///C:/Users/me/driftwise/app.db"` (the backslash form
+  works too). Relative URLs (`sqlite:///./.driftwise/app.db`, the default) resolve against the
+  current directory. Code that builds URLs uses `driftwise.config.sqlite_url(path)`, which turns
+  any `Path` into this form. UNC paths (`\\server\share`) are not supported for SQLite.
+* **Files** — every text file Driftwise writes is UTF-8 with `\n` line endings (stored datasets,
+  the exported OpenAPI document), so files are byte-identical across operating systems and git
+  shows no spurious diffs. Uploaded CSVs may be UTF-8 with or without a BOM (Excel's
+  "CSV UTF-8") and with `\r\n` or `\n` line endings; a full Windows client path sent as the
+  upload's file name is reduced to the bare name.
+* **Paths** — `pathlib` everywhere; dataset paths are stored relative to `DATA_DIR` with `/`
+  separators, so a `DATA_DIR` created on one OS can be mounted on another.
+
 ## Database migrations
 
 Migrations live in `src/driftwise/db/alembic` (shipped inside the package). They run on start-up

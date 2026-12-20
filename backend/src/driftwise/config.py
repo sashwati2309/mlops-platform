@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import secrets
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -201,8 +201,23 @@ class Settings(BaseSettings):
             Path(self.mlflow_artifact_root).mkdir(parents=True, exist_ok=True)
 
 
+def sqlite_url(path: PurePath | str) -> str:
+    """A SQLAlchemy ``sqlite:///`` URL for ``path`` on any OS.
+
+    Uses forward slashes (``as_posix``), which SQLAlchemy and SQLite accept everywhere:
+    ``C:\\Users\\me\\app.db`` becomes ``sqlite:///C:/Users/me/app.db`` and ``/var/app.db``
+    becomes ``sqlite:////var/app.db``. UNC paths (``\\\\server\\share``) are not supported.
+    """
+    pure = path if isinstance(path, PurePath) else Path(path)
+    return "sqlite:///" + pure.as_posix()
+
+
 def sqlite_path(url: str) -> Path | None:
-    """Return the file path of a ``sqlite:///`` URL, or ``None`` for in-memory/non-SQLite URLs."""
+    """Return the file path of a ``sqlite:///`` URL, or ``None`` for in-memory/non-SQLite URLs.
+
+    Windows URLs keep their drive letter (``sqlite:///C:/x/app.db`` and the backslash form
+    ``sqlite:///C:\\x\\app.db`` both give ``C:\\x\\app.db`` on Windows).
+    """
     prefix = "sqlite:///"
     if not url.startswith(prefix):
         return None

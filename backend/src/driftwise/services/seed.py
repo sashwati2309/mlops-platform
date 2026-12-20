@@ -509,7 +509,7 @@ def _sample_upload(ctx: AppContext, model_name: str) -> None:
             ctx,
             session,
             filename=f"{model_name}-labelled-sample.csv",
-            content=sample.to_csv(index=False).encode(),
+            content=sample.to_csv(index=False, lineterminator="\n").encode("utf-8"),
             name=f"{model_name} labelled sample",
             model_name=model_name,
             kind="training",
