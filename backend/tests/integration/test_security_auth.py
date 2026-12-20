@@ -256,3 +256,73 @@ def test_rate_limit_can_be_disabled(tmp_path: Any, mlflow_store: Any) -> None:
         for _ in range(12):
             assert _login(client, "admin@driftwise.dev", "wrong-password").status_code == 401
         assert _login(client, "admin@driftwise.dev", PASSWORD).status_code == 200
+
+
+#: Minimum role per operation, transcribed from SPEC §7 (viewer = read, editor = write, admin =
+#: users). Every non-public operation must be listed so new routes get a conscious decision.
+SPEC_ROLES: dict[tuple[str, str], str] = {
+    ("GET", f"{API}/auth/me"): "viewer",
+    ("GET", f"{API}/users"): "admin",
+    ("POST", f"{API}/users"): "admin",
+    ("PATCH", f"{API}/users/{{user_id}}"): "admin",
+    ("DELETE", f"{API}/users/{{user_id}}"): "admin",
+    ("GET", f"{API}/api-keys"): "editor",
+    ("POST", f"{API}/api-keys"): "editor",
+    ("DELETE", f"{API}/api-keys/{{key_id}}"): "editor",
+    ("GET", f"{API}/system/health"): "viewer",
+    ("GET", f"{API}/events"): "viewer",
+    ("GET", f"{API}/overview"): "viewer",
+    ("GET", f"{API}/models"): "viewer",
+    ("POST", f"{API}/models"): "editor",
+    ("GET", f"{API}/models/{{name}}"): "viewer",
+    ("PATCH", f"{API}/models/{{name}}"): "editor",
+    ("GET", f"{API}/models/{{name}}/versions"): "viewer",
+    ("GET", f"{API}/models/{{name}}/compare"): "viewer",
+    ("GET", f"{API}/models/{{name}}/versions/{{version}}"): "viewer",
+    ("POST", f"{API}/models/{{name}}/versions/{{version}}/promote"): "editor",
+    ("POST", f"{API}/models/{{name}}/rollback"): "editor",
+    ("GET", f"{API}/models/{{name}}/policy"): "viewer",
+    ("PUT", f"{API}/models/{{name}}/policy"): "editor",
+    ("POST", f"{API}/models/{{name}}/reference"): "editor",
+    ("POST", f"{API}/models/{{name}}/predict"): "editor",
+    ("GET", f"{API}/models/{{name}}/predictions"): "viewer",
+    ("POST", f"{API}/predictions/{{prediction_id}}/feedback"): "editor",
+    ("POST", f"{API}/models/{{name}}/feedback"): "editor",
+    ("GET", f"{API}/models/{{name}}/traffic"): "viewer",
+    ("GET", f"{API}/models/{{name}}/performance"): "viewer",
+    ("GET", f"{API}/models/{{name}}/drift/reports"): "viewer",
+    ("GET", f"{API}/drift/reports/{{report_id}}"): "viewer",
+    ("POST", f"{API}/models/{{name}}/drift/check"): "editor",
+    ("GET", f"{API}/models/{{name}}/drift/timeline"): "viewer",
+    ("GET", f"{API}/monitoring/summary"): "viewer",
+    ("GET", f"{API}/jobs"): "viewer",
+    ("POST", f"{API}/jobs"): "editor",
+    ("GET", f"{API}/jobs/{{job_id}}"): "viewer",
+    ("POST", f"{API}/jobs/{{job_id}}/cancel"): "editor",
+    ("GET", f"{API}/experiments"): "viewer",
+    ("GET", f"{API}/runs"): "viewer",
+    ("GET", f"{API}/runs/{{run_id}}"): "viewer",
+    ("GET", f"{API}/datasets"): "viewer",
+    ("POST", f"{API}/datasets"): "editor",
+    ("GET", f"{API}/datasets/{{dataset_id}}"): "viewer",
+}
+ROLE_LEVELS = ["viewer", "editor", "admin"]
+
+
+def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) -> None:
+    operations = {
+        (method.upper(), path)
+        for path, ops in app.openapi()["paths"].items()
+        for method in ops
+        if method in HTTP_METHODS
+    } - PUBLIC_ROUTES
+    assert operations == set(SPEC_ROLES), operations ^ set(SPEC_ROLES)
+    for (method, path), minimum in sorted(SPEC_ROLES.items()):
+        for role in ROLE_LEVELS:
+            r = client.request(method, _concrete(path), headers=auth.headers(role), json={})
+            denied = ROLE_LEVELS.index(role) < ROLE_LEVELS.index(minimum)
+            if denied:
+                assert r.status_code == 403, (role, method, path, r.status_code, r.text)
+                assert r.json()["error"]["details"]["required_role"] == minimum
+            else:
+                assert r.status_code != 403, (role, method, path, r.text)

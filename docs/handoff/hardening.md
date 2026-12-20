@@ -8,6 +8,70 @@ cross-platform notes. Commands run from `backend/` in the Python 3.12 venv
 `SECURITY.md` is edited by workstream `platform` this wave; the wording this review proposes for
 it is collected at the end of this file.
 
+## Status summary (for the coordinator and the next workstreams)
+
+* **Done:** P6-01 (security review: 13 issues fixed — 1 high, 5 medium, 7 low — plus verified
+  controls and a dependency/static-analysis audit), P6-02 (indexes, SQL bucketing, predict fast
+  path, outage-proof serving, benchmarks + `docs/performance.md`), P6-03 (Windows paths,
+  encodings, line endings).
+* **Merge notes:** migrations `0002` (users.password_changed_at) and `0003` (indexes) are new;
+  `docs/api/openapi.json` was regenerated (login documents 429, error descriptions know 413/429,
+  `predict?source` is nullable) — platform also regenerates it for the
+  `object_store_console_url` rename, so re-export after merging. I did not touch the
+  `MINIO_CONSOLE_URL`/`minio_console_url` lines.
+* **For platform:** stop proxying `/metrics` through the public web port (see *Chosen not to
+  fix*); production now refuses the compose default `DRIFTWISE_SECRET_KEY`
+  (intended); set `FORWARDED_ALLOW_IPS` for uvicorn behind nginx so the login limiter sees real
+  client IPs; keep nginx `client_max_body_size` ≥ `MAX_UPLOAD_MB` + 1 MB; consider
+  `bandit -r backend/src -q` and `pip-audit` in CI (both clean). New settings:
+  `MAX_REQUEST_MB`, `LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`, `MODEL_REFRESH_WAIT_SECONDS`.
+* **For e2e/frontend:** new error codes `token_revoked` (401 → sign-in page), `rate_limited`
+  (429, show `error.message`), `payload_too_large` (413), `unsupported_file_type` /
+  `too_many_rows` (422 on upload), `untrusted_model` (500). `driftwise api` binds `127.0.0.1` by
+  default now.
+* **Final verification:** SQLite `pytest -q` and Postgres (`hardening-pg`) runs are listed in
+  the last entry.
+
+### Findings overview (P6-01)
+
+| # | Severity | Issue | Entry |
+|---|---|---|---|
+| 1 | High | Model artifacts from MLflow loaded with pickle / bundled code / the artifact's own skops allow-list (code execution for anyone who can write to MLflow or MinIO) | P6-01e |
+| 2 | Medium | Password change did not revoke existing tokens | P6-01a |
+| 3 | Medium | Unlimited login attempts (online guessing) | P6-01b |
+| 4 | Medium | Request bodies unbounded; uploads spooled to disk before the size check | P6-01c |
+| 5 | Medium | Production accepted the public compose `SECRET_KEY` and trivially weak keys | P6-01c |
+| 6 | Medium | Predict built a DataFrame from all request keys (memory/CPU exhaustion) | P6-01d |
+| 7 | Low | Login timing revealed whether an e-mail exists | P6-01a |
+| 8 | Low | `CORS_ORIGINS=*` and 1-char admin password accepted in production; credentialed CORS | P6-01c |
+| 9 | Low | No security headers on API responses | P6-01c |
+| 10 | Low | Log injection via `X-Request-ID` and CR/LF in logged values | P6-01c |
+| 11 | Low | Non-finite feature values caused 500s | P6-01d |
+| 12 | Low | Uploads: any extension/binary content, unbounded rows, Windows client paths in names | P6-01d |
+| 13 | Low | `LIKE` wildcards not escaped in the events type filter | P6-01d |
+| — | Info | Asserts in production code, API bound to 0.0.0.0 by default | P6-01f |
+| — | Deps | Vulnerable versions allowed by the declared floors (installed env was clean) | P6-01g |
+
+### Chosen not to fix (and why)
+
+* **Token in `localStorage` (frontend, read-only for this workstream):** an XSS would expose it;
+  mitigated by the web container's strict CSP and the 12 h expiry/password-change revocation.
+  Moving to an `HttpOnly` cookie would need CSRF protection and a frontend change.
+* **`/metrics`, `/readyz` unauthenticated:** by SPEC (Prometheus/orchestrators); they expose
+  model names and counters only. **But the web container's nginx proxies `/metrics` (and
+  `/readyz`) on the public port** (`docker/nginx/templates/default.conf.template`, location
+  `^/(api/|healthz$|readyz$|metrics$)`) — platform should drop `metrics` from that location (or
+  `allow` only private ranges) and let Prometheus scrape `api:8000` on the compose network.
+* **MLflow and MinIO have no Driftwise authentication:** by design of the stack; documented as
+  an operator responsibility, and the loader no longer trusts their content (finding 1).
+* **Login limiter is per process and keyed on e-mail + IP:** dependency-free as requested; an
+  attacker who knows an e-mail can lock that e-mail *from their own IP* only (from every IP if
+  the proxy hides client addresses — hence the `FORWARDED_ALLOW_IPS` note).
+* **HSTS:** belongs on the TLS-terminating proxy (Caddy overlay), not the API.
+* **1-second `iat` granularity:** a token issued in the same second as a password change
+  survives; acceptable.
+* **CSV formula injection:** Driftwise never exports CSVs back to users (previews are JSON).
+
 ---
 
 ### P6-01a — Token and API key hardening  (2026-12-20)
@@ -239,6 +303,70 @@ with LF line endings; uploaded CSVs from Excel ('CSV UTF-8', with BOM, CRLF) are
 Set environment variables in PowerShell with `$env:DRIFTWISE_X = "value"`."
 **Next / caveats:** not executed on a real Windows host in this container; behaviour is covered
 by `PureWindowsPath`-based tests and by forcing `os.linesep`.
+
+### Final — SPEC role matrix guard, SECURITY.md proposal, verification  (2026-12-20)
+**What:** `test_every_route_enforces_the_spec_role` transcribes SPEC §7's minimum role for all
+45 non-public operations, fails if an operation is added without a classification, and checks
+viewer/editor/admin get `403` exactly below the minimum (all routes already matched the SPEC).
+Status summary, findings overview, *chosen not to fix* and the proposed `SECURITY.md` wording
+added to this file. Corrected the `/metrics` note: nginx proxies it publicly today (platform
+action item).
+**Verification (final tree):**
+- `ruff check src tests benchmarks` / `ruff format --check` (129 files): clean
+- `mypy`: no issues in 77 source files; `bandit -r src -q`: 0 issues
+- `pytest -q --cov=driftwise` (SQLite): **524 passed, 2 skipped**, total coverage **97 %**
+  (branch); touched modules 92–98 %.
+- Postgres 16 (`hardening-pg`, `DRIFTWISE_TEST_POSTGRES_URL=postgresql+psycopg://postgres:pw@
+  127.0.0.1:47823/postgres pytest tests/unit/api tests/integration`): **325 passed**, 0 skipped
+  (migration parity, upgrade/downgrade incl. `0002`/`0003`, aggregates, closed loop).
+- `pip-audit` (resolved env and new floors) clean; `npm audit --omit=dev` 0 vulnerabilities.
+- Container `hardening-pg`, the floors venv and `/tmp/hardening-*` scratch dirs removed at the end.
+
+## Proposed `SECURITY.md` wording (for workstream `platform`)
+
+Replace/extend the *Security model* sections with:
+
+> **Authentication and authorisation**
+> * Passwords are hashed with **bcrypt** (cost 12). Sign-in answers the same, in the same time,
+>   for an unknown e-mail and a wrong password, and after 5 failures for the same e-mail from the
+>   same address within 5 minutes it answers `429` with `Retry-After`
+>   (`DRIFTWISE_LOGIN_MAX_ATTEMPTS`, `DRIFTWISE_LOGIN_WINDOW_SECONDS`).
+> * Access tokens are **HS256 JWTs** (other algorithms, including `none`, are rejected), valid
+>   for `DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES`. The role is read from the database on every
+>   request, so demotion and deactivation apply immediately; **changing a password revokes every
+>   token issued before**.
+> * **API keys** are stored as SHA-256 digests (compared in constant time) with an 8-character
+>   prefix, act with their owner's *current* role and stop working when revoked or when the owner
+>   is disabled.
+> * Every endpoint except `/healthz`, `/readyz`, `/metrics`, `/api/v1/system/info`, sign-in and
+>   the API docs requires credentials (`/metrics` is meant for an internal Prometheus — do not
+>   expose it publicly); an automated test enumerates all routes and checks each
+>   one's minimum role against the specification.
+>
+> **Data handling**
+> * Request bodies are limited while they stream (`DRIFTWISE_MAX_REQUEST_MB`, uploads
+>   `DRIFTWISE_MAX_UPLOAD_MB`) and refused with `413` before anything is buffered. Uploads must be
+>   CSV text (`.csv`/`.txt`, no binary, ≤ 1,000,000 rows, ≤ 500 columns), are validated against
+>   the model schema and stored under generated names in `DRIFTWISE_DATA_DIR`.
+> * API responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+>   `Referrer-Policy: no-referrer`, a deny-all Content-Security-Policy and `Cache-Control:
+>   no-store`. CORS allows only `DRIFTWISE_CORS_ORIGINS`, without credentials.
+> * Errors never include stack traces or internal messages; logs escape control characters so
+>   user input cannot forge log lines.
+>
+> **Model artifacts.** MLflow and its artifact store are part of the trusted infrastructure but
+> have no Driftwise authentication. Driftwise therefore loads models **only** in the skops format,
+> refuses pickle and bundled code, and applies its own allow-list of types instead of the one
+> stored in the artifact. Keep MLflow and MinIO on a private network anyway.
+>
+> **Operator responsibilities** (additions)
+> * With `DRIFTWISE_ENVIRONMENT=production` the backend refuses to start with a missing, short
+>   (< 32 characters), repetitive or placeholder `DRIFTWISE_SECRET_KEY` (including the compose
+>   default), a missing/default/short admin password, or `DRIFTWISE_CORS_ORIGINS=*`.
+> * Behind a reverse proxy set `FORWARDED_ALLOW_IPS` to the proxy's address so rate limiting sees
+>   real client IPs. The limiter is per API process.
+> * Dependencies are audited with `pip-audit` and `npm audit`; the declared minimum versions are
+>   the first releases without known advisories. `bandit` reports no issues.
 
 ## Spec deviations
 - `users.password_changed_at` (nullable) added to SPEC §6 `users`; `401 token_revoked` added to
