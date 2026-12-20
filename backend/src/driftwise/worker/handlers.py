@@ -129,9 +129,16 @@ def handle_simulate_traffic(job: JobContext) -> dict[str, Any]:
         )
 
 
+def handle_seed_demo(job: JobContext) -> dict[str, Any]:
+    from driftwise.services import seed
+
+    return seed.seed_demo(job.app, progress=job.progress, log=job.logger.info)
+
+
 HANDLERS: dict[str, Handler] = {
     "train": handle_train,
     "drift_check": handle_drift_check,
     "retrain_pipeline": handle_retrain_pipeline,
     "simulate_traffic": handle_simulate_traffic,
+    "seed_demo": handle_seed_demo,
 }

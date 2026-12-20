@@ -119,6 +119,34 @@ app lifespan, upload validation, drift detected → cleared. Results in the comm
 ours). The drift engine's false-positive rate depends on window size; small daily windows need
 stricter thresholds (the demo uses PSI 0.25 / KS 0.01).
 
+### P2-16, P2-17 — CLI and demo seed  (2026-12-20)
+**What:**
+- `driftwise` (Typer): `api`, `worker [--no-scheduler] [--once]` (SIGINT/SIGTERM finish the current
+  job), `dev [--demo]` (SQLite + local MLflow + in-process worker; prints URLs and admin login),
+  `migrate`, `seed [--demo]`, `train`, `promote`, `drift`, `simulate [--forever]`, `create-user`
+  (hidden prompt), `export-openapi` (no DB/MLflow needed), `version`. `train`/`drift`/`simulate`
+  queue a job and execute it inline so they work without a worker and leave a job record.
+- `services.seed.seed_demo()` / `driftwise seed --demo` / `seed_demo` job: demo users
+  (`editor@driftwise.dev`, `viewer@driftwise.dev`, password = `ADMIN_PASSWORD`) and a replayed
+  14-day timeline with real training, serving, labels and daily drift checks, backdated:
+  - *Iris classifier*: v1 random forest promoted → v2 over-regularised logistic regression rejected
+    → petal measurements drift 3 days ago, live accuracy drops (≈0.95 → 0.65), the daily check
+    flags drift, a drift-triggered retrain on production feedback is promoted (accuracy ≈0.89).
+  - *Breast cancer screening*: v1 boosting baseline → v2 logistic regression promoted → v3 shallow
+    forest rejected; mild recent drift shows as **warning**.
+  - ~10k predictions (~40 % labelled), 29 drift reports, backdated jobs and a rich event history,
+    a labelled-sample dataset per model. Idempotent (existing models are skipped). ~15 s.
+**Why:** Recruiters and users should see a living console on first start, and every lifecycle step
+must be scriptable from a terminal or CI.
+**Tests / dry run:** `driftwise seed --demo` run twice in an empty directory (14 s, then 1.3 s with
+both models skipped); per-day accuracy and drift reports inspected in the SQLite DB; CLI smoke tests
+for every command (`--help`, inline train/promote/drift/simulate/worker, create-user prompt,
+export-openapi, `api`/`dev` launch uvicorn with the right options, `simulate --forever` stops on
+Ctrl-C); seed test asserts the story (statuses, triggers, dip in accuracy, idempotency, < 2 min).
+**Docs updated:** `backend/README.md` (setup, CLI reference, env vars, migrations, tests).
+**Next / caveats:** MLflow cannot backdate registry versions, so seeded versions carry a
+`driftwise.created_at` tag that the API prefers for `created_at`; runs show their real time.
+
 ## Spec deviations
 - **Alembic location:** the migration environment lives in `backend/src/driftwise/db/alembic/`
   (not `backend/alembic/`) so migrations ship inside the wheel/container image and run via
