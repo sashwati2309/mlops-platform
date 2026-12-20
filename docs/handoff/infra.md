@@ -82,3 +82,31 @@ server as dummy upstream on a private network (`infra-test-fe`):
   `DRIFTWISE_CSP` widened.
 - Sourcemaps are built (`build.sourcemap: true` in vite.config.ts) and served; harmless for an
   open-source project.
+
+### P4-03 — MLflow image (`docker/mlflow.Dockerfile`, `docker/mlflow/`)  (2026-12-20)
+**What:** `python:3.12-slim` image with MLflow **3.18.2**, `psycopg[binary]` 3.3.10 and boto3
+1.45.5 pinned in `docker/mlflow/requirements.txt` (Dependabot-watchable), non-root user
+`mlflow` (UID 10002), stdlib `HEALTHCHECK` on `/health`, default `CMD mlflow server --host
+0.0.0.0 --port 5000` (compose passes the full command). The image also ships
+`docker/mlflow/create_bucket.py`, used by the one-shot `minio-init` service: waits for the
+S3 endpoint (timeout configurable), creates `MLFLOW_ARTIFACT_BUCKET` if missing, treats an
+existing/concurrently created bucket as success, exits non-zero on real errors.
+MLflow 3 security middleware: the server rejects Host headers that are not localhost or a
+private IP, so compose sets `MLFLOW_SERVER_ALLOWED_HOSTS` to include `mlflow` / `mlflow:*`
+(the name the api/worker use) and `MLFLOW_SERVER_CORS_ALLOWED_ORIGINS`. `/health` is exempt,
+so health checks work with any setting.
+**Why:** SPEC §3 (MLflow 3.x, Postgres backend store, proxied S3 artifacts).
+`ghcr.io/mlflow/mlflow` blobs are blocked in this sandbox, so the documented fallback was
+used — which is also the better image: non-root and fully pinned.
+**Tests / dry run:**
+- `docker buildx build … -f docker/mlflow.Dockerfile -t driftwise-infra-test/mlflow:dev .` → success (91 s cold), `mlflow --version` checked at build time.
+- `pytest docker/mlflow` → **4 passed** (moto: creates missing bucket; idempotent on re-run; custom bucket + non-us-east-1 region; gives up with exit 1 on an unreachable endpoint).
+- `ruff check` (E,F,W,I,B,UP,SIM,RUF,PT) and `ruff format --check` → clean.
+- Stack test (`-p infra-test`, see P4-04 for the S3 stand-in): `docker compose up -d --wait postgres minio minio-init mlflow` → all healthy in 18.6 s, `minio-init` exited 0 (`created bucket 'mlflow-artifacts'`), Postgres lists databases `driftwise` and `mlflow`, `curl /health` → `OK 200`.
+- Throwaway client container on the compose network (MLflow 3.18.2): `set_experiment` + run + `log_param/metric` + `log_artifact` → artifact URI `mlflow-artifacts:/1/<run>/artifacts`, `list_artifacts` and `download_artifacts` round-trip the JSON, object visible in the bucket via boto3 (`1/<run>/artifacts/hello.json`); registered model + version + `champion` alias set and resolved; a request with `Host: evil.example.com` → **403**.
+- `docker compose run --rm minio-init` again → `already exists - nothing to do`.
+- `docker compose down` + `up` → experiments persisted in Postgres.
+**Docs updated:** this file; `.gitignore` anchored `/mlflow/` and `/minio-data/` to the repo
+root (the unanchored legacy patterns were silently ignoring `docker/mlflow/`).
+**Next / caveats:** the backend talks to `http://mlflow:5000`; when MLflow is exposed under a
+public hostname, add it to `MLFLOW_ALLOWED_HOSTS`.

@@ -1,0 +1,5 @@
+# MLflow tracking server image (docker/mlflow.Dockerfile).
+# Keep the MLflow major in step with backend/pyproject.toml (mlflow>=3.1,<4).
+mlflow==3.18.2
+psycopg[binary]==3.3.10
+boto3==1.45.5

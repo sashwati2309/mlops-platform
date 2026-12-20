@@ -15,8 +15,8 @@ htmlcov/
 .driftwise/
 mlruns/
 mlartifacts/
-mlflow/
-minio-data/
+/mlflow/
+/minio-data/
 data/production.csv
 reports/drift_report_*.html
 reports/drift_summary.json
@@ -40,3 +40,6 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Local compose overrides (see docker-compose.override.example.yml)
+docker-compose.override.yml
