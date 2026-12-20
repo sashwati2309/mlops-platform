@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/sashwati2309/mlops-platform/security/advisories/new
+    about: Please report security issues privately — never in a public issue. See SECURITY.md.
+  - name: Setup and configuration help
+    url: https://github.com/sashwati2309/mlops-platform/blob/master/docs/configuration.md
+    about: Every setting, its default and production guidance. Troubleshooting is in docs/deployment.md.

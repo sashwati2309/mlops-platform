@@ -302,3 +302,49 @@ images" path; nothing publishes without an explicit tag.
 names; CONTRIBUTING.md (P4-07) documents how to cut a release.
 **Next / caveats:** after the first release, make the GHCR packages public in the GitHub UI
 (packages are private by default) so `docker compose pull` works without a login.
+
+### P4-07 — Repository hygiene  (2026-12-20)
+**What:**
+- `.pre-commit-config.yaml`: pre-commit-hooks v6.0.0 (trailing whitespace with Markdown line
+  breaks kept, end-of-file, mixed line endings, YAML/TOML, merge conflicts, large files > 1 MB,
+  private keys, shebang/executable consistency), ruff v0.17.8 check + format **limited to Python
+  files under `backend/`, `docker/`, `scripts/`** (ruff now also formats Python blocks inside
+  Markdown — the first dry run rewrote SPEC.md's code samples, so it is scoped), shellcheck
+  v0.12.0.1, local hooks for Prettier (`npm --prefix frontend exec --no -- prettier`, works on
+  Windows without bash), actionlint (via `actionlint-py`) and PowerShell syntax (pwsh or Windows
+  PowerShell, skipped if neither exists). `docker/ruff.toml` gives the docker/ helpers the same
+  style as the backend.
+- `.github/dependabot.yml`: weekly, grouped minor/patch updates for pip (`/backend`,
+  `/docker/mlflow`), npm (`/frontend`), GitHub Actions, Dockerfiles (`/docker`) and compose image
+  tags; Conventional Commit prefixes (`build(deps)`, `ci(deps)`).
+- Issue forms (`bug_report.yml` with area/run mode/version/OS/logs, `feature_request.yml`),
+  `config.yml` (blank issues off, links to private vulnerability reporting and the config docs),
+  `pull_request_template.md` (summary, before/after, how, tests-run checklist, docs-updated
+  checklist, Conventional Commits / secrets / Windows parity).
+- `CONTRIBUTING.md` (prerequisites, `doctor`, Docker and no-Docker setup, pre-commit, layout,
+  branches, Conventional Commits with `Tests:` section, PR flow, testing rules incl. "dry-run and
+  test before every commit" and coverage floors, code style, docs + handoff log, releasing),
+  `SECURITY.md` (private reporting via GitHub advisories, response targets, supported versions,
+  security model: bcrypt, JWT, hashed API keys, RBAC, audit log, non-root containers, operator
+  duties incl. changing dev-default secrets, out of scope), `CODE_OF_CONDUCT.md` (Contributor
+  Covenant 2.1 summary + links), `CHANGELOG.md` (Keep a Changelog, `[1.0.0] - Unreleased`
+  highlights from the roadmap).
+- CI infra job now also runs `ruff` on `docker/` and validates Dependabot/issue-form schemas.
+**Why:** ROADMAP P4-07 — a repository that looks and behaves like a maintained product.
+**Tests / dry run:**
+- `pre-commit run --all-files` (hooks cloned from GitHub) → all 16 hooks pass on this branch
+  (Prettier skipped: no frontend files here). The first run exposed the Markdown and legacy
+  `src/` side effects; those edits were reverted (`git checkout -- docs/design/SPEC.md src/`) and
+  the ruff hooks scoped.
+- `check-jsonschema` (SchemaStore schemas): dependabot, both issue forms, issue config, both
+  workflows and all three compose files → valid.
+- `actionlint` after the CI change → 0 findings.
+- Relative links and `#anchors` in every Markdown file I own → 0 broken.
+**Docs updated:** the files above.
+**Next / caveats:**
+- README (docs workstream, P5-04) should link CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CHANGELOG,
+  `docs/configuration.md` and `docs/deployment.md` (ROADMAP AC "linked from README").
+- `SECURITY.md` describes the security model from SPEC §7 (bcrypt, JWT, hashed keys, RBAC,
+  production refuses default secrets); the P6-01 security review should confirm each claim
+  against the implementation.
+- Enable *Private vulnerability reporting* in the repository settings so the SECURITY.md link works.
