@@ -85,6 +85,62 @@ images) → success; `docker compose config -q` → OK.
 **Docs updated:** this file.
 **Next / caveats:** none.
 
+### PL-03 — Real full-stack run (`make demo`), closed loop, restart, measurements  (2026-12-20)
+**What:** Built every image and ran the stack exactly as a user does (`make demo`, which runs
+`docker compose --profile demo up -d --build --wait`), with `COMPOSE_PROJECT_NAME=dwstack` and
+`DRIFTWISE_IMAGE_TAG=dwstack`. First run: every service healthy, `seed` exit 0 (28.7 s),
+simulator sending batches, worker processing jobs, scheduler queuing drift checks,
+`scripts/smoke.sh` 6/6 (first time against the real backend instead of the stub CLI).
+**Closed loop through nginx on :3000** (`/api/v1`, curl script kept outside the repo):
+login (JWT) → list models (`iris-classifier` v3 drifting, `breast-cancer-screening` v2) →
+predict 2 rows (served by v3) → feedback on one prediction → manual drift check job
+(succeeded; on the restarted stack it detected drift and auto-queued `retrain_pipeline`) →
+`train` job with `gradient_boosting` (succeeded in 4–6 s; the promotion gate rejected it) →
+promote the new version (predictions served by it) → rollback (served by v3 again) →
+`/system/health` healthy (database, MLflow, worker up).
+MLflow (:5000): both registered models with `champion`/`previous` aliases, experiments
+`driftwise/<model>`, 7+ runs. Object store: boto3 in a throwaway container on the compose
+network listed bucket `mlflow-artifacts` with 77 objects (MLmodel, model.skops, schema,
+confusion matrix, feature importance, … for every version).
+**Web container:** `/`, `/models/iris-classifier`, `/settings/system`, `/monitoring/reports/1`
+→ SPA shell (200, `no-cache`, CSP); `/healthz`, `/readyz`, `/api/v1/system/info`, `/api/docs`,
+`/metrics` proxied; `/assets/nope.js` → 404; hashed asset gzip + `immutable` + security headers.
+RustFS console reachable on `http://localhost:9001/rustfs/console/` (200).
+**Restart:** `make down` (3 volumes kept) → `make up` → row counts identical
+(10,281 predictions, 35 jobs, 29 drift reports, 3 users), smoke 6/6, closed loop again OK;
+`make demo` on top → seed idempotent (0.1 s, skipped), `objectstore-init` idempotent;
+`pwsh scripts/smoke.ps1` 6/6; finally `make clean YES=1` → no `dwstack` containers or volumes.
+**Issues found and fixed (separate commits):**
+1. `fix(compose)`: MLflow 3 started its GenAI job runner (~10 extra processes): mlflow used
+   2.21 GiB idle → disabled by default (`MLFLOW_ENABLE_JOB_EXECUTION=false`) → 695 MiB.
+2. `fix(compose)`: demo simulator sent 200 predictions / 10 s (~1.7 M rows/day) → 20 / 10 s;
+   `DRIFTWISE_SIMULATOR_ARGS` still overrides.
+3. `fix(seed)`: the worker's scheduler queued a real, empty drift check for a model whose
+   history was still being seeded (race between `seed` and `worker`) → policy paused during
+   seeding, re-enabled afterwards (also on failure), regression test added.
+**Measured** (4 vCPU / 15 GB, Docker 29.10, Compose 5.8; also in `docs/deployment.md`):
+| | |
+|---|---|
+| Image build, all images (warm layer cache) | 66–82 s |
+| Cold start to healthy incl. seed (`make clean` → `make demo`) | 69.8 s first run, 63.3 s after the fixes |
+| Seed duration | 28.7 s / 24.2 s |
+| Warm restart (`make down` → `make up`) | 27.6 s |
+| Predict via nginx, 100 sequential single-row requests | p50 30.7 ms, p95 42.0 ms, p99 46.9 ms (server `latency_ms` p50 13.1, p95 17.8) |
+| Images (uncompressed) | backend 1.45 GB, mlflow 1.39 GB, frontend 108 MB, rustfs 1.1 GB, postgres 435 MB |
+| Idle memory (demo running) | api 280 MiB, worker 290 MiB, simulator 232 MiB, mlflow 695 MiB, postgres 66–91 MiB, rustfs 40–83 MiB, web 6 MiB |
+**Not fixed (noted):**
+- Postgres logs `duplicate key … "registered_model_pk"` / `"metric_pk"` and MLflow logs
+  `error ignored terminating <psycopg.Pipeline …>` during training. These come from MLflow's own
+  "create, catch already-exists" registration path and its re-linking of run metrics to the
+  MLflow 3 logged model; they are handled inside MLflow and harmless, just noisy.
+- Swagger UI (`/api/docs`) loads its JS/CSS from cdn.jsdelivr.net (FastAPI default), so it needs
+  internet access in the browser; nginx adds no CSP to proxied API responses, so it works.
+- The predict path through nginx adds ~17 ms over model serving (JWT check, user lookup,
+  prediction log insert, proxy); fine for the demo, an obvious place to look if latency matters.
+**Docs updated:** `docs/deployment.md` (reference numbers, measured memory).
+**Next / caveats:** the e2e workstream can point Playwright at a running stack with
+`E2E_BASE_URL=http://localhost:3000` (see `frontend/playwright.config.ts`).
+
 ## Spec deviations
 | Spec | Deviation | Reason |
 |---|---|---|
