@@ -39,8 +39,8 @@ def predict(
     ctx: CtxDep,
     session: SessionDep,
     source: Annotated[
-        str, Query(pattern="^(api|ui)$", description="Caller type for analytics")
-    ] = "",
+        str | None, Query(pattern="^(api|ui)$", description="Caller type for analytics")
+    ] = None,
 ) -> PredictResponse:
     """Score one or more rows with the current champion and log every prediction.
 
