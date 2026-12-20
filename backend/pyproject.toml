@@ -72,7 +72,7 @@ ignore = ["S101", "B008", "S311", "RUF012"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S", "N802", "N806"]
-"alembic/**" = ["N999", "E501"]
+"**/alembic/**" = ["N999", "E501", "INP001"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -92,6 +92,7 @@ markers = [
   "integration: slower tests that touch MLflow, the database or the full app",
 ]
 filterwarnings = [
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated:DeprecationWarning",
   "ignore::DeprecationWarning:mlflow.*",
   "ignore::FutureWarning:mlflow.*",
 ]

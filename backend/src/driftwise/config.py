@@ -1,0 +1,169 @@
+"""Runtime configuration for Driftwise.
+
+Every setting can be supplied as an environment variable with the ``DRIFTWISE_`` prefix
+(``DRIFTWISE_DATABASE_URL``, ``DRIFTWISE_SECRET_KEY`` ...) or in a ``.env`` file in the working
+directory. Defaults target a zero-config local development setup (SQLite + a local MLflow store
+under ``./.driftwise``); production deployments must set ``SECRET_KEY`` and ``ADMIN_PASSWORD``.
+"""
+
+from __future__ import annotations
+
+import secrets
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Environment = Literal["development", "production", "test"]
+
+#: Bootstrap admin (and demo users) password when none is configured outside production.
+DEV_ADMIN_PASSWORD = "driftwise"  # noqa: S105 - documented dev default, refused in production
+
+
+class ConfigurationError(RuntimeError):
+    """The configuration is unsafe or inconsistent (e.g. missing secrets in production)."""
+
+
+class Settings(BaseSettings):
+    """Typed application settings (see ``docs/design/SPEC.md`` §4)."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="DRIFTWISE_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "Driftwise"
+    environment: Environment = "development"
+
+    database_url: str = "sqlite:///./.driftwise/app.db"
+    auto_migrate: bool = Field(
+        default=True,
+        description="Run Alembic migrations on API/worker start-up (spec addition).",
+    )
+
+    mlflow_tracking_uri: str = "sqlite:///./.driftwise/mlflow.db"
+    mlflow_registry_uri: str | None = None
+    mlflow_artifact_root: str = "./.driftwise/mlartifacts"
+    mlflow_ui_url: str = "http://localhost:5000"
+    minio_console_url: str = "http://localhost:9001"
+
+    data_dir: Path = Path("./.driftwise/data")
+
+    secret_key: str | None = None
+    access_token_expire_minutes: int = Field(default=720, ge=1)
+
+    admin_email: str = "admin@driftwise.dev"
+    admin_password: str | None = None
+
+    cors_origins: str = "http://localhost:5173,http://localhost:3000"
+
+    run_worker_in_process: bool = False
+    worker_poll_seconds: float = Field(default=2.0, gt=0)
+    scheduler_tick_seconds: float = Field(default=30.0, gt=0)
+    model_cache_ttl_seconds: float = Field(default=15.0, ge=0)
+
+    demo_mode: bool = False
+    log_level: str = "INFO"
+    log_json: bool = False
+
+    max_upload_mb: int = Field(default=50, ge=1, description="Largest accepted CSV upload.")
+
+    @field_validator("log_level")
+    @classmethod
+    def _upper_log_level(cls, value: str) -> str:
+        return value.upper()
+
+    @field_validator("mlflow_registry_uri", "secret_key", "admin_password", mode="before")
+    @classmethod
+    def _empty_is_none(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @model_validator(mode="after")
+    def _resolve_defaults(self) -> Settings:
+        if self.environment == "production":
+            missing = [
+                name
+                for name, value in (
+                    ("DRIFTWISE_SECRET_KEY", self.secret_key),
+                    ("DRIFTWISE_ADMIN_PASSWORD", self.admin_password),
+                )
+                if not value
+            ]
+            if missing:
+                raise ConfigurationError(
+                    "Refusing to start in production without " + " and ".join(missing)
+                )
+            if self.admin_password == DEV_ADMIN_PASSWORD:
+                raise ConfigurationError(
+                    "DRIFTWISE_ADMIN_PASSWORD must not be the development default in production"
+                )
+        if not self.secret_key:
+            # Random per process: tokens do not survive a restart, which is fine for dev.
+            self.secret_key = secrets.token_urlsafe(48)
+        if not self.admin_password:
+            self.admin_password = DEV_ADMIN_PASSWORD
+        return self
+
+    # ------------------------------------------------------------------ derived values
+    @property
+    def registry_uri(self) -> str:
+        """MLflow model registry URI (defaults to the tracking URI)."""
+        return self.mlflow_registry_uri or self.mlflow_tracking_uri
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """``CORS_ORIGINS`` split into a list, blanks removed."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    @property
+    def jwt_secret(self) -> str:
+        """The signing key (always set after validation)."""
+        assert self.secret_key is not None
+        return self.secret_key
+
+    @property
+    def bootstrap_password(self) -> str:
+        """Password for the bootstrap admin (always set after validation)."""
+        assert self.admin_password is not None
+        return self.admin_password
+
+    def ensure_local_dirs(self) -> None:
+        """Create the local directories implied by SQLite / file-store URLs and ``DATA_DIR``."""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        for url in (self.database_url, self.mlflow_tracking_uri, self.registry_uri):
+            path = sqlite_path(url)
+            if path is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+        if is_local_store(self.mlflow_tracking_uri):
+            Path(self.mlflow_artifact_root).mkdir(parents=True, exist_ok=True)
+
+
+def sqlite_path(url: str) -> Path | None:
+    """Return the file path of a ``sqlite:///`` URL, or ``None`` for in-memory/non-SQLite URLs."""
+    prefix = "sqlite:///"
+    if not url.startswith(prefix):
+        return None
+    raw = url[len(prefix) :].split("?", 1)[0]
+    if not raw or raw == ":memory:":
+        return None
+    return Path(raw)
+
+
+def is_local_store(uri: str) -> bool:
+    """True when an MLflow URI points at a local SQLite database or file store."""
+    return uri.startswith(("sqlite:", "file:")) or "://" not in uri
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Process-wide settings singleton (tests pass explicit ``Settings`` objects instead)."""
+    return Settings()
