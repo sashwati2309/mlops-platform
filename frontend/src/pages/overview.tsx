@@ -168,7 +168,7 @@ function LoopStrip({
                     <TimeAgo value={when} />
                   )}
                 </p>
-                <p className="mt-0.5 truncate text-[11px] text-muted-foreground/80">{detail}</p>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{detail}</p>
               </div>
             </li>
           );

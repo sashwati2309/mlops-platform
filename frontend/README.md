@@ -17,7 +17,7 @@ design tokens and "how to add a page" live in [`docs/frontend.md`](../docs/front
 | UX      | cmdk command palette, sonner toasts, motion (respects `prefers-reduced-motion`), lucide icons |
 | Fonts   | Inter + JetBrains Mono, self-hosted via `@fontsource-variable` (no CDN)                       |
 | Mocks   | MSW v2 — one handler set shared by the browser (mock/demo mode) and Vitest                    |
-| Tests   | Vitest + Testing Library + jsdom, axe-core, Playwright (e2e smoke)                            |
+| Tests   | Vitest + Testing Library + jsdom, axe-core, Playwright e2e + `@axe-core/playwright`           |
 | Quality | ESLint 9 flat config (typescript-eslint, react-hooks, jsx-a11y), Prettier + Tailwind plugin   |
 
 ## Quick start
@@ -53,7 +53,7 @@ directly (CORS must allow the console origin).
 | `npm run typecheck`               | `tsc -b --noEmit`                                                                        |
 | `npm run test` / `test:watch`     | Vitest unit, component and page tests                                                    |
 | `npm run test:coverage`           | Tests with V8 coverage (thresholds enforced in `vite.config.ts`)                         |
-| `npm run test:e2e`                | Playwright smoke test against the mock-mode dev server                                   |
+| `npm run test:e2e`                | Playwright end-to-end suite (incl. axe) against the mock-mode dev server                 |
 | `npm run format` / `format:check` | Prettier                                                                                 |
 
 ## Environment
@@ -85,15 +85,53 @@ the demo.
 
 ```bash
 npm run test:coverage   # unit, contract, component, page and accessibility tests (Vitest + MSW)
-npm run test:e2e        # Playwright smoke test; starts `dev:mock` automatically
-SCREENSHOTS=1 npx playwright test screenshots --project=chromium   # every page, dark + light, 1440×900
+npm run test:e2e        # Playwright end-to-end suite; starts `dev:mock` automatically
 ```
 
 - Page tests render the whole app at a route against the same MSW handlers the browser uses
   (`renderApp(path, { as: "editor" })` in `src/test/utils.tsx`).
-- `src/pages/__tests__/a11y.test.tsx` runs axe-core on every main page; `src/styles/contrast.test.ts`
-  checks that the design tokens meet WCAG AA contrast in both themes.
-- Playwright needs its browsers once: `npx playwright install chromium`.
+- `src/pages/__tests__/a11y.test.tsx` runs axe-core on every main page in jsdom;
+  `src/styles/contrast.test.ts` checks that the design tokens meet WCAG AA contrast in both themes.
+
+### End-to-end tests (Playwright)
+
+The suite in `e2e/` drives the real console in a real browser against mock mode:
+
+| Spec                 | Covers                                                                                                                                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.spec.ts`       | sign in, wrong password, validation, demo tiles, `?next=` redirect, sign out                                                                                     |
+| `navigation.spec.ts` | every sidebar link, ⌘K palette, breadcrumbs, 404, theme persistence, collapsed sidebar, phone drawer, no horizontal overflow on phones                           |
+| `models.spec.ts`     | overview KPIs, models list → detail → tabs, promote with reason (toast, badge, audit trail), rejected-override needs a reason, rollback, compare, version detail |
+| `jobs.spec.ts`       | launch a training job and follow its live log to success, status filter, deep-linked launch dialog                                                               |
+| `playground.spec.ts` | predict + "correct" feedback, "incorrect" with the actual class, code snippets                                                                                   |
+| `monitoring.spec.ts` | fleet view, drift report statistics + histograms + drifted filter, on-demand drift check                                                                         |
+| `datasets.spec.ts`   | CSV upload (`e2e/fixtures/iris-sample.csv`) validated against a schema; missing-column error                                                                     |
+| `settings.spec.ts`   | API key copy-once dialog, prefix-only listing, revoke, key authenticates the API; appearance/system                                                              |
+| `roles.spec.ts`      | viewer sees disabled actions with an explanation, no keys, read-only policy                                                                                      |
+| `a11y.spec.ts`       | `@axe-core/playwright` on 16 pages × 2 themes; serious/critical violations fail                                                                                  |
+
+Tests tagged `@mobile` also run on the `mobile` project (Pixel 7). The mock API runs jobs in
+wall-clock time; a test can speed them up with `startSignedIn(page, role, theme, { jobSpeed: 4 })`,
+which sets `localStorage["driftwise.mock.jobSpeed"]` (mock mode only).
+
+Run against a server that is already up (e.g. `npm run preview` of `build:demo`, or another port):
+
+```bash
+PW_BASE_URL=http://localhost:4173 npx playwright test
+```
+
+If Playwright's browsers can't be installed on your machine, run them from the official image —
+the app runs on the host and the browser in the container:
+
+```bash
+npm run dev:mock -- --host 0.0.0.0 --port 5173 &
+docker run --rm --network host --ipc=host -e PW_BASE_URL=http://localhost:5173 \
+  -v "$PWD":/work -w /work mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test
+```
+
+(`--network host` works on Linux; on Docker Desktop use
+`-e PW_BASE_URL=http://host.docker.internal:5173` instead.) Install browsers locally once with
+`npx playwright install chromium`.
 
 ## Brand assets
 

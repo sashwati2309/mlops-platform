@@ -368,7 +368,10 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
               <CardTitle>Call it from code</CardTitle>
               <CardDescription>
                 Same request, with the inputs above. Create a key in{" "}
-                <Link to="/settings/api-keys" className="text-brand hover:underline">
+                <Link
+                  to="/settings/api-keys"
+                  className="text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand"
+                >
                   Settings → API keys
                 </Link>
                 .

@@ -114,3 +114,48 @@ can fire before the page renders. `settle()` now waits for a heading first.
 `e2e/smoke.spec.ts` **4 passed** — the smoke spec had never run before and needed two selector fixes
 (`getByLabel("Password", { exact: true })` — the reveal button is also labelled "Show password";
 "Closed loop" matched two elements).
+
+---
+
+## P5-01 · Playwright e2e suite with axe checks (Task 2)
+
+**What** — `frontend/e2e/` replaces the 4-test smoke spec with 10 specs / 72 tests (+2 `@mobile`
+tests on the Pixel 7 project), listed in `frontend/README.md` → "End-to-end tests". Shared helpers
+in `e2e/support.ts` (`startSignedIn` seeds a mock token + theme + optional job speed,
+`signInWithForm`, `navTo`, `api`, `settle`). Fixture `e2e/fixtures/iris-sample.csv` (30 rows).
+`@axe-core/playwright` 4.14.1 added (dev). `tsconfig.node.json` gains the DOM lib for
+`page.evaluate` callbacks.
+
+**Product fixes the suite surfaced** (real browser + axe found what jsdom could not):
+- Contrast: sidebar group labels, closed-loop details, event meta lines and ⌘K group headings used
+  `text-muted-foreground/70–80` (below 4.5:1 in light theme); revoked API keys / deactivated users
+  were dimmed with `opacity-60`. All now use the full muted token.
+- `label-content-name-mismatch`: the search button, account menu and health link had aria-labels
+  that didn't contain their visible text — replaced with visible text + `sr-only` text /
+  `aria-keyshortcuts`.
+- Playground: in-text link now underlined (`link-in-text-block`); code blocks are keyboard
+  focusable (`scrollable-region-focusable`).
+- Mock API: `localStorage["driftwise.mock.jobSpeed"]` (1–100) multiplies job wall-clock time. The
+  single mock worker is busy with the seeded 2.5-minute wine job, so a launched job would otherwise
+  wait ~100 s. Unit-tested in `src/mocks/db.test.ts`.
+
+**Why** — P5-01 acceptance: login, overview, train → promote, predict + feedback, drift report,
+settings in mock mode, green in CI with traces on failure.
+
+**Tests / dry run**
+- Playwright in `mcr.microsoft.com/playwright:v1.66.1-noble` (`--network host`) against
+  `vite --mode mock` on :5391: **74 passed, 0 failed** (45 skipped = the opt-in screenshot spec and
+  desktop-only tests on the mobile project). Repeated 3× (workers 4, 2, 2; `--retries=0`): 74/74
+  each time, no flakes.
+- CI path: `CI=true` with Playwright's own `webServer` (`npm run dev:mock`, `PW_PORT=5392`) inside
+  the container: auth + navigation specs 16 passed.
+- `npm run lint` 0 · `npm run typecheck` clean · `npm run format:check` clean ·
+  `npm run test:coverage` 16 files, **149 passed** (statements 88.24 %, branches 78.30 %,
+  functions 83.53 %, lines 89.96 %) · `npm run build` / `build:demo` OK.
+
+**CI** — `.github/workflows/ci.yml` (owned by `platform`) already matches: `npm ci`,
+`npx playwright install --with-deps chromium`, `npm run test:e2e` with `CI=true` (config: 2
+workers, 2 retries, `github` + `html` reporters, traces retained on failure; the Pixel 7 project
+is Chromium too). No change needed.
+
+**Docs** — `frontend/README.md` (testing section rewritten), `docs/frontend.md` (testing table).

@@ -107,7 +107,7 @@ export function EventItem({
             {event.message}
           </p>
         )}
-        <p className="mt-0.5 text-xs text-muted-foreground/80">
+        <p className="mt-0.5 text-xs text-muted-foreground">
           <TimeAgo value={event.created_at} /> · {formatActor(event.actor)}
         </p>
       </div>

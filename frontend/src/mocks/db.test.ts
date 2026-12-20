@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MockDb } from "./db";
+import { MockDb, mockJobSpeed } from "./db";
 
 const NOW = Date.UTC(2026, 11, 20, 14, 30);
 
@@ -65,5 +65,45 @@ describe("MockDb demo story", () => {
         .predictions(iris!.name ? other.models[0]! : iris!, { limit: 3, offset: 100 })
         .items.map((p) => p.features),
     ).toEqual(db.predictions(iris!, { limit: 3, offset: 100 }).items.map((p) => p.features));
+  });
+});
+
+describe("mock job speed", () => {
+  it("defaults to real time and honours the localStorage multiplier", () => {
+    expect(mockJobSpeed()).toBe(1);
+    localStorage.setItem("driftwise.mock.jobSpeed", "1000");
+    expect(mockJobSpeed()).toBe(100);
+    localStorage.setItem("driftwise.mock.jobSpeed", "nonsense");
+    expect(mockJobSpeed()).toBe(1);
+    localStorage.removeItem("driftwise.mock.jobSpeed");
+  });
+
+  it("finishes jobs sooner when sped up", () => {
+    const db = new MockDb(NOW);
+    const m = db.models[0]!;
+    const job = db.enqueue({
+      type: "train",
+      model: m,
+      params: {},
+      createdBy: "t",
+      trigger: "manual",
+    });
+    // The seeded running job and ours both complete within seconds at 50x.
+    const t0 = Math.max(Date.now(), NOW);
+    db.tick(t0 + 100, 50);
+    expect(job.status).toBe("running");
+    db.tick(t0 + 400, 50);
+    expect(job.status).toBe("succeeded");
+    // At real-time speed the same job would still be queued behind the seeded one.
+    const slow = new MockDb(NOW);
+    const queued = slow.enqueue({
+      type: "train",
+      model: slow.models[0]!,
+      params: {},
+      createdBy: "t",
+      trigger: "manual",
+    });
+    slow.tick(t0 + 400, 1);
+    expect(queued.status).toBe("queued");
   });
 });
