@@ -172,3 +172,21 @@ reference data, feedback, cooldown, promotion gate, …).
 index (checked by listing `docs/**/*.md` against the index links).
 **Docs updated:** `docs/README.md`, `docs/glossary.md`.
 **Next / caveats:** `docs/commercial/` (Phase 7) is not linked yet because it does not exist.
+
+### P5-12 — Showcase kit (`docs/showcase/`)  (2026-12-20)
+**What:** `project-summary.md` (pitch, problem, solution, architecture highlights, measured
+results), `resume-bullets.md` (one-liners, ten quantified bullets, short variants, mapping to job
+types), `linkedin-post.md` (three drafts — story, technical deep-dive, short launch — clearly
+marked DRAFT for the owner only, with suggested media from `docs/assets/`),
+`interview-talking-points.md` (two-minute walkthrough, decisions and trade-offs, next steps,
+likely questions with answers, numbers to remember). First person for the owner.
+**Why:** ROADMAP P5-12. Drafts only — nothing is posted.
+**Tests / dry run:** Every number traced to a measurement: test counts/coverage (P5-11 entry),
+41 paths / 49 operations (`docs/api/openapi.json`), ≈ 56 % → ≈ 96 % (core closed-loop test, per
+`docs/ml-core.md` §11), demo dip ≈ 0.95 → 0.65 (api handoff), latency (api handoff), seed size and
+time (P5-05 dry run), ~11k Python / ~20k TypeScript lines (`wc -l`), 30 UI primitives. A first
+draft said the core is "100 % unit-tested"; the full-suite report shows `core/registry.py` at
+97 %, so the claim was removed. The resume and interview files tell the owner to keep only what
+they can defend and to be candid about AI-assisted development if asked.
+**Docs updated:** `docs/showcase/*`.
+**Next / caveats:** Refresh the numbers if test counts change before publishing.
