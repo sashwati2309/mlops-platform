@@ -190,7 +190,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install tools
-        run: pip install shellcheck-py actionlint-py pytest "moto[s3]" boto3
+        run: pip install shellcheck-py actionlint-py ruff pytest "moto[s3]" boto3 check-jsonschema
 
       - name: Compose files
         run: |
@@ -214,11 +214,17 @@ jobs:
         shell: pwsh
         run: ./scripts/check-powershell.ps1
 
-      - name: Workflows
-        run: actionlint -color
+      - name: Workflows and GitHub config
+        run: |
+          actionlint -color
+          check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml
+          check-jsonschema --builtin-schema vendor.github-issue-forms .github/ISSUE_TEMPLATE/bug_report.yml .github/ISSUE_TEMPLATE/feature_request.yml
 
       - name: Bucket init script
-        run: pytest -q docker/mlflow
+        run: |
+          ruff check docker
+          ruff format --check docker
+          pytest -q docker/mlflow
 
   docker:
     name: Docker image (${{ matrix.name }})
