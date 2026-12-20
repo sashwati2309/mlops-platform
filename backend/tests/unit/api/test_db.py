@@ -1,0 +1,137 @@
+"""Database layer: UTC timestamps, sessions and Alembic migrations."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from sqlalchemy import inspect, select
+
+from driftwise.db import migrate
+from driftwise.db.base import Base, UTCDateTime
+from driftwise.db.models import Event, User
+from driftwise.db.session import Database
+from tests.conftest import POSTGRES_URL, app_database
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Database:
+    database = Database(f"sqlite:///{(tmp_path / 'db.sqlite').as_posix()}")
+    yield database
+    database.dispose()
+
+
+EXPECTED_TABLES = {
+    "users",
+    "api_keys",
+    "ml_models",
+    "datasets",
+    "predictions",
+    "jobs",
+    "drift_reports",
+    "events",
+    "policies",
+    "worker_heartbeats",
+    "alembic_version",
+}
+
+
+def test_upgrade_head_creates_every_table(db: Database) -> None:
+    migrate.upgrade(db.engine)
+    assert set(inspect(db.engine).get_table_names()) >= EXPECTED_TABLES
+    migrate.upgrade(db.engine)  # idempotent
+
+
+def test_migration_matches_models(db: Database) -> None:
+    """Autogenerate against the migrated DB must find nothing to change."""
+    from alembic.autogenerate import compare_metadata
+    from alembic.runtime.migration import MigrationContext
+
+    migrate.upgrade(db.engine)
+    with db.engine.connect() as conn:
+        diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+    assert diff == []
+
+
+def test_downgrade_to_base_drops_tables(db: Database) -> None:
+    migrate.upgrade(db.engine)
+    migrate.downgrade(db.engine, "base")
+    assert set(inspect(db.engine).get_table_names()) <= {"alembic_version"}
+
+
+def test_offline_sql_renders_for_postgres(capsys: pytest.CaptureFixture[str]) -> None:
+    from alembic import command
+
+    cfg = migrate.alembic_config("postgresql+psycopg://u:p@localhost/driftwise")
+    command.upgrade(cfg, "head", sql=True)
+    sql = capsys.readouterr().out
+    assert "CREATE TABLE users" in sql
+    assert "TIMESTAMP WITH TIME ZONE" in sql
+    assert "JSON" in sql
+
+
+def test_utc_datetime_roundtrip_is_aware(db: Database) -> None:
+    migrate.upgrade(db.engine)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    with db.session() as s:
+        s.add(Event(type="t", title="x", created_at=datetime(2026, 1, 1, 12, 0, tzinfo=ist)))
+        s.add(Event(type="t", title="naive", created_at=datetime(2026, 1, 1, 12, 0)))
+        s.commit()
+    with db.session() as s:
+        aware, naive = s.scalars(select(Event).order_by(Event.id)).all()
+    assert aware.created_at == datetime(2026, 1, 1, 6, 30, tzinfo=UTC)
+    assert aware.created_at.tzinfo is not None
+    assert naive.created_at == datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def test_utc_type_handles_none() -> None:
+    t = UTCDateTime()
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    assert t.process_bind_param(None, sqlite.dialect()) is None
+    assert t.process_result_value(None, sqlite.dialect()) is None
+    value = datetime(2026, 1, 1, tzinfo=UTC)
+    assert t.process_bind_param(value, postgresql.dialect()) == value
+    assert t.process_result_value(value, postgresql.dialect()) == value
+
+
+def test_session_rolls_back_on_error(db: Database) -> None:
+    migrate.upgrade(db.engine)
+
+    def failing_unit_of_work() -> None:
+        with db.session() as s:
+            s.add(User(email="a@b.co", name="a", hashed_password="x", role="viewer"))
+            s.flush()
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        failing_unit_of_work()
+    with db.session() as s:
+        assert s.scalars(select(User)).all() == []
+
+
+def test_ping_and_dialect(db: Database) -> None:
+    assert db.ping() >= 0
+    assert db.dialect == "sqlite"
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+
+
+@pytest.mark.skipif(not POSTGRES_URL, reason="set DRIFTWISE_TEST_POSTGRES_URL to run")
+def test_postgres_upgrade_and_model_parity(tmp_path: Path) -> None:
+    from alembic.autogenerate import compare_metadata
+    from alembic.runtime.migration import MigrationContext
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine)
+            migrate.upgrade(database.engine)
+            assert set(inspect(database.engine).get_table_names()) >= EXPECTED_TABLES
+            with database.engine.connect() as conn:
+                assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+            migrate.downgrade(database.engine, "base")
+        finally:
+            database.dispose()
