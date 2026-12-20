@@ -171,8 +171,9 @@ implementation details are:
   `500 internal_error` (the traceback goes to the log only).
 * **Unauthenticated endpoints** — `/healthz`, `/readyz`, `/metrics`, `/api/v1/system/info`,
   `POST /api/v1/auth/login` and the API docs. `/metrics` exposes model names, request counts and
-  latencies but no payloads or credentials; keep it on the internal network (the web container
-  does not proxy it).
+  latencies but no payloads or credentials. The web container proxies it (handy in development);
+  on a reachable deployment block `/metrics` at the reverse proxy and scrape the API container
+  directly on the internal network.
 
 ## Windows notes
 
