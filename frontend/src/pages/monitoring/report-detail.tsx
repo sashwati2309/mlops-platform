@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useDriftReport, useModel } from "@/lib/api/hooks";
 import type { DriftThresholds, FeatureDrift } from "@/lib/api/types";
-import { formatDate, formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, formatWindow } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 function fmt(v: number): string {
@@ -180,7 +180,7 @@ export default function ReportDetailPage() {
           </Link>
         }
         title={`Drift report #${r.id}`}
-        description={`Production window ${formatDateTime(r.window_start)} → ${formatDate(r.window_end, "HH:mm")} compared with the reference dataset${r.model_version ? ` · champion v${r.model_version}` : ""}.`}
+        description={`Production window ${formatWindow(r.window_start, r.window_end, true)} compared with the reference dataset${r.model_version ? ` · champion v${r.model_version}` : ""}.`}
         actions={
           <Button variant="secondary" size="sm" asChild>
             <Link to={`/models/${r.model_name}/monitoring`}>

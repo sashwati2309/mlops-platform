@@ -14,6 +14,13 @@ import { errorMessage } from "@/lib/api/client";
 import { useSystemInfo } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { APP_NAME, APP_TAGLINE, DEMO_ACCOUNTS } from "@/lib/constants";
+
+/** One-line summary of what each demo role can do (see lib/permissions.ts). */
+const ROLE_HINT: Record<string, string> = {
+  admin: "Everything + users",
+  editor: "Train & promote",
+  viewer: "Read-only",
+};
 import { cn } from "@/lib/utils";
 
 const schema = z.object({
@@ -208,6 +215,7 @@ export default function LoginPage() {
                     key={a.role}
                     type="button"
                     onClick={() => fillDemo(a.email, a.password)}
+                    title={a.email}
                     className={cn(
                       "rounded-lg border border-border px-2 py-2 text-left transition-colors outline-none hover:border-brand/50 hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-ring",
                       email === a.email && "border-brand/60 bg-brand-soft",
@@ -215,7 +223,7 @@ export default function LoginPage() {
                   >
                     <span className="block text-xs font-medium capitalize">{a.role}</span>
                     <span className="block truncate text-[11px] text-muted-foreground">
-                      {a.email.split("@")[0]}@…
+                      {ROLE_HINT[a.role]}
                     </span>
                   </button>
                 ))}

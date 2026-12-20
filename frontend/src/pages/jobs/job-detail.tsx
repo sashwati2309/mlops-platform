@@ -21,7 +21,7 @@ import { JobStatusCell } from "@/components/jobs/job-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CodeBlock } from "@/components/ui/code-block";
+import { CopyButton } from "@/components/ui/code-block";
 import { PageHeader } from "@/components/ui/page-header";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -174,6 +174,47 @@ function logLineClass(line: string): string {
   return "text-zinc-300";
 }
 
+/** Flattens nested params (`hyperparams.max_depth`) into one readable key/value list. */
+function flattenParams(obj: Record<string, unknown>, prefix = ""): [string, string][] {
+  return Object.entries(obj).flatMap(([k, v]) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? flattenParams(v as Record<string, unknown>, `${prefix}${k}.`)
+      : [[`${prefix}${k}`, Array.isArray(v) ? v.join(", ") : String(v)] as [string, string]],
+  );
+}
+
+function ParamList({ params }: { params: Record<string, unknown> }) {
+  const rows = flattenParams(params);
+  if (!rows.length)
+    return <p className="px-5 pb-5 text-[13px] text-muted-foreground">Defaults only.</p>;
+  return (
+    <dl className="divide-y divide-border border-t border-border font-mono text-xs">
+      {rows.map(([k, v]) => (
+        <div key={k} className="flex items-baseline justify-between gap-4 px-5 py-2.5">
+          <dt className="min-w-0 truncate text-muted-foreground" title={k}>
+            {k}
+          </dt>
+          <dd className="min-w-0 truncate text-right" title={v}>
+            {v || "—"}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Live elapsed time for a running job ("1m 12s"), ticking every second. */
+function Elapsed({ since }: { since: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!since) return <span className="text-muted-foreground">Waiting to start</span>;
+  const s = Math.max(0, (now - Date.parse(since)) / 1000);
+  return <span className="tabular">{formatDuration(s)} so far</span>;
+}
+
 function LogViewer({ job }: { job: Job }) {
   const ref = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
@@ -226,7 +267,7 @@ function LogViewer({ job }: { job: Job }) {
           const el = ref.current;
           if (el && el.scrollTop + el.clientHeight < el.scrollHeight - 24) setFollow(false);
         }}
-        className="max-h-[520px] min-h-48 overflow-auto bg-zinc-950 px-5 py-4 font-mono text-[12px] leading-[1.7] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset dark:bg-black/50"
+        className="max-h-[480px] min-h-[260px] overflow-auto bg-zinc-950 px-5 py-4 font-mono text-[12px] leading-[1.7] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset dark:bg-black/50"
       >
         {lines.length === 0 ? (
           <p className="text-zinc-500">
@@ -351,7 +392,7 @@ export default function JobDetailPage() {
         }
       >
         <div className="pt-1">
-          <JobStatusCell job={j} />
+          <JobStatusCell job={j} showProgress={false} />
         </div>
       </PageHeader>
 
@@ -375,7 +416,10 @@ export default function JobDetailPage() {
             ["Created", <TimeAgo key="c" value={j.created_at} />],
             ["Started", j.started_at ? formatDateTime(j.started_at) : "—"],
             ["Finished", j.finished_at ? formatDateTime(j.finished_at) : "—"],
-            ["Duration", active ? "In progress" : formatDuration(j.duration_s)],
+            [
+              "Duration",
+              active ? <Elapsed key="d" since={j.started_at} /> : formatDuration(j.duration_s),
+            ],
           ].map(([k, v]) => (
             <div key={String(k)} className="bg-card p-4">
               <dt className="text-xs text-muted-foreground">{k}</dt>
@@ -397,18 +441,20 @@ export default function JobDetailPage() {
       <div className="space-y-4">
         <DecisionCard job={j} />
         <ResultSummary job={j} />
-        <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
           <LogViewer job={j} />
-          <Card className="h-fit">
+          <Card className="h-fit overflow-hidden">
             <CardHeader>
               <div>
                 <CardTitle>Parameters</CardTitle>
                 <CardDescription>As submitted to POST /jobs</CardDescription>
               </div>
+              <CopyButton
+                value={JSON.stringify(j.params, null, 2)}
+                label="Copy parameters as JSON"
+              />
             </CardHeader>
-            <CardContent>
-              <CodeBlock code={JSON.stringify(j.params, null, 2)} language="json" />
-            </CardContent>
+            <ParamList params={j.params as Record<string, unknown>} />
           </Card>
         </div>
       </div>

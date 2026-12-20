@@ -1,0 +1,116 @@
+# Handoff log — workstream `e2e` (visual QA, Playwright, docs assets)
+
+Branch `wip/e2e`. Owns `frontend/` (except the `minio_console_url` field and the Settings → System
+page, which `platform` renames), `docs/assets/` and this file.
+
+## Environment notes
+
+- Playwright browsers still cannot be downloaded in this sandbox. Everything browser-based ran inside
+  the official image **`mcr.microsoft.com/playwright:v1.66.1-noble`** (matches `@playwright/test`
+  1.66.1) with `--network host`, against a Vite server started on the host:
+
+  ```bash
+  # host: mock-mode dev server on a port no other agent uses
+  npx vite --mode mock --host 0.0.0.0 --port 5391 --strictPort &
+  # container: the browsers live in the image; the config skips its own webServer when
+  # PW_BASE_URL is set
+  docker run --rm --network host --ipc=host -e PW_BASE_URL=http://localhost:5391 \
+    -v "$PWD":/work -w /work mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test
+  ```
+
+  (The screenshot runs also mount `../docs` so the spec can write `docs/assets/`.)
+- `ffmpeg` is available on the host (`/usr/bin/ffmpeg`), used for the demo GIF.
+
+---
+
+## Visual review — three capture → review → fix passes (Task 1)
+
+Every route was captured in mock mode at 1440×900 in dark and light, plus 390×844 (@2x) for overview,
+model detail, playground, drift report and the mobile nav drawer, with
+`SCREENSHOTS=1 SCREENSHOT_SET=review` (the review set adds full-page captures and extra states:
+promote dialog, launch-job dialog, ⌘K palette, model monitoring/predictions/policy tabs, settings
+profile/appearance/users, 404). Every image was opened and reviewed.
+
+### Pass 1 — what I saw
+
+| Area | Problem |
+| --- | --- |
+| All Recharts charts | Y-axis labels clipped on the left ("00%" instead of "100%") — negative chart margins plus a fixed axis width. |
+| All time-series | The current, partially filled hour plotted as a cliff at the right edge (traffic "collapse", Predictions sparkline dropping to ~0, "3 req in the last hour" on the closed-loop strip). |
+| Sparklines | The end dot was an ellipse (SVG stretched with `preserveAspectRatio="none"`); lines were jagged polylines. |
+| KPI cards | Cards without a sparkline reserved an empty 34 px gap; footnotes did not line up across a row (Monitoring KPIs looked hollow). |
+| Live accuracy chart | Odd ticks (74 / 81 / 87 / 94 %); the "offline" reference label sat on top of the latest data point. |
+| Run detail | Metric-history x-axis was categorical (10, 20 … 80, 100, 120 unevenly spaced); y ticks 0.70 / 0.77 / 0.84; tag values overflowed the card. |
+| Experiments | Runs table wrapped run names onto 4 lines and clipped "Started"; experiment cards truncated `driftwise/breast-cancer-screeni…`; scatter x-axis had 4 ticks bunched on the right. |
+| Versions timeline | Accuracy, delta, Compare checkbox and action drifted horizontally row to row (action width varied: Promote / Roll back / none). |
+| Compare | Values with deltas didn't line up under their column headers. |
+| Job detail | Progress shown twice (header mini-bar + card); log area ended half-way with a second background; parameters JSON overflowed its card; Duration said "In progress". |
+| Playground | **Mobile bug**: the page scrolled horizontally (an implicit grid column grew to the width of the curl snippet) so the Predict button was off-screen; preset buttons wrapped awkwardly; recent-predictions rows overflowed the card. |
+| Login | Demo-account tiles showed truncated `admin@…`. |
+| Mobile top bar | No brand at all — just icons. |
+| Overview closed loop | "3 models checked every …" truncated. |
+| Model detail | Predicted-classes chart y-axis had tick marks but no labels; latency chart had no legend; champion-metrics card had a large empty bottom. |
+| Drift report | Histogram y ticks unevenly spaced (0 / 8 / 15 / 30 %); window header "Dec 17 18:00 → 18:00" looked like a zero-length window. |
+
+### Pass 1 → 2 — what I changed
+
+- `components/charts/*`, monitoring, experiments, run detail, model overview tab: margins `left: 0`,
+  `right: 12`; Y axes sized to fit their labels.
+- `lib/utils.ts`: `completeBuckets()` drops in-progress trailing buckets (overview KPIs, traffic
+  charts, closed-loop "Serve" count, model traffic and class-mix chart); `evenTicks()` and
+  `niceScale()` give round axis ticks (1 / 2 / 2.5 / 5 × 10ⁿ). Unit-tested.
+- `Sparkline`: monotone-cubic smoothing (no overshoot) and an HTML end dot that stays round.
+- `StatCard`: no reserved space without a sparkline; footnote pinned to the bottom (`mt-auto`) so
+  rows align; new `tone` (coloured icon) and `children` slot. Monitoring KPIs got icons + tones;
+  the overview drift card shows linked status chips per model.
+- `AccuracyChart`: 5 %/10 % ticks and a legend (live vs dashed offline) instead of the on-line label.
+- `TrafficCharts`: latency legend (p95 solid, average dashed).
+- Experiments: short experiment names (`driftwise/` prefix dropped, full name in `title`), colour dot
+  per run instead of an Experiment column, no-wrap columns, evenly spaced date ticks, nice y scale.
+- Run detail: numeric step axis, nice y scale, fixed-layout key/value tables that truncate.
+- Versions timeline: fixed-width metric and action columns; the champion shows "● Serving".
+- Compare: delta slot reserved in every column so numbers line up under headers.
+- Job detail: header shows only the status badge; elapsed time ticks live ("48s so far");
+  parameters rendered as a flattened key/value list with a copy-as-JSON button.
+- Playground: `grid-cols-1` on small screens (fixes the horizontal overflow), stacked card header on
+  mobile, full-width model picker on mobile, fixed-width source/time columns.
+- Login: demo tiles show what each role can do (full e-mail in `title`).
+- Top bar: logo on phones. Overview: closed-loop copy shortened; page-header text uses
+  `text-pretty` (no orphans).
+- Model overview tab: champion card footer ("Promoted 4 days ago · Version details →").
+- Report detail + model monitoring tab: `formatWindow()` shows "Dec 17 18:00 → Dec 18 18:00".
+- `CodeBlock`: optional `wrap`. `JobStatusCell`: optional `showProgress`.
+
+### Pass 2 — what I saw
+
+- `width="auto"` on Recharts Y axes (tried first) measured 0 px in some charts → labels reduced to
+  "%". Reverted to a fixed 44 px with zero left margin (labels fit in both themes).
+- Overview "Predictions" delta disappeared: with the partial hour dropped the earlier window had 23
+  points and the old code required 48. Deltas now compare hourly means of both windows.
+- Drift histograms still had uneven ticks; class-mix chart showed 0 / 15 / 30 / 60.
+- Models list: a lot of empty space under three cards.
+- Job log panel: fixed height left a big empty terminal for a job with 7 lines.
+
+### Pass 2 → 3 — what I changed
+
+- Histogram and class-mix axes use `niceScale` with `interval={0}`.
+- Model cards show a 14-day live-accuracy sparkline (warning/drift coloured) and "Checked … ago".
+- Log panel sizes to its content (`min-h` 260 px, `max-h` 480 px) and the log/parameters grid
+  aligns to the top.
+
+### Pass 3 — result
+
+Targeted re-captures after the last fixes confirmed round 0 / 10 / 20 / 30 % histogram ticks, the
+content-sized log panel and labelled class-mix axis. All 63 review captures rendered (blank-image check over every PNG: none). Remaining observations,
+judged acceptable: model-detail tabs scroll horizontally on a 390 px phone (the scroll affordance is
+the cut-off tab label); the compare table's base column is narrower than the others (auto layout).
+
+The review screenshot spec also surfaced a flake source: routes are lazy-loaded, so "network idle"
+can fire before the page renders. `settle()` now waits for a heading first.
+
+**Tests / dry run (polish commit)** — `npm run lint` 0 problems · `npm run typecheck` clean ·
+`npm run test:coverage` 16 files, **147 passed** (statements 88.25 %, branches 78.24 %, functions
+83.52 %, lines 89.97 %) · `npm run build` and `npm run build:demo` OK · Playwright (container)
+`e2e/smoke.spec.ts` **4 passed** — the smoke spec had never run before and needed two selector fixes
+(`getByLabel("Password", { exact: true })` — the reveal button is also labelled "Show password";
+"Closed loop" matched two elements).
