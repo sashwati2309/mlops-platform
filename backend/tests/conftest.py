@@ -58,6 +58,9 @@ def make_settings(tmp_path: Path, mlflow_store: dict[str, str], **overrides: Any
         "worker_poll_seconds": 0.05,
         "scheduler_tick_seconds": 0.05,
         "log_level": "INFO",
+        "run_worker_in_process": False,
+        "demo_mode": False,
+        "auto_migrate": True,
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[call-arg]

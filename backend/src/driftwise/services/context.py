@@ -8,6 +8,7 @@ explicitly (instead of module globals) keeps tests isolated: each test builds it
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -42,6 +43,9 @@ class AppContext:
         if self._registry is None:
             with self._registry_lock:
                 if self._registry is None:
+                    # Self-hosted by design: opt out of MLflow's anonymous usage telemetry unless
+                    # the operator explicitly set the variable.
+                    os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
                     from driftwise.core.registry import RegistryClient
 
                     artifact_root = (
