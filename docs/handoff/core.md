@@ -99,6 +99,24 @@ monitoring pages directly (overlay charts, heatmaps).
 - Prediction drift needs *both* sequences; for reference predictions either predict the
   reference frame with the champion or pass the reference labels.
 
+### P1-06 — Promotion gate  (2026-12-20)
+**What:** `core/promotion.py`: `PromotionPolicy` (validated; `for_metric()` infers the
+direction), `PromotionDecision` (+ `to_dict()`), `decide`, `REASON_CODES`,
+`PromotionReason` literal.
+**Why:** Protects production: a retrained candidate only replaces the champion when it is
+measurably better, for higher- and lower-is-better metrics alike.
+**Tests / dry run:** every reason code exercised (including a test asserting the set of
+reasons seen equals `REASON_CODES`), float-boundary case (0.95 vs 0.945 with
+`min_delta=0.005`), strict improvement at `min_delta=0`, lower-is-better deltas and
+ceilings, NaN/None/non-numeric metrics, policy validation, JSON round trip.
+`ruff`/`mypy` clean (14 files); `pytest -q tests/unit/core` → 162 passed, 1 skipped in
+4.5 s; `driftwise.core` coverage 100 %.
+**Docs updated:** `docs/ml-core.md` §8.
+**Next / caveats:** a champion that lacks the policy metric yields `metric_missing`
+(no automatic promotion); the API should surface the message and allow manual promotion.
+Map policy fields: `promotion_metric` → `metric`, `promotion_min_delta` → `min_delta`,
+direction via `PromotionPolicy.for_metric(...)`.
+
 ## Spec deviations
 - Additive only so far: `SchemaError.missing/non_numeric/invalid_labels/to_dict()`,
   `DatasetSchema.n_classes`, `DatasetSchema.feature()`, `datasets.describe_builtin`,
@@ -115,3 +133,6 @@ monitoring pages directly (overlay charts, heatmaps).
   `DriftResult.drifted_features`, `DriftResult.from_dict`, `FeatureDrift.to_dict/from_dict`,
   `DriftThresholds.is_drifted/to_dict` (and validation), `to_json_safe`,
   `PREDICTION_FEATURE`.
+- `decide(..., policy=None)` (defaults to `PromotionPolicy()`). Additive:
+  `PromotionPolicy.for_metric`, policy validation, `PromotionDecision.to_dict`,
+  `REASON_CODES`, `PromotionReason`.
