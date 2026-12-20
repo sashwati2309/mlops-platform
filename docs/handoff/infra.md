@@ -188,3 +188,48 @@ health checks and the manual bucket step.
 | ROADMAP P4-03: `ghcr.io/mlflow/mlflow` base | `python:3.12-slim` + pinned `mlflow==3.18.2` | ghcr blobs blocked in the sandbox (the prompt's documented fallback); also non-root and fully pinned. |
 | Prompt: `docker/nginx.conf` | `docker/nginx/templates/default.conf.template` + `snippets/security-headers.conf.template` | envsubst templates for a configurable upstream/CSP; headers re-included per location. |
 | SPEC §3 web port | container listens on 8080 (host 3000) | unprivileged nginx cannot bind ports below 1024. |
+
+### P4-05 — One-command scripts: `Makefile`, `scripts/dev.sh`, `scripts/dev.ps1`, smoke tests  (2026-12-20)
+**What:**
+- `scripts/dev.sh` (bash) and `scripts/dev.ps1` (PowerShell 5.1 + 7, `param()` with
+  `ValidateSet` tab completion, `-Yes` switch, comment-based help, coloured `Write-Host`,
+  `Set-StrictMode`, native exit codes checked) expose the same commands: `up`, `demo`, `down`,
+  `clean` (confirmation prompt; refuses without a TTY unless `--yes`/`-Yes`), `logs [service]`,
+  `ps`, `build`, `smoke`, `setup` (backend/.venv via uv or venv + `npm ci`), `dev` (no Docker:
+  `driftwise dev` + `npm run dev`, both stopped on Ctrl+C — process tree on Windows), `dev-mock`,
+  `test`, `test-backend`, `test-frontend`, `test-infra`, `lint`, `format`, `doctor`
+  (Docker running + Compose v2, Python ≥ 3.11 — skips the Microsoft Store alias, Node ≥ 20.19).
+  `up`/`demo` print the URLs and sign-in using shell env → `.env` → defaults.
+- `Makefile`: thin wrapper over `dev.sh` (one implementation per shell), `help` is the default
+  goal with grouped descriptions; `SERVICE=`, `YES=1`, `SMOKE_ARGS=` variables.
+- `scripts/smoke.sh` / `scripts/smoke.ps1`: wait for `/healthz` then `/readyz`, system info,
+  login, list models (bare list or `{items}`), predict with `--model`/`iris-classifier`/first
+  model with a champion using a payload built from the model schema; skip (not fail) prediction
+  when no champion exists; green summary; `--insecure` / `-SkipCertificateCheck`; non-zero exit
+  with the API's error body on failure.
+- `scripts/check-powershell.ps1`: parser-based syntax check of every `*.ps1` (+ PSScriptAnalyzer
+  when installed), used by CI and `test-infra`.
+- PowerShell files are pure ASCII (Windows PowerShell 5.1 reads BOM-less files as ANSI) and are
+  CRLF in the working tree via the existing `.gitattributes` (`git ls-files --eol` →
+  `i/lf w/crlf attr/text eol=crlf`). `#Requires` sits after the help block (before it, PowerShell
+  silently ignores comment-based help — found and fixed during the dry run).
+**Why:** ROADMAP P4-05: one command on every OS; the owner develops on Windows.
+**Tests / dry run:**
+- `bash -n` + `shellcheck` 0.11 (`shellcheck-py`) on all `scripts/*.sh` → clean.
+- PowerShell 7.7.1 installed from packages.microsoft.com; `check-powershell.ps1` → all three files
+  parse (with LF and with CRLF line endings). PSScriptAnalyzer could not be installed (PowerShell
+  Gallery blocked here) — parser check only.
+- `make` (help), `make -n up|clean YES=1|logs SERVICE=api`, `make doctor`, `dev.sh doctor|help`,
+  `dev.ps1 doctor|help`, unknown command (dev.sh exit 1; dev.ps1 ValidateSet error), `clean`
+  without a TTY → refuses (exit 1) in both, `dev` without a venv → clear message (exit 1).
+- Against the stub stack (`COMPOSE_PROJECT_NAME=infra-test`, test overrides via `COMPOSE_FILE`):
+  `make up` → healthy + URLs; `make ps`; `make smoke` 6/6; `make demo` (seed exited 0, simulator
+  up); `smoke.ps1` 6/6 incl. predict; wrong password → FAIL with compact API error, exit 1;
+  unreachable URL → FAIL "Connection refused", exit 1; `dev.ps1 smoke` → pass; `make logs
+  SERVICE=seed` streams; `dev.ps1 down` keeps the 3 volumes; `dev.ps1 demo` → up + URLs;
+  `make clean YES=1` → 0 containers, 0 volumes.
+- `.env` parsing for the printed URLs (quoted value, CRLF line, env override) checked in both shells.
+**Docs updated:** script headers/help; CONTRIBUTING.md (P4-07) documents the commands.
+**Next / caveats:** `dev`, `setup`, `test*`, `lint`, `format` were only dry-run up to their
+prerequisite checks: the backend package and frontend app are not in this branch yet. Run
+`make setup && make test && make lint` (or the `dev.ps1` equivalents) after the merge.
