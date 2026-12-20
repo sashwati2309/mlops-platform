@@ -161,7 +161,10 @@ class PredictionService:
             )
         if not all(isinstance(row, dict) for row in instances):
             raise ValidationFailedError("Each instance must be an object", code="schema_error")
-        frame = pd.DataFrame(instances)
+        # Keep only the model's features *before* building the frame: unknown keys are dropped
+        # anyway, and one request with thousands of junk keys must not become a huge frame.
+        wanted = set(schema.feature_names)
+        frame = pd.DataFrame([{k: v for k, v in row.items() if k in wanted} for row in instances])
         try:
             validated = schema.validate_frame(frame)
         except SchemaError as exc:
@@ -185,7 +188,21 @@ class PredictionService:
                     "expected": schema.feature_names,
                 },
             )
-        return features.astype(np.float64)
+        values = features.astype(np.float64)
+        # JSON allows 1e999 (and Python's parser accepts Infinity); models cannot score it.
+        infinite = [c for c in schema.feature_names if not np.isfinite(values[c].to_numpy()).all()]
+        if infinite:
+            raise ValidationFailedError(
+                "Features must be finite numbers",
+                code="schema_error",
+                details={
+                    "missing": [],
+                    "non_numeric": infinite,
+                    "fields": infinite,
+                    "expected": schema.feature_names,
+                },
+            )
+        return values
 
     def infer(
         self, loaded: LoadedModel, schema: DatasetSchema, features: pd.DataFrame

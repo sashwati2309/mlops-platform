@@ -87,7 +87,8 @@ def list_events(
     if type:
         # Allow prefix filters such as "drift." or "model.".
         if type.endswith("."):
-            query = query.where(Event.type.startswith(type))
+            # autoescape: '%' and '_' in user input are literals, not LIKE wildcards.
+            query = query.where(Event.type.startswith(type, autoescape=True))
         else:
             query = query.where(Event.type == type)
     if since:
