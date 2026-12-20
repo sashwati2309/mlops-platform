@@ -20,6 +20,7 @@ frame = build_training_frame(df, feedback=None, schema=schema)
 | [`evaluation.py`](../backend/src/driftwise/core/evaluation.py) | Metrics, confusion matrix, feature importance, probability alignment |
 | [`drift.py`](../backend/src/driftwise/core/drift.py) | Native drift engine: KS, PSI, Jensen-Shannon, histograms, prediction drift |
 | [`promotion.py`](../backend/src/driftwise/core/promotion.py) | The promotion gate (`PromotionPolicy`, `decide`) |
+| [`registry.py`](../backend/src/driftwise/core/registry.py) | MLflow tracking + model registry wrapper driven by aliases (`RegistryClient`) |
 
 The contract for every public function lives in [SPEC §5](design/SPEC.md#5-ml-core-contract-driftwisecore).
 This page explains the concepts and the maths behind them.
@@ -277,3 +278,84 @@ With `higher_is_better`, $\delta = m_{cand} - m_{champ}$; otherwise
 $\delta = m_{champ} - m_{cand}$. Comparisons use a 1e-9 tolerance so a delta of exactly
 `min_delta` passes despite floating-point noise, and `min_delta = 0` still requires a strict
 improvement, so re-training an identical model never churns the champion.
+
+## 9. Model registry (MLflow, aliases only)
+
+`RegistryClient(tracking_uri, registry_uri=None, artifact_root=None)` wraps MLflow 3.x.
+MLflow deprecated model *stages*; Driftwise never uses them and relies on **aliases** and
+**tags** instead ([ADR 0001](adr/0001-mlflow-aliases-over-stages.md)).
+
+| Alias | Points at |
+|---|---|
+| `champion` | the version serving production traffic |
+| `challenger` | the newest candidate awaiting a decision |
+| `previous` | the champion before the current one (rollback target) |
+
+| Version tag | Values / meaning |
+|---|---|
+| `driftwise.status` | `candidate` → `champion` → `archived`, or `rejected` |
+| `driftwise.reason` | reason code / free text of the last promotion or rejection |
+| `driftwise.promoted_at`, `driftwise.promoted_by` | ISO-8601 UTC timestamp, actor |
+| `driftwise.rejected_at` | ISO-8601 UTC timestamp |
+| `driftwise.trigger` | `manual`, `schedule`, `drift`, `api`, `seed`, … |
+| `driftwise.algorithm`, `driftwise.n_train`, `driftwise.n_production_rows` | training summary |
+
+Training **runs** carry `driftwise.model_name`, `driftwise.model_version`,
+`driftwise.trigger` and `driftwise.algorithm`, so the API can link runs and versions both
+ways.
+
+### 9.1 Stores
+
+* **Local (dev mode, tests):** `sqlite:///./.driftwise/mlflow.db`. The client creates the
+  database folder and, when an experiment does not exist yet, creates it with
+  `artifact_location = <artifact_root>/<experiment-slug>` (a `file://` URI), so artifacts
+  stay inside `.driftwise/mlartifacts` instead of the current directory.
+* **Server (Docker):** `http://mlflow:5000`. The server owns artifact storage (MinIO via
+  `mlflow-artifacts:/`); `artifact_root` is ignored.
+
+### 9.2 Logging a training run
+
+`log_training_run(model_name, result, schema, experiment_name=None, run_name=None,
+tags=None, dataset_info=None)` opens a run in `driftwise/<model_name>` and logs:
+
+| What | How |
+|---|---|
+| params | `TrainResult.params` (+ `dataset.*` for scalar `dataset_info` values) |
+| metrics | `TrainResult.metrics` at step 0; boosting models also log `train_loss` per stage |
+| `confusion_matrix.json` | `{"class_names": [...], "matrix": [[...]]}` (rows = true) |
+| `feature_importance.json` | `{"feature": weight, ...}` sorted descending |
+| `schema.json` | `DatasetSchema.to_dict()` |
+| `dataset.json` | `dataset_info` (optional) |
+| model | `mlflow.sklearn.log_model(name="model", signature, input_example)` |
+
+It then registers a new version, tags it `candidate`, points `challenger` at it and writes a
+one-line description. Models are serialised with MLflow's default **skops** format; the only
+non-standard type a Driftwise tree model contains (`sklearn.tree._tree.Tree`) is listed in
+`SKOPS_TRUSTED_TYPES` because the model was created by Driftwise itself. Pip requirements
+are pinned explicitly, which skips MLflow's slow requirement inference.
+
+### 9.3 Lifecycle operations
+
+* `promote(name, version, actor=, reason=)`: `champion` → version (status `champion`,
+  `promoted_at/by`, `reason`); the old champion becomes `archived` and gets `previous`;
+  `challenger` is cleared if it pointed at the version. Promoting the current champion again
+  is a no-op.
+* `rollback(name, actor=, reason="rollback", version=None)`: promote the `previous`
+  version (or an explicit one). Rolling back twice swaps the two versions back.
+* `reject(name, version, reason=)`: status `rejected`, clears `challenger`; rejecting the
+  champion raises `RegistryError`. A rejected version can still be promoted manually.
+* `load_model(name, ref="champion")`: `ref` is an alias or a version number; returns the
+  scikit-learn pipeline (with `predict_proba`).
+
+Read helpers: `list_registered_models`, `list_versions` (newest first, metrics/params from
+the run), `get_version`, `get_alias` (`None` when unset), `get_version_artifacts`,
+`get_version_schema`, `get_run_artifact_json`, `list_run_artifacts`, `list_experiments`,
+`list_runs`, `get_run`, `get_metric_history`, `ping`.
+
+### 9.4 Errors
+
+All public methods raise `RegistryError` subclasses instead of raw MLflow exceptions:
+`RegistryNotFoundError` (unknown model/version/run) and `RegistryUnavailableError`
+(server down, network error). Against a server, set `MLFLOW_HTTP_REQUEST_MAX_RETRIES`
+and `MLFLOW_HTTP_REQUEST_TIMEOUT` to fail fast instead of retrying for minutes.
+`import driftwise.core` does not import MLflow; registry names load lazily on first use.
