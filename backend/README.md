@@ -55,7 +55,7 @@ Every command reads the same settings as the API and has `--help`.
 | Command | What it does |
 |---|---|
 | `driftwise dev [--host] [--port] [--demo]` | Zero-config local mode (API + in-process worker, SQLite, local MLflow) |
-| `driftwise api [--host] [--port] [--reload] [--workers]` | Run the HTTP API with uvicorn |
+| `driftwise api [--host] [--port] [--reload] [--workers]` | Run the HTTP API with uvicorn (binds `127.0.0.1` unless `--host` is given; containers pass `--host 0.0.0.0`) |
 | `driftwise worker [--no-scheduler] [--once]` | Run the job worker; `--once` drains the queue and exits. Run the scheduler in one worker only |
 | `driftwise migrate` | Apply database migrations (also automatic on start-up while `AUTO_MIGRATE=true`) |
 | `driftwise seed [--demo]` | Create the bootstrap admin; `--demo` adds demo users, models and history (idempotent, ~15 s) |
@@ -192,6 +192,8 @@ pytest                                        # unit + integration, ~1.5 min
 pytest --cov=driftwise --cov-report=term      # with branch coverage, ~3 min
 pytest tests/unit                             # fast unit tests only
 ruff check src tests && ruff format --check src tests && mypy
+bandit -r src -q                              # security lint (pip install bandit); 0 issues
+pip-audit                                     # known CVEs in the installed environment
 ```
 
 Each test gets a fresh SQLite app database and `DATA_DIR`; the MLflow store is shared per

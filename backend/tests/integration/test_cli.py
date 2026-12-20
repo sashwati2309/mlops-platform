@@ -158,6 +158,7 @@ def test_api_and_dev_launch_uvicorn(cli_env: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("DRIFTWISE_RUN_WORKER_IN_PROCESS", "false")
     assert invoke("api", "--port", "8123").exit_code == 0
     assert calls[-1]["port"] == 8123
+    assert calls[-1]["host"] == "127.0.0.1"  # private by default; containers pass 0.0.0.0
     assert calls[-1]["factory"] is True
     result = invoke("dev", "--port", "8124")
     assert result.exit_code == 0, result.output

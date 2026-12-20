@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -48,7 +48,7 @@ def error_response(
 
 
 async def _driftwise_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, DriftwiseError)
+    exc = cast(DriftwiseError, exc)  # registered for DriftwiseError only
     headers = dict(exc.headers)
     if exc.status_code == 401:
         headers.setdefault("WWW-Authenticate", "Bearer")
@@ -56,7 +56,7 @@ async def _driftwise_error(_: Request, exc: Exception) -> JSONResponse:
 
 
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, StarletteHTTPException)
+    exc = cast(StarletteHTTPException, exc)  # registered for HTTPException only
     if isinstance(exc.detail, dict) and "code" in exc.detail:
         detail: dict[str, Any] = exc.detail
         return error_response(
@@ -72,7 +72,7 @@ async def _http_error(_: Request, exc: Exception) -> JSONResponse:
 
 
 async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, RequestValidationError)
+    exc = cast(RequestValidationError, exc)  # registered for RequestValidationError only
     errors = [
         {
             "loc": [str(part) for part in err.get("loc", ())],
