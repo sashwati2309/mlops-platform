@@ -80,7 +80,9 @@ curl -s $B/auth/me -H "$H"
 
 Wrong credentials return `401 invalid_credentials` (the same answer for unknown emails, so accounts
 cannot be enumerated); a disabled account returns `403 account_disabled`; an expired token returns
-`401 token_expired`.
+`401 token_expired`, and a token issued before the user's password was changed returns
+`401 token_revoked`. The role is always read from the database, so a role change takes effect on
+the next request, and an API key always acts with its owner's current role.
 
 ```json
 {"error":{"code":"invalid_credentials","message":"Invalid email or password","details":{}}}
@@ -97,7 +99,7 @@ cannot be enumerated); a disabled account returns `403 account_disabled`; an exp
 
 | Status | Typical codes |
 |---|---|
-| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `invalid_api_key` |
+| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key` |
 | 403 | `forbidden` (role too low), `account_disabled` |
 | 404 | `not_found` |
 | 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |

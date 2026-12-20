@@ -123,6 +123,22 @@ Driftwise sets `MLFLOW_DISABLE_TELEMETRY=true` unless you set it yourself.
   labelled production rows; the promotion gate re-scores the champion on the candidate's hold-out
   and promotes only real improvements; serving picks the new champion up within the cache TTL.
 
+## Security notes
+
+The threat model and operator checklist live in the repository's `SECURITY.md`; the
+implementation details are:
+
+* **Tokens** — HS256 JWTs (`sub`, `iat`, `exp`, `typ=access`); any other algorithm, including
+  `none`, is rejected. The role inside the token is informational: every request re-reads the
+  user, so role changes and deactivation apply immediately. Changing a password (admin
+  `PATCH /users/{id}`) records `password_changed_at` and revokes every token issued earlier
+  (`401 token_revoked`).
+* **API keys** — only the SHA-256 digest is stored; the digest is checked with a constant-time
+  compare, revoked keys and keys of disabled owners are refused, and a key acts with its owner's
+  current role.
+* **Login** — unknown e-mails cost the same bcrypt work as wrong passwords, so accounts cannot be
+  enumerated through timing.
+
 ## Database migrations
 
 Migrations live in `src/driftwise/db/alembic` (shipped inside the package). They run on start-up

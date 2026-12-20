@@ -83,6 +83,11 @@ def get_principal(
         raise AuthenticationError("Invalid access token", code="invalid_token")
     if not user.is_active:
         raise PermissionDeniedError("This account is disabled", code="account_disabled")
+    if security.token_predates(token.issued_at, user.password_changed_at):
+        raise AuthenticationError(
+            "Your password was changed; please sign in again", code="token_revoked"
+        )
+    # The role always comes from the database (``Principal.role``), never from the token.
     return Principal(user, "jwt")
 
 
