@@ -190,3 +190,49 @@ draft said the core is "100 % unit-tested"; the full-suite report shows `core/re
 they can defend and to be candid about AI-assisted development if asked.
 **Docs updated:** `docs/showcase/*`.
 **Next / caveats:** Refresh the numbers if test counts change before publishing.
+
+### P5-04 — README rewrite (`README.md`, `docs/assets/logo.svg`)  (2026-12-20)
+**What:** Centered hero (logo copied from `frontend/public/favicon.svg`, name, tagline), badges
+(CI workflow for `sashwati2309/mlops-platform` `ci.yml`, Python 3.11 | 3.12, TypeScript,
+FastAPI, React 19, MLflow 3, Docker, ruff), quick links, demo GIF, "Why Driftwise" (three
+bullets), feature grid, architecture Mermaid diagram, quickstart (Docker on macOS/Linux and
+Windows, credentials, no-Docker mode, mock-only console), hero image and a light/dark screenshot
+gallery plus mobile shots, tech stack, accurate project tree, testing summary with real numbers
+(→ `docs/testing.md`), a documentation matrix, roadmap highlights, contributing / security /
+changelog / license note ("to be decided by the owner — see `docs/commercial/` (coming)"; no
+LICENSE file added), acknowledgements.
+**Why:** ROADMAP P5-04; README links CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CHANGELOG,
+`docs/configuration.md` and `docs/deployment.md` as the P4-07 acceptance criterion asked.
+**Tests / dry run:**
+- Quickstart commands verified: `make -n demo`, `pwsh … dev.ps1 help`; the no-Docker block run
+  end to end — `driftwise dev --demo --port 8792` in an empty directory → healthy after 22 s
+  (seed included), `scripts/smoke.sh --base-url http://127.0.0.1:8792` → 6/6 passed; the console
+  half (`npm ci`, `npm run dev`) per the frontend README and P3 dry runs. Project tree checked
+  against `find backend frontend docker scripts`.
+- `node /tmp/docs-tools/check-mermaid.mjs README.md` → parses.
+- `python3 /tmp/docs-tools/check_links.py .` → 0 broken links/anchors across all Markdown files;
+  the only missing targets are the e2e workstream's screenshots, `hero-dark.png` and `demo.gif`.
+**Docs updated:** `README.md`, `docs/assets/logo.svg`.
+**Next / caveats:** The CI badge shows "no status" until the workflow has run on the default
+branch. Verify the gallery after the e2e assets are merged (file names must match exactly).
+
+## Spec deviations
+None in behaviour. Documentation follows the platform workstream's RustFS / `objectstore`
+naming instead of SPEC §3's MinIO naming (SPEC is the coordinator's to update).
+
+## Summary for the coordinator
+- Commits: one per deliverable (see `git log wip/docs`).
+- Measured: backend 411 passed / 2 skipped, 97 % coverage; frontend 144 passed, lines 89.73 %.
+- Things that did not match the code or other docs (all handled in my docs, owners may want to act):
+  1. `make dev` / `scripts/dev.sh dev` never seeds demo data; documented the extra `seed --demo` step.
+  2. `backend/README.md`'s terminal loop can return `retrain_job_id: null` because of the
+     auto-retrain cooldown; documented in the user guide.
+  3. `pytest -m integration` selects only 2 of the 16 integration modules (marker not applied
+     everywhere).
+  4. `frontend/src/pages/__tests__/models.test.tsx` "create model" failed once under heavy CPU load
+     (timing), passed on re-run.
+  5. ADR 0005's title still says MinIO.
+- After the platform merge, double-check: `docs/setup-guide.md` §9 (RustFS console URL and
+  credentials, `DRIFTWISE_OBJECT_STORE_*` names), §6 start-up order, troubleshooting rows for
+  `objectstore-init`; `README.md` architecture/tech stack; `docs/architecture.md` components and
+  topology; links to `docs/configuration.md` (file-level only, so section renames are safe).
