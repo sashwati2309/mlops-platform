@@ -189,6 +189,28 @@ under this load: sklearn's per-tree dispatch dominates. See caveats.
 **Next / caveats:** Tokens and keys in the guide are placeholders. To speed up forest inference,
 the core could train forests with fewer trees or serve a compiled model (e.g. ONNX) — not done.
 
+### Legacy removal — `src/` replaced by the `driftwise` package  (2026-12-20)
+**What:** Removed the legacy script tree after checking feature parity (ROADMAP "Legacy → new
+mapping"): `src/training/train.py` → `core/training.py` + `services/training.py` (trains on
+reference + labelled production data, never overwrites the reference, three algorithms);
+`src/promotion/evaluate_promote.py` → `core/promotion.py` + `core/registry.py` + the gate in
+`services/training.py` (aliases instead of deprecated stages, runs after every training,
+`auto_promote=false` replaces the old dry-run flag); `src/inference/main.py` →
+`api/routers/predictions.py` + `services/serving.py` (lazy load + hot reload, 409 instead of a crash
+without a champion, one DB insert per request instead of an MLflow run per prediction, no
+legacy column-name mapping needed); `src/monitoring/detect_drift.py` → `core/drift.py` +
+`services/monitoring.py` (KS/PSI/JS per feature, stored history, windowed, scheduled; Evidently
+HTML optional in core); `src/automation/retrain_if_drift.py` → worker scheduler +
+`retrain_pipeline` job (no shelling out to Docker); `src/api/*` → `driftwise.api`;
+`src/dashboard/app.py` (Streamlit) → the React console (workstream web).
+**Why:** One supported code path; the old scripts relied on removed MLflow stage APIs and Docker
+CLI access.
+**Tests / dry run:** `grep -rn "from src\|import src" backend` → nothing; full suite green.
+**Next / caveats (infra):** `docker/Dockerfile.*`, `docker-compose.yml`, `requirements.txt`,
+`data/reference/`, `reports/` and `misc` are legacy and still reference `src/`; they are left for
+the infra workstream to replace (legacy images will not build until then). The root `README.md`
+tree still lists `src/` (README rewrite is P5-04).
+
 ## Spec deviations
 - **Alembic location:** the migration environment lives in `backend/src/driftwise/db/alembic/`
   (not `backend/alembic/`) so migrations ship inside the wheel/container image and run via
