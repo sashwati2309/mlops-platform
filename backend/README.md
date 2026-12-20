@@ -90,7 +90,7 @@ development.
 | `MLFLOW_REGISTRY_URI` | = tracking URI | MLflow model registry |
 | `MLFLOW_ARTIFACT_ROOT` | `./.driftwise/mlartifacts` | Artifact folder for local MLflow stores |
 | `MLFLOW_UI_URL` | `http://localhost:5000` | Link shown in the console |
-| `MINIO_CONSOLE_URL` | `http://localhost:9001` | Link shown in the console |
+| `OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | Object storage console link shown in the console (old name `MINIO_CONSOLE_URL` still read as a deprecated alias) |
 | `DATA_DIR` | `./.driftwise/data` | Uploaded datasets and reference CSVs |
 | `SECRET_KEY` | random per process (dev) | JWT signing key — **required in production** |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | Console session length |

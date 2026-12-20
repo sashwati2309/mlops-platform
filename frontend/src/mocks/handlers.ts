@@ -155,7 +155,7 @@ export const handlers = [
         environment: "demo",
         demo_mode: true,
         mlflow_ui_url: "http://localhost:5000",
-        minio_console_url: "http://localhost:9001",
+        object_store_console_url: "http://localhost:9001/rustfs/console/",
       }),
     ),
   ),

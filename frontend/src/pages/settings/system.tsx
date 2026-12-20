@@ -33,8 +33,8 @@ export default function SystemSettings() {
           description: "Experiments, runs and the model registry",
         },
         {
-          label: "MinIO console",
-          href: info.data.minio_console_url,
+          label: "Object storage console",
+          href: info.data.object_store_console_url,
           icon: HardDrive,
           description: "Artifact storage (S3-compatible)",
         },
@@ -160,7 +160,7 @@ export default function SystemSettings() {
             </ul>
             <p className="mt-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <Box className="size-3" aria-hidden /> Links come from the server&apos;s
-              DRIFTWISE_MLFLOW_UI_URL and DRIFTWISE_MINIO_CONSOLE_URL settings.
+              DRIFTWISE_MLFLOW_UI_URL and DRIFTWISE_OBJECT_STORE_CONSOLE_URL settings.
             </p>
           </CardContent>
         </Card>

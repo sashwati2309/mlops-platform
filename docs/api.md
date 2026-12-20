@@ -162,7 +162,7 @@ curl -s $B/system/info
 
 ```json
 {"app_name":"Driftwise","version":"1.0.0","environment":"development","demo_mode":false,
- "mlflow_ui_url":"http://localhost:5000","minio_console_url":"http://localhost:9001"}
+ "mlflow_ui_url":"http://localhost:5000","object_store_console_url":"http://localhost:9001/rustfs/console/"}
 ```
 
 `/metrics` (excerpt) — HTTP metrics use route templates, so label cardinality stays bounded; job and

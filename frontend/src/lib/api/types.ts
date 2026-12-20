@@ -86,7 +86,7 @@ export interface SystemInfo {
   environment: string;
   demo_mode: boolean;
   mlflow_ui_url: string;
-  minio_console_url: string;
+  object_store_console_url: string;
 }
 
 export type ComponentStatus = "up" | "down";

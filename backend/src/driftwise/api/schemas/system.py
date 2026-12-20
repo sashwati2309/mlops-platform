@@ -15,7 +15,7 @@ class SystemInfo(Schema):
     environment: str = Field(examples=["development"])
     demo_mode: bool
     mlflow_ui_url: str
-    minio_console_url: str
+    object_store_console_url: str
 
 
 class ComponentHealth(Schema):

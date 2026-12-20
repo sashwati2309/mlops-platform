@@ -1,11 +1,12 @@
 """Create the MLflow artifact bucket in an S3-compatible store, idempotently.
 
-Run once by the ``minio-init`` service in docker-compose.yml before the MLflow
-server starts. Works with MinIO and any other S3-compatible store (AWS S3,
-RustFS, SeaweedFS, Garage, ...) because it only speaks the S3 API via boto3.
+Run once by the ``objectstore-init`` service in docker-compose.yml before the
+MLflow server starts. Works with RustFS (the default), MinIO and any other
+S3-compatible store (AWS S3, SeaweedFS, Garage, ...) because it only speaks the
+S3 API via boto3.
 
 Environment:
-    MLFLOW_S3_ENDPOINT_URL   S3 endpoint, e.g. http://minio:9000 (empty = AWS)
+    MLFLOW_S3_ENDPOINT_URL   S3 endpoint, e.g. http://objectstore:9000 (empty = AWS)
     AWS_ACCESS_KEY_ID        access key
     AWS_SECRET_ACCESS_KEY    secret key
     AWS_DEFAULT_REGION       region (default us-east-1)

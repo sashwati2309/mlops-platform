@@ -32,7 +32,7 @@
     The command to run (tab-completes). Defaults to "help".
 
 .PARAMETER Service
-    Optional service name for "logs" (api, worker, web, mlflow, postgres, minio, ...).
+    Optional service name for "logs" (api, worker, web, mlflow, postgres, objectstore, ...).
 
 .PARAMETER Yes
     Skip the confirmation prompt of "clean".
@@ -187,7 +187,8 @@ function Show-Urls {
     Write-Host ('  Console    http://localhost:{0}' -f (Get-Setting 'DRIFTWISE_WEB_PORT' '3000')) -ForegroundColor White
     Write-Host ('  API docs   http://localhost:{0}/api/docs' -f (Get-Setting 'DRIFTWISE_API_PORT' '8000'))
     Write-Host ('  MLflow     http://localhost:{0}' -f (Get-Setting 'DRIFTWISE_MLFLOW_PORT' '5000'))
-    Write-Host ('  MinIO      http://localhost:{0}' -f (Get-Setting 'DRIFTWISE_MINIO_CONSOLE_PORT' '9001'))
+    $storagePort = Get-Setting 'DRIFTWISE_OBJECT_STORE_CONSOLE_PORT' '9001'
+    Write-Host ('  Storage    {0}' -f (Get-Setting 'DRIFTWISE_OBJECT_STORE_CONSOLE_URL' ('http://localhost:{0}/rustfs/console/' -f $storagePort)))
     Write-Host ('  Sign in    {0} / {1}' -f (Get-Setting 'DRIFTWISE_ADMIN_EMAIL' 'admin@driftwise.dev'), (Get-Setting 'DRIFTWISE_ADMIN_PASSWORD' 'driftwise'))
     Write-Host ''
 }

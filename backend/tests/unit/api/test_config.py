@@ -53,6 +53,28 @@ def test_env_prefix_is_honoured(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.mlflow_registry_uri is None
 
 
+def test_object_store_console_url_reads_new_and_deprecated_env_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DRIFTWISE_OBJECT_STORE_CONSOLE_URL", raising=False)
+    monkeypatch.delenv("DRIFTWISE_MINIO_CONSOLE_URL", raising=False)
+    assert make().object_store_console_url == "http://localhost:9001/rustfs/console/"
+    # Pre-1.0 name: still honoured so existing .env files keep working.
+    monkeypatch.setenv("DRIFTWISE_MINIO_CONSOLE_URL", "https://old.example/console")
+    assert make().object_store_console_url == "https://old.example/console"
+    # The new name wins when both are set.
+    monkeypatch.setenv("DRIFTWISE_OBJECT_STORE_CONSOLE_URL", "https://s3.example/console")
+    assert make().object_store_console_url == "https://s3.example/console"
+    # Unprefixed names are not read, and the field stays settable by name in code.
+    monkeypatch.delenv("DRIFTWISE_OBJECT_STORE_CONSOLE_URL")
+    monkeypatch.delenv("DRIFTWISE_MINIO_CONSOLE_URL")
+    monkeypatch.setenv("OBJECT_STORE_CONSOLE_URL", "https://wrong.example")
+    assert make().object_store_console_url == "http://localhost:9001/rustfs/console/"
+    assert make(object_store_console_url="https://kw.example").object_store_console_url == (
+        "https://kw.example"
+    )
+
+
 def test_production_requires_secrets() -> None:
     with pytest.raises(ConfigurationError, match="DRIFTWISE_SECRET_KEY and DRIFTWISE_ADMIN"):
         make(environment="production")

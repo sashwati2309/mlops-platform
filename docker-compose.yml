@@ -26,7 +26,7 @@ x-backend-env: &backend-env
   DRIFTWISE_MLFLOW_TRACKING_URI: http://mlflow:5000
   DRIFTWISE_MLFLOW_REGISTRY_URI: http://mlflow:5000
   DRIFTWISE_MLFLOW_UI_URL: ${DRIFTWISE_MLFLOW_UI_URL:-http://localhost:5000}
-  DRIFTWISE_MINIO_CONSOLE_URL: ${DRIFTWISE_MINIO_CONSOLE_URL:-http://localhost:9001}
+  DRIFTWISE_OBJECT_STORE_CONSOLE_URL: ${DRIFTWISE_OBJECT_STORE_CONSOLE_URL:-http://localhost:9001/rustfs/console/}
   DRIFTWISE_DATA_DIR: /data/datasets
   DRIFTWISE_SECRET_KEY: ${DRIFTWISE_SECRET_KEY:-dev-only-insecure-secret-key-change-me-0123456789abcdef}
   DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES: ${DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES:-720}
@@ -42,10 +42,10 @@ x-backend-env: &backend-env
   DRIFTWISE_LOG_JSON: ${DRIFTWISE_LOG_JSON:-true}
   # Read by MLflow/boto3 inside the backend. Artifacts normally travel through
   # the MLflow server (--serve-artifacts), but direct S3 access works too.
-  MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-  AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-driftwise}
-  AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
-  AWS_DEFAULT_REGION: us-east-1
+  MLFLOW_S3_ENDPOINT_URL: ${DRIFTWISE_OBJECT_STORE_ENDPOINT:-http://objectstore:9000}
+  AWS_ACCESS_KEY_ID: ${DRIFTWISE_OBJECT_STORE_ACCESS_KEY:-driftwise}
+  AWS_SECRET_ACCESS_KEY: ${DRIFTWISE_OBJECT_STORE_SECRET_KEY:-driftwise-dev-password}
+  AWS_DEFAULT_REGION: ${DRIFTWISE_OBJECT_STORE_REGION:-us-east-1}
   MLFLOW_HTTP_REQUEST_TIMEOUT: "60"
 
 x-backend: &backend
@@ -87,31 +87,42 @@ services:
       start_period: 10s
     logging: *default-logging
 
-  minio:
-    # MinIO no longer publishes community images on Docker Hub; quay.io is the
-    # upstream registry. Any S3-compatible server works here because the bucket
-    # is created through the plain S3 API (see DRIFTWISE_MINIO_IMAGE in
-    # docs/configuration.md).
-    image: ${DRIFTWISE_MINIO_IMAGE:-quay.io/minio/minio:latest}
+  objectstore:
+    # S3-compatible object storage for MLflow artifacts. Default: RustFS
+    # (Apache-2.0). Any S3 server works because the bucket is created through
+    # the plain S3 API; to use MinIO, another image or an external S3 service
+    # see "Object storage" in docs/configuration.md.
+    image: ${DRIFTWISE_OBJECT_STORE_IMAGE:-rustfs/rustfs:1.1.0}
     restart: unless-stopped
+    # Understood by RustFS and MinIO alike.
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-driftwise}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
+      RUSTFS_ACCESS_KEY: ${DRIFTWISE_OBJECT_STORE_ACCESS_KEY:-driftwise}
+      RUSTFS_SECRET_KEY: ${DRIFTWISE_OBJECT_STORE_SECRET_KEY:-driftwise-dev-password}
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_REGION: ${DRIFTWISE_OBJECT_STORE_REGION:-us-east-1}
+      # Empty = log to stdout (docker compose logs) instead of files in the container.
+      RUSTFS_OBS_LOG_DIRECTORY: ""
+      # The same credentials under MinIO's names, so DRIFTWISE_OBJECT_STORE_IMAGE
+      # can point at a MinIO image without further changes.
+      MINIO_ROOT_USER: ${DRIFTWISE_OBJECT_STORE_ACCESS_KEY:-driftwise}
+      MINIO_ROOT_PASSWORD: ${DRIFTWISE_OBJECT_STORE_SECRET_KEY:-driftwise-dev-password}
     ports:
-      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_MINIO_API_PORT:-9000}:9000"
-      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_MINIO_CONSOLE_PORT:-9001}:9001"
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_OBJECT_STORE_API_PORT:-9000}:9000"
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_OBJECT_STORE_CONSOLE_PORT:-9001}:9001"
     volumes:
-      - minio-data:/data
+      - objectstore-data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      # RustFS readiness probe (storage, IAM and locks ready). For MinIO set
+      # DRIFTWISE_OBJECT_STORE_HEALTHCHECK="mc ready local".
+      test: ["CMD-SHELL", "${DRIFTWISE_OBJECT_STORE_HEALTHCHECK:-curl -fsS -o /dev/null http://127.0.0.1:9000/health/ready}"]
       interval: 5s
       timeout: 5s
-      retries: 20
-      start_period: 5s
+      retries: 24
+      start_period: 10s
     logging: *default-logging
 
-  minio-init:
+  objectstore-init:
     # One-shot: waits for the object store, creates the artifact bucket if it
     # is missing, then exits 0. Safe to re-run.
     image: ${DRIFTWISE_IMAGE_PREFIX:-driftwise}/mlflow:${DRIFTWISE_IMAGE_TAG:-local}
@@ -121,16 +132,17 @@ services:
     command: ["python", "/opt/driftwise/create_bucket.py"]
     restart: "no"
     environment:
-      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-driftwise}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
+      MLFLOW_S3_ENDPOINT_URL: ${DRIFTWISE_OBJECT_STORE_ENDPOINT:-http://objectstore:9000}
+      AWS_ACCESS_KEY_ID: ${DRIFTWISE_OBJECT_STORE_ACCESS_KEY:-driftwise}
+      AWS_SECRET_ACCESS_KEY: ${DRIFTWISE_OBJECT_STORE_SECRET_KEY:-driftwise-dev-password}
+      AWS_DEFAULT_REGION: ${DRIFTWISE_OBJECT_STORE_REGION:-us-east-1}
       MLFLOW_ARTIFACT_BUCKET: ${MLFLOW_ARTIFACT_BUCKET:-mlflow-artifacts}
       BUCKET_INIT_TIMEOUT: "120"
     healthcheck:
       disable: true
     depends_on:
-      minio:
-        condition: service_started
+      objectstore:
+        condition: service_healthy
     logging: *default-logging
 
   mlflow:
@@ -154,9 +166,10 @@ services:
       - --workers
       - "${MLFLOW_WORKERS:-2}"
     environment:
-      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-driftwise}
-      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-driftwise-dev-password}
+      MLFLOW_S3_ENDPOINT_URL: ${DRIFTWISE_OBJECT_STORE_ENDPOINT:-http://objectstore:9000}
+      AWS_ACCESS_KEY_ID: ${DRIFTWISE_OBJECT_STORE_ACCESS_KEY:-driftwise}
+      AWS_SECRET_ACCESS_KEY: ${DRIFTWISE_OBJECT_STORE_SECRET_KEY:-driftwise-dev-password}
+      AWS_DEFAULT_REGION: ${DRIFTWISE_OBJECT_STORE_REGION:-us-east-1}
       # MLflow 3 rejects unknown Host headers (DNS-rebinding protection). The
       # API and worker call it as "mlflow:5000"; browsers use localhost.
       MLFLOW_SERVER_ALLOWED_HOSTS: ${MLFLOW_ALLOWED_HOSTS:-mlflow,mlflow:*,localhost,localhost:*,127.0.0.1,127.0.0.1:*}
@@ -166,7 +179,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      minio-init:
+      objectstore-init:
         condition: service_completed_successfully
     logging: *default-logging
 
@@ -243,5 +256,5 @@ services:
 
 volumes:
   pgdata:
-  minio-data:
+  objectstore-data:
   driftwise-data:

@@ -103,9 +103,9 @@ describe("Settings", () => {
       "href",
       "http://localhost:5000",
     );
-    expect(screen.getByRole("link", { name: /MinIO console/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /Object storage console/ })).toHaveAttribute(
       "href",
-      "http://localhost:9001",
+      "http://localhost:9001/rustfs/console/",
     );
   });
 });
