@@ -155,3 +155,44 @@ by default). `npm run dev:mock` dry run: server ready on :5173, `/mockServiceWor
 **Caveat** — Playwright browsers could not be installed in this environment (download host blocked:
 `PLAYWRIGHT_DOWNLOAD_HOST=127.0.0.1:1`), so the e2e specs and the screenshot review were not executed
 here; run `npx playwright install chromium && npm run test:e2e` locally or in CI.
+
+## P3-19 · Test hardening and coverage
+
+**What**
+- `src/lib/providers.test.tsx`: session expiry (stale token → `/login?next=…&expired=1` with notice),
+  signed-in users bounced off `/login`, unsafe `next` (`//evil.example.com`) ignored, API outage shows
+  the recoverable error state, query-client retry policy (no retry on 4xx, max 2 on 5xx), global
+  mutation-error toast, `invalidateAfterJob`, theme "system" mode following `prefers-color-scheme`,
+  persisted theme/density, provider guard.
+- **Bug fixed while writing them**: a 401 used to trigger `window.location.assign(...)` (full reload)
+  and the `expired=1` flag was lost on first load because the token was already cleared when
+  `RequireAuth` rendered. `AuthProvider` now keeps a `sessionExpired` flag and `RequireAuth` builds the
+  redirect from it — the expiry notice now appears reliably and no reload happens.
+
+**Tests / dry run** — `npm run lint` 0 warnings, `npm run typecheck` clean, `npm run format:check`
+clean, `npm run test:coverage` **144 passed** (16 files; statements 88.0 %, branches 78.1 %,
+functions 83.3 %, lines 89.7 %; thresholds 70/60/65/70), `npm run build` and `npm run build:demo` OK.
+
+**Docs** — `docs/frontend.md` §4 (auth flow) updated.
+
+## Spec deviations
+
+- **Overview traffic window**: the mock `GET /overview` returns 48 hourly `traffic` points; the UI
+  renders whatever length the backend returns, so a 24-point backend works unchanged.
+- **Library versions**: React Router 7 (data router, lazy routes) and MSW 2 are used as the contract
+  names them; TypeScript is pinned to 6.0.x (not 7) and ESLint to 9.x because typescript-eslint 8.76
+  supports TS < 6.1 and eslint-plugin-jsx-a11y 6.10 peers on ESLint ≤ 9 (npm prints a deprecation
+  notice for ESLint 9 on install; harmless).
+- **External links**: the Settings → System page links to `/api/docs`
+  (FastAPI OpenAPI UI) and `/metrics`; these are assumed to exist on the backend as the SPEC describes,
+  and are proxied by the Vite dev server together with `/api`, `/healthz`, `/readyz`.
+- **Session expiry** is signalled with `?expired=1` on `/login` (UI-only convention, not in the SPEC).
+
+## Known gaps
+
+- No visual screenshot review was possible: Playwright browsers cannot be downloaded here and no
+  system Chromium exists. Only the generated brand assets (`public/og-image.png`, `icon-512.png`,
+  `icon-192.png`) were reviewed as images. Run `SCREENSHOTS=1 npx playwright test e2e/screenshots.spec.ts`
+  locally (writes `/tmp/web-shots` by default) and review before publishing the demo.
+- The e2e smoke spec (`e2e/smoke.spec.ts`, 4 tests × 2 projects) is listed but was never executed.
+- Charts are exercised by render tests only; there is no pixel-level visual regression suite.
