@@ -191,8 +191,8 @@ cold start 63 s) and `smoke.sh --timeout 240`; `uv pip install --system -e ".[de
 - **Flaky frontend test (owner: web/e2e):** `src/pages/__tests__/models.test.tsx` › "creates a
   model and queues its first training job" waits for the navigation with the default 1 s
   `waitFor` timeout; under full-suite load (vitest runs files in parallel, worse with coverage)
-  it failed in 3 of 4 full `test:coverage` runs here (plus 1 of 3 plain runs) and passes alone. It will flake in CI's
-  `test:coverage`. Fix: `waitFor(…, { timeout: 5000 })` on line 34, or
+  it failed in 3 of 4 full `test:coverage` runs here (plus 1 of 3 plain runs) and passes
+  alone. It will flake in CI's `test:coverage`. Fix: `waitFor(…, { timeout: 5000 })` on line 34, or
   `configure({ asyncUtilTimeout: 5000 })` in `src/test/setup.ts`.
 - Merge `wip/e2e` before relying on the CI e2e job (Password label fix).
 - Python 3.11 + Postgres passes locally but is not a CI combination (3 jobs keep CI fast).
@@ -201,3 +201,28 @@ cold start 63 s) and `smoke.sh --timeout 240`; `uv pip install --system -e ".[de
 | Spec | Deviation | Reason |
 |---|---|---|
 | SPEC §3 `minio` / `minio-init` (`minio/minio`, `minio/mc`) | `objectstore` (`rustfs/rustfs:1.1.0`) / `objectstore-init` (boto3 in the MLflow image); SPEC updated for this rename as instructed | MinIO CE images are no longer published (coordinator decision). |
+
+---
+
+## Summary for the coordinator
+
+### Verified quickstart (for the README)
+```bash
+git clone https://github.com/sashwati2309/mlops-platform.git && cd mlops-platform
+make demo            # Windows: .\scripts\dev.ps1 demo  ·  no make: DRIFTWISE_DEMO_MODE=true docker compose --profile demo up -d --build --wait
+make smoke           # Windows: .\scripts\smoke.ps1
+make down            # stop, keep data   ·  make clean YES=1  deletes all data
+```
+| What | URL | Sign-in |
+|---|---|---|
+| Web console | http://localhost:3000 | `admin@driftwise.dev` / `driftwise` |
+| API docs (Swagger UI) | http://localhost:8000/api/docs | — |
+| MLflow UI | http://localhost:5000 | — |
+| Object storage console (RustFS) | http://localhost:9001/rustfs/console/ | `driftwise` / `driftwise-dev-password` |
+
+Local development without Docker: `make setup && make lint && make test` (Windows:
+`.\scripts\dev.ps1 setup`, `lint`, `test`). First demo start: ≈ 65–80 s image build plus ≈ 63 s
+to healthy with seeded data.
+
+README must say "S3-compatible object storage (RustFS)" instead of MinIO, and the storage console
+URL above (RustFS answers 403 at `/`).
