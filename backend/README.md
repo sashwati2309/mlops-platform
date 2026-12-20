@@ -1,10 +1,151 @@
-# driftwise (backend)
+# driftwise — backend
 
-Python package for the Driftwise control plane, worker and ML core.
-See the repository [README](../README.md) and [docs/design/SPEC.md](../docs/design/SPEC.md).
+The Python package behind Driftwise: the **control-plane API** (FastAPI), the **job worker and
+scheduler**, the **CLI**, and the pure **ML core** (`driftwise.core`, documented in
+[`docs/ml-core.md`](../docs/ml-core.md)). The REST contract is in
+[`docs/design/SPEC.md`](../docs/design/SPEC.md) §7; a guided tour with real requests is in
+[`docs/api.md`](../docs/api.md).
+
+```text
+src/driftwise/
+├── config.py       Settings (DRIFTWISE_* env vars, .env)
+├── logging.py      text or JSON-lines logging
+├── errors.py       domain errors → {"error": {code, message, details}}
+├── metrics.py      Prometheus metrics
+├── cli.py          the `driftwise` command
+├── core/           ML library: schema, datasets, training, drift, promotion, registry, simulator
+├── db/             SQLAlchemy 2.0 models, sessions, Alembic migrations (db/alembic)
+├── services/       business logic (auth, models, serving, monitoring, training, jobs, seed …)
+├── api/            app factory, routers, schemas, dependencies, middleware
+└── worker/         job runner, handlers, policy scheduler
+```
+
+## Quick start (no Docker)
+
+Requires Python 3.11 or 3.12.
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -e ".[dev]"            # add ",postgres" for psycopg
+driftwise dev --demo               # API + in-process worker, seeded with two weeks of history
+```
+
+`driftwise dev` uses SQLite for the app database, a local MLflow store under `./.driftwise/` and
+runs the worker inside the API process. It prints the URLs and the admin login:
+
+```text
+  Driftwise dev server
+  API          http://localhost:8000/api/v1
+  Swagger UI   http://localhost:8000/api/docs
+  ReDoc        http://localhost:8000/api/redoc
+  Health       http://localhost:8000/healthz
+  Admin login  admin@driftwise.dev / driftwise
+```
+
+With `--demo` the seed also creates `editor@driftwise.dev` and `viewer@driftwise.dev` (same
+password) and two models with versions, traffic, labels, a drift episode and the retrain it
+triggered. Delete `./.driftwise/` to start from scratch.
+
+## CLI reference
+
+Every command reads the same settings as the API and has `--help`.
+
+| Command | What it does |
+|---|---|
+| `driftwise dev [--host] [--port] [--demo]` | Zero-config local mode (API + in-process worker, SQLite, local MLflow) |
+| `driftwise api [--host] [--port] [--reload] [--workers]` | Run the HTTP API with uvicorn |
+| `driftwise worker [--no-scheduler] [--once]` | Run the job worker; `--once` drains the queue and exits. Run the scheduler in one worker only |
+| `driftwise migrate` | Apply database migrations (also automatic on start-up while `AUTO_MIGRATE=true`) |
+| `driftwise seed [--demo]` | Create the bootstrap admin; `--demo` adds demo users, models and history (idempotent, ~15 s) |
+| `driftwise train MODEL [--algorithm] [--promote/--no-promote] [--feedback/--no-feedback]` | Train a version now (inline) and apply the promotion gate |
+| `driftwise promote MODEL VERSION [--reason]` | Point the `champion` alias at a version |
+| `driftwise drift MODEL [--window-hours] [--min-samples]` | Run a drift check now (queues a retrain when the policy says so) |
+| `driftwise simulate MODEL [--n] [--drift] [--features] [--label-fraction] [--forever --interval]` | Send synthetic traffic through the serving path, with ground-truth labels |
+| `driftwise create-user EMAIL [--role] [--name] [--password]` | Create a console user (password is prompted when omitted) |
+| `driftwise export-openapi PATH` | Write the OpenAPI document (no database or MLflow needed) |
+| `driftwise version` | Print the version |
+
+A typical loop from the terminal:
+
+```bash
+driftwise simulate iris-classifier --n 400 --drift 0.8 --features petal_length,petal_width
+driftwise drift iris-classifier --window-hours 1     # detects drift, queues retrain_pipeline
+driftwise worker --once --no-scheduler               # runs the retrain; the gate decides
+```
+
+## Configuration
+
+All variables use the `DRIFTWISE_` prefix and may live in a `.env` file. Defaults target local
+development.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APP_NAME` | `Driftwise` | Branding (API title, `/system/info`) |
+| `ENVIRONMENT` | `development` | `development`, `production` or `test` |
+| `DATABASE_URL` | `sqlite:///./.driftwise/app.db` | App database (`postgresql+psycopg://user:pass@host/db` in compose) |
+| `AUTO_MIGRATE` | `true` | Run Alembic migrations on API/worker start-up |
+| `MLFLOW_TRACKING_URI` | `sqlite:///./.driftwise/mlflow.db` | MLflow tracking store or server URL |
+| `MLFLOW_REGISTRY_URI` | = tracking URI | MLflow model registry |
+| `MLFLOW_ARTIFACT_ROOT` | `./.driftwise/mlartifacts` | Artifact folder for local MLflow stores |
+| `MLFLOW_UI_URL` | `http://localhost:5000` | Link shown in the console |
+| `MINIO_CONSOLE_URL` | `http://localhost:9001` | Link shown in the console |
+| `DATA_DIR` | `./.driftwise/data` | Uploaded datasets and reference CSVs |
+| `SECRET_KEY` | random per process (dev) | JWT signing key — **required in production** |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | Console session length |
+| `ADMIN_EMAIL` | `admin@driftwise.dev` | Bootstrap admin, created when there are no users |
+| `ADMIN_PASSWORD` | `driftwise` (dev) | Bootstrap admin password — **required in production** (the dev default is rejected) |
+| `CORS_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Comma-separated allowed origins |
+| `RUN_WORKER_IN_PROCESS` | `false` | Run the worker as a thread in the API process |
+| `WORKER_POLL_SECONDS` | `2.0` | Queue polling interval |
+| `SCHEDULER_TICK_SECONDS` | `30` | How often the scheduler looks for due drift checks |
+| `MODEL_CACHE_TTL_SECONDS` | `15` | How often serving re-resolves the `champion` alias |
+| `DEMO_MODE` | `false` | Shows the demo banner in the console |
+| `LOG_LEVEL` | `INFO` | Log level |
+| `LOG_JSON` | `false` | One JSON object per log line (containers) |
+| `MAX_UPLOAD_MB` | `50` | Largest accepted CSV upload |
+
+Standard MLflow/S3 variables (`MLFLOW_S3_ENDPOINT_URL`, `AWS_ACCESS_KEY_ID`, …) pass through.
+Driftwise sets `MLFLOW_DISABLE_TELEMETRY=true` unless you set it yourself.
+
+## How the pieces fit
+
+* **API** (`driftwise api`) — authentication (JWT for the console, `X-API-Key` for machines),
+  RBAC (`viewer` < `editor` < `admin`), the REST endpoints, Prometheus metrics at `/metrics`,
+  probes at `/healthz` and `/readyz`.
+* **Worker** (`driftwise worker`) — claims jobs from the `jobs` table with an atomic conditional
+  `UPDATE`, streams their logs into the row, records results, and runs the policy scheduler that
+  queues drift checks. Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`,
+  `seed_demo`.
+* **Closed loop** — predictions are logged; labels arrive as feedback; drift checks compare a
+  window of traffic with the model's reference data; drift queues a retrain that learns from the
+  labelled production rows; the promotion gate re-scores the champion on the candidate's hold-out
+  and promotes only real improvements; serving picks the new champion up within the cache TTL.
+
+## Database migrations
+
+Migrations live in `src/driftwise/db/alembic` (shipped inside the package). They run on start-up
+by default; to run them yourself:
+
+```bash
+driftwise migrate                       # uses DRIFTWISE_DATABASE_URL
+alembic -c alembic.ini upgrade head     # same, via the Alembic CLI (run from backend/)
+alembic -c alembic.ini revision --autogenerate -m "describe the change"   # after editing db/models.py
+```
+
+## Running the tests
 
 ```bash
 pip install -e ".[dev]"
-pytest
-driftwise --help
+pytest                                        # unit + integration, ~1.5 min
+pytest --cov=driftwise --cov-report=term      # with branch coverage, ~3 min
+pytest tests/unit                             # fast unit tests only
+ruff check src tests && ruff format --check src tests && mypy
 ```
+
+Each test gets a fresh SQLite app database and `DATA_DIR`; the MLflow store is shared per
+session, so tests use unique model names. Notable integration tests: `test_closed_loop_api.py`
+(the whole loop through the API and the worker), `test_api_rbac.py` (role matrix over every
+endpoint), `test_worker.py` (claim race, cancel, log streaming, scheduler), `test_seed.py` and
+`test_cli.py`.
