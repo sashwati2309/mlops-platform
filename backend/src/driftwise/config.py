@@ -22,6 +22,24 @@ Environment = Literal["development", "production", "test"]
 DEV_ADMIN_PASSWORD = "driftwise"  # noqa: S105 - documented dev default, refused in production
 
 
+#: Minimum length of ``SECRET_KEY`` in production (HS256 wants at least 256 bits of key material).
+MIN_SECRET_KEY_LENGTH = 32
+#: Fragments of placeholder keys from examples and compose files; never valid in production.
+_PLACEHOLDER_MARKERS = ("change-me", "changeme", "change_me", "insecure", "dev-only", "example")
+
+
+def secret_key_problem(key: str) -> str | None:
+    """Why ``key`` is unfit to sign production tokens, or ``None`` when it looks strong."""
+    if len(key) < MIN_SECRET_KEY_LENGTH:
+        return f"must be at least {MIN_SECRET_KEY_LENGTH} characters"
+    lowered = key.lower()
+    if any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
+        return "looks like a placeholder from an example file"
+    if len(set(key)) < 10:
+        return "is too repetitive to be random"
+    return None
+
+
 class ConfigurationError(RuntimeError):
     """The configuration is unsafe or inconsistent (e.g. missing secrets in production)."""
 
@@ -81,6 +99,9 @@ class Settings(BaseSettings):
     log_json: bool = False
 
     max_upload_mb: int = Field(default=50, ge=1, description="Largest accepted CSV upload.")
+    max_request_mb: int = Field(
+        default=10, ge=1, description="Largest accepted request body (uploads use MAX_UPLOAD_MB)."
+    )
 
     login_max_attempts: int = Field(
         default=5,
@@ -120,6 +141,20 @@ class Settings(BaseSettings):
             if self.admin_password == DEV_ADMIN_PASSWORD:
                 raise ConfigurationError(
                     "DRIFTWISE_ADMIN_PASSWORD must not be the development default in production"
+                )
+            if len(self.admin_password or "") < 8:
+                raise ConfigurationError(
+                    "DRIFTWISE_ADMIN_PASSWORD must be at least 8 characters in production"
+                )
+            problem = secret_key_problem(self.secret_key or "")
+            if problem:
+                raise ConfigurationError(
+                    f"DRIFTWISE_SECRET_KEY {problem}. Generate one with: "
+                    'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+                )
+            if "*" in self.cors_origin_list:
+                raise ConfigurationError(
+                    "DRIFTWISE_CORS_ORIGINS must list explicit origins in production, not '*'"
                 )
         if not self.secret_key:
             # Random per process: tokens do not survive a restart, which is fine for dev.
