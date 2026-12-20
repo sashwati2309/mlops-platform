@@ -1,5 +1,5 @@
 import { useQueries } from "@tanstack/react-query";
-import { Radar } from "lucide-react";
+import { Activity, Radar, ShieldCheck, TriangleAlert } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import {
   CartesianGrid,
@@ -86,24 +86,31 @@ export default function MonitoringPage() {
         <StatCard
           loading={summary.isPending}
           label="Models monitored"
+          icon={Radar}
           value={rows.length}
           footnote="Scheduled checks every 6 hours"
         />
         <StatCard
           loading={summary.isPending}
           label="Healthy"
+          icon={ShieldCheck}
+          tone="success"
           value={counts.healthy}
           footnote="No drifted features"
         />
         <StatCard
           loading={summary.isPending}
           label="Warning"
+          icon={TriangleAlert}
+          tone="warning"
           value={counts.warning}
           footnote="Some features drifted, below the dataset threshold"
         />
         <StatCard
           loading={summary.isPending}
           label="Drifting"
+          icon={Activity}
+          tone="danger"
           value={counts.drifting}
           footnote="Dataset drift — retrain recommended"
         />
@@ -207,7 +214,7 @@ export default function MonitoringPage() {
             <>
               <ChartFrame height={260} label="Drift share by model over time">
                 <ResponsiveContainer>
-                  <LineChart data={chartData} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                  <LineChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                     <CartesianGrid {...gridProps} />
                     <XAxis
                       dataKey="ts"
@@ -218,7 +225,7 @@ export default function MonitoringPage() {
                     <YAxis
                       domain={[0, 1]}
                       tickFormatter={(v: number) => `${Math.round(v * 100)}%`}
-                      width={48}
+                      width={44}
                       {...axisProps}
                     />
                     <ReferenceLine

@@ -62,3 +62,51 @@ const LOWER_IS_BETTER = new Set(["log_loss", "loss", "latency_ms", "mae", "rmse"
 export function isLowerBetter(metric: string): boolean {
   return LOWER_IS_BETTER.has(metric) || metric.endsWith("_loss") || metric.endsWith("_error");
 }
+
+/**
+ * Drops trailing time buckets that are still in progress. A partially filled current hour would
+ * otherwise read as a sudden traffic collapse at the right edge of every chart. The bucket size is
+ * inferred from the spacing of the series (one hour when there is a single point).
+ */
+export function completeBuckets<T extends { ts: string }>(points: T[], now = Date.now()): T[] {
+  if (!points.length) return points;
+  const times = points.map((p) => new Date(p.ts).getTime());
+  const step = times.length > 1 ? times[times.length - 1]! - times[times.length - 2]! : 3_600_000;
+  let end = points.length;
+  while (end > 0 && times[end - 1]! + step > now) end--;
+  return end === points.length ? points : points.slice(0, end);
+}
+
+/** `count` evenly spaced ticks across [min, max] (inclusive), for time axes with sparse data. */
+export function evenTicks(min: number, max: number, count = 6): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
+  if (max <= min || count < 2) return [min];
+  const step = (max - min) / (count - 1);
+  return Array.from({ length: count }, (_, i) => Math.round(min + i * step));
+}
+
+/**
+ * A y-axis domain and ticks on "nice" steps (1, 2, 2.5 or 5 × 10ⁿ) that cover `values`, so charts
+ * show 0.70 / 0.80 / 0.90 rather than 0.70 / 0.77 / 0.84.
+ */
+export function niceScale(
+  values: number[],
+  count = 5,
+): { domain: [number, number]; ticks: number[] } {
+  const v = values.filter(Number.isFinite);
+  if (!v.length) return { domain: [0, 1], ticks: [0, 0.25, 0.5, 0.75, 1] };
+  let lo = Math.min(...v);
+  let hi = Math.max(...v);
+  if (lo === hi) {
+    lo -= Math.abs(lo) * 0.1 || 1;
+    hi += Math.abs(hi) * 0.1 || 1;
+  }
+  const raw = (hi - lo) / Math.max(1, count - 1);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
+  const start = Math.floor(lo / step) * step;
+  const end = Math.ceil(hi / step) * step;
+  const ticks: number[] = [];
+  for (let t = start; t <= end + step / 2; t += step) ticks.push(Number(t.toPrecision(12)));
+  return { domain: [ticks[0]!, ticks[ticks.length - 1]!], ticks };
+}

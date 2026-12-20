@@ -170,7 +170,10 @@ export function DataTable<T>({
                     {columns.map((c) => (
                       <TableCell
                         key={c.id}
-                        className={cn(c.align === "right" && "tabular text-right", c.className)}
+                        className={cn(
+                          c.align === "right" && "tabular text-right whitespace-nowrap",
+                          c.className,
+                        )}
                       >
                         {c.cell(row)}
                       </TableCell>

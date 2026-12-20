@@ -252,10 +252,10 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
   const p = result?.predictions[0];
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
       <div className="space-y-4">
         <Card>
-          <CardHeader>
+          <CardHeader className="flex-col sm:flex-row">
             <div>
               <CardTitle>Input features</CardTitle>
               <CardDescription>
@@ -263,7 +263,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
                 {reference ? ` (${reference.name})` : ""}. Values start at the median.
               </CardDescription>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex shrink-0 flex-wrap gap-1.5 sm:flex-nowrap">
               <Button size="xs" variant="secondary" onClick={randomRow} disabled={!dataset.data}>
                 <Dices /> Random reference row
               </Button>
@@ -467,10 +467,13 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
                     <span className="tabular text-xs text-muted-foreground">
                       {formatPercent(Math.max(...Object.values(r.probabilities ?? { x: 0 })), 0)}
                     </span>
-                    <Badge variant={r.source === "ui" ? "brand" : "outline"} className="ml-auto">
+                    <Badge
+                      variant={r.source === "ui" ? "brand" : "outline"}
+                      className="ml-auto w-[72px] justify-center"
+                    >
                       {r.source}
                     </Badge>
-                    <span className="w-20 text-right text-xs text-muted-foreground">
+                    <span className="w-24 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground">
                       <TimeAgo value={r.created_at} />
                     </span>
                   </li>
@@ -497,7 +500,7 @@ export default function PlaygroundPage() {
         description="Send a request to any champion model, see class probabilities, and label the result — exactly what your services do through the API."
         actions={
           <Select value={name} onValueChange={(v) => setParams({ model: v }, { replace: true })}>
-            <SelectTrigger className="w-72" aria-label="Model">
+            <SelectTrigger className="w-full sm:w-72" aria-label="Model">
               <SelectValue placeholder="Choose a model" />
             </SelectTrigger>
             <SelectContent>
@@ -513,7 +516,7 @@ export default function PlaygroundPage() {
       {model.isError ? (
         <ErrorState error={model.error} onRetry={() => model.refetch()} />
       ) : !model.data ? (
-        <div className="grid gap-4 xl:grid-cols-[1fr_400px]">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
           <Skeleton className="h-[420px] rounded-xl" />
           <Skeleton className="h-[420px] rounded-xl" />
         </div>

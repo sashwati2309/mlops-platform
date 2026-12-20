@@ -135,7 +135,7 @@ export default function ComparePage() {
                     <TableHead>Metric</TableHead>
                     {data.map((v, i) => (
                       <TableHead key={v.version} className="text-right">
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="mr-[5.5rem] inline-flex items-center gap-1.5">
                           <span
                             aria-hidden
                             className="size-2 rounded-[3px]"
@@ -165,6 +165,7 @@ export default function ComparePage() {
                               >
                                 {formatMetric(m, val)}
                               </span>
+                              {i === 0 && <span aria-hidden className="ml-2 inline-block w-20" />}
                               {i > 0 && base && (
                                 <span className="ml-2 inline-block w-20 text-left">
                                   <MetricDelta

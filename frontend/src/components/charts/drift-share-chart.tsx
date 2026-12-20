@@ -29,7 +29,7 @@ export function DriftShareChart({
       <ResponsiveContainer>
         <AreaChart
           data={data}
-          margin={{ top: 8, right: 8, left: -8, bottom: 0 }}
+          margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
           onClick={(e) => {
             const idx =
               typeof e?.activeTooltipIndex === "number"
@@ -56,7 +56,7 @@ export function DriftShareChart({
           <YAxis
             domain={[0, 1]}
             tickFormatter={(v: number) => `${Math.round(v * 100)}%`}
-            width={48}
+            width={44}
             {...axisProps}
           />
           <Tooltip

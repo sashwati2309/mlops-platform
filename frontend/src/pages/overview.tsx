@@ -36,7 +36,7 @@ import { qk, useEvents, useOverview } from "@/lib/api/hooks";
 import type { Event, ModelSummary, PerformancePoint, TrafficPoint } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
 import { formatCompact, formatMs, formatNumber, formatPercent, metricLabel } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { cn, completeBuckets, pluralize } from "@/lib/utils";
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -61,8 +61,10 @@ function pctDelta(current: number, previous: number): StatDelta | undefined {
 }
 
 function splitDays(traffic: TrafficPoint[]) {
+  // The in-progress hour is already dropped, so the earlier window may be a little shorter;
+  // deltas therefore compare hourly means, not sums.
   const last = traffic.slice(-24);
-  const prev = traffic.length >= 48 ? traffic.slice(-48, -24) : [];
+  const prev = traffic.length > 24 ? traffic.slice(Math.max(0, traffic.length - 48), -24) : [];
   return { last, prev };
 }
 
@@ -134,7 +136,7 @@ function LoopStrip({
             when = null;
           } else if (stage.key === "monitor") {
             when = lastCheck;
-            detail = `${models.length} models checked every 6h`;
+            detail = `${pluralize(models.length, "model")} · every 6h`;
           } else if (ev) {
             detail = (
               <span className="line-clamp-1">{ev.model_name ? `${ev.model_name}` : ev.title}</span>
@@ -252,14 +254,16 @@ export default function OverviewPage() {
     return <ErrorState error={overview.error} onRetry={() => overview.refetch()} />;
 
   const data = overview.data;
-  const { last, prev } = splitDays(data?.traffic ?? []);
-  const sum = (pts: TrafficPoint[]) => pts.reduce((a, p) => a + p.count, 0);
+  const series = completeBuckets(data?.traffic ?? []);
+  const { last, prev } = splitDays(series);
+  const mean = (pts: TrafficPoint[]) =>
+    pts.length ? pts.reduce((a, p) => a + p.count, 0) / pts.length : 0;
   const perfSeries = perf.map((q) => q.data ?? []);
   const fleet = fleetAccuracy(perfSeries);
   const prevP95 = prev.length ? Math.max(...prev.map((p) => p.p95_latency_ms)) : 0;
   const k = data?.kpis;
   const loading = overview.isPending;
-  const traffic = range === "24" ? last : (data?.traffic ?? []);
+  const traffic = range === "24" ? last : series;
 
   return (
     <>
@@ -291,7 +295,7 @@ export default function OverviewPage() {
           label="Predictions · 24h"
           icon={Target}
           value={formatNumber(k?.predictions_24h)}
-          delta={pctDelta(sum(last), sum(prev))}
+          delta={pctDelta(mean(last), mean(prev))}
           spark={last.map((p) => p.count)}
           footnote={k ? `${formatNumber(k.labeled_24h)} labelled with ground truth` : undefined}
         />
@@ -328,32 +332,36 @@ export default function OverviewPage() {
           label="Drift alerts · 7d"
           icon={Radar}
           value={formatNumber(k?.drift_alerts_7d)}
-          spark={undefined}
-          footnote={
-            k ? (
-              <span className="flex flex-wrap gap-1.5">
-                {models.map((m) => (
-                  <Badge
-                    key={m.name}
-                    variant={
-                      m.drift_status === "healthy"
-                        ? "success"
-                        : m.drift_status === "warning"
-                          ? "warning"
-                          : m.drift_status === "drifting"
-                            ? "danger"
-                            : "neutral"
-                    }
-                    className="max-w-full"
+          footnote="Latest check per model"
+        >
+          {k && (
+            <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Drift status by model">
+              {models.map((m) => (
+                <li key={m.name}>
+                  <Link
+                    to={`/models/${m.name}/monitoring`}
+                    title={`${m.display_name}: ${m.drift_status}`}
                   >
-                    <span className="truncate">{m.name.split("-")[0]}</span>
-                  </Badge>
-                ))}
-                {k.jobs_running > 0 && <Badge variant="info">{k.jobs_running} job running</Badge>}
-              </span>
-            ) : undefined
-          }
-        />
+                    <Badge
+                      dot
+                      variant={
+                        m.drift_status === "healthy"
+                          ? "success"
+                          : m.drift_status === "warning"
+                            ? "warning"
+                            : m.drift_status === "drifting"
+                              ? "danger"
+                              : "neutral"
+                      }
+                    >
+                      {m.display_name.split(" ")[0]}
+                    </Badge>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </StatCard>
       </div>
 
       <div className="mt-4">

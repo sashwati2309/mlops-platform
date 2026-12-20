@@ -11,7 +11,7 @@ import {
 } from "recharts";
 import type { TrafficPoint } from "@/lib/api/types";
 import { formatCompact, formatDate, formatMs, formatNumber } from "@/lib/format";
-import { axisProps, ChartFrame, gridProps, makeTooltip } from "./chart-kit";
+import { axisProps, ChartFrame, gridProps, Legend, makeTooltip } from "./chart-kit";
 
 const tick = (ts: string) => formatDate(ts, "HH:mm");
 const title = (ts: unknown) => formatDate(String(ts), "EEE MMM d · HH:mm");
@@ -38,7 +38,7 @@ export function TrafficCharts({
             <AreaChart
               data={data}
               syncId={syncId}
-              margin={{ top: 4, right: 4, left: -12, bottom: 0 }}
+              margin={{ top: 4, right: 12, left: 0, bottom: 0 }}
             >
               <defs>
                 <linearGradient id={`req-fill-${syncId}`} x1="0" x2="0" y1="0" y2="1">
@@ -71,13 +71,21 @@ export function TrafficCharts({
         </ChartFrame>
       </div>
       <div>
-        <p className="mb-2 text-xs font-medium text-muted-foreground">Latency (ms)</p>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-muted-foreground">Latency (ms)</p>
+          <Legend
+            items={[
+              { label: "p95", color: "var(--chart-2)" },
+              { label: "Average", color: "var(--chart-3)", dashed: true },
+            ]}
+          />
+        </div>
         <ChartFrame height={Math.round(height * 0.6)} label="Average and p95 latency">
           <ResponsiveContainer>
             <LineChart
               data={data}
               syncId={syncId}
-              margin={{ top: 4, right: 4, left: -12, bottom: 0 }}
+              margin={{ top: 4, right: 12, left: 0, bottom: 0 }}
             >
               <CartesianGrid {...gridProps} />
               <XAxis dataKey="ts" tickFormatter={tick} minTickGap={40} {...axisProps} />

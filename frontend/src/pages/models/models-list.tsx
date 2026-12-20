@@ -9,6 +9,7 @@ import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
 import { TimeAgo } from "@/components/common/time-ago";
+import { Sparkline } from "@/components/charts/sparkline";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -37,7 +38,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/lib/api/client";
-import { useCreateModel, useModels } from "@/lib/api/hooks";
+import { useCreateModel, useModels, usePerformance } from "@/lib/api/hooks";
 import type { DriftStatus, ModelSummary } from "@/lib/api/types";
 import { STORAGE_KEYS } from "@/lib/constants";
 import { ALGORITHMS, BUILTIN_DATASETS, slugify } from "@/lib/domain";
@@ -247,6 +248,8 @@ function CreateModelForm({ onDone }: { onDone: () => void }) {
 }
 
 function ModelCard({ m }: { m: ModelSummary }) {
+  const perf = usePerformance(m.name, 14);
+  const accuracy = (perf.data ?? []).map((p) => p.accuracy).filter((v): v is number => v !== null);
   return (
     <Link
       to={`/models/${m.name}`}
@@ -296,6 +299,24 @@ function ModelCard({ m }: { m: ModelSummary }) {
               <dd className="tabular mt-0.5 font-medium">{formatCompact(m.predictions_24h)}</dd>
             </div>
           </dl>
+          <Sparkline
+            data={accuracy}
+            className="mt-4"
+            height={32}
+            color={
+              m.drift_status === "drifting"
+                ? "var(--danger)"
+                : m.drift_status === "warning"
+                  ? "var(--warning)"
+                  : "var(--chart-1)"
+            }
+          />
+          <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>Live accuracy · 14 days</span>
+            <span>
+              Checked <TimeAgo value={m.last_drift_check_at} />
+            </span>
+          </div>
         </div>
       </Card>
     </Link>
