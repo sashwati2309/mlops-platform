@@ -88,7 +88,7 @@
           "auth"
         ],
         "summary": "Log in with email and password",
-        "description": "Exchange credentials for a bearer token used by the web console.",
+        "description": "Exchange credentials for a bearer token used by the web console.\n\nRepeated failures for the same e-mail from the same address are throttled: after\n`LOGIN_MAX_ATTEMPTS` failures within `LOGIN_WINDOW_SECONDS` the endpoint answers\n`429 rate_limited` with a `Retry-After` header until the window has passed.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -133,6 +133,16 @@
           },
           "422": {
             "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; see the Retry-After header",
             "content": {
               "application/json": {
                 "schema": {

@@ -82,7 +82,9 @@ Wrong credentials return `401 invalid_credentials` (the same answer for unknown 
 cannot be enumerated); a disabled account returns `403 account_disabled`; an expired token returns
 `401 token_expired`, and a token issued before the user's password was changed returns
 `401 token_revoked`. The role is always read from the database, so a role change takes effect on
-the next request, and an API key always acts with its owner's current role.
+the next request, and an API key always acts with its owner's current role. Five failed logins
+for the same e-mail from the same address within five minutes lock that combination out with
+`429 rate_limited` and a `Retry-After` header (configurable, see the backend README).
 
 ```json
 {"error":{"code":"invalid_credentials","message":"Invalid email or password","details":{}}}
@@ -104,6 +106,7 @@ the next request, and an API key always acts with its owner's current role.
 | 404 | `not_found` |
 | 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |
 | 422 | `validation_error`, `schema_error`, `schema_mismatch`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset` |
+| 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
 | 503 | `registry_unavailable` (MLflow down) |
 
 A role error (viewer trying to promote):

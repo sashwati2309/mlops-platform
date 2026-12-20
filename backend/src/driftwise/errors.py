@@ -22,6 +22,7 @@ class DriftwiseError(Exception):
         code: str | None = None,
         details: dict[str, Any] | None = None,
         status_code: int | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -30,6 +31,7 @@ class DriftwiseError(Exception):
         if status_code is not None:
             self.status_code = status_code
         self.details: dict[str, Any] = details or {}
+        self.headers: dict[str, str] = dict(headers or {})
 
 
 class BadRequestError(DriftwiseError):
@@ -60,6 +62,21 @@ class ConflictError(DriftwiseError):
 class ValidationFailedError(DriftwiseError):
     status_code = 422
     code = "validation_error"
+
+
+class RateLimitedError(DriftwiseError):
+    """Too many attempts; ``Retry-After`` tells the client when to try again."""
+
+    status_code = 429
+    code = "rate_limited"
+
+    def __init__(self, message: str, *, retry_after: int, code: str | None = None) -> None:
+        super().__init__(
+            message,
+            code=code,
+            details={"retry_after": retry_after},
+            headers={"Retry-After": str(retry_after)},
+        )
 
 
 class ServiceUnavailableError(DriftwiseError):
