@@ -229,3 +229,26 @@ Predictions KPI shows no "vs previous 24 h" delta against the real API (the mock
 UI handles both. Backend access log: 70/70 requests 200 during the visual run.
 
 **Tests** — real-stack spec 2 passed (31 s). Servers stopped afterwards.
+
+---
+
+## Spec deviations
+
+- `FeatureDrift.reference_stats` / `current_stats` are typed `DriftStats | CategoricalStats` and
+  `histogram.labels?` was added, matching what the backend actually returns for the prediction
+  distribution (SPEC §7.8 doesn't spell out the categorical shape).
+- Demo tour is `docs/assets/demo.webp` (allowed alternative): the GIF of the same tour was 17 MB.
+- Mock-only `localStorage["driftwise.mock.jobSpeed"]` test hook (no effect outside mock/demo mode).
+
+## Known gaps / next
+
+- `settings-system-{dark,light}.png` show the "MinIO console" label. After `platform`'s
+  `object_store_console_url` rename lands, regenerate them:
+  `npm run screenshots -- -g settings-system` (then commit the two PNGs).
+- One `test:coverage` run showed a single failing unit test that didn't reproduce in six further
+  runs (3 × `test`, 3 × `test:coverage`); likely a timing-sensitive page test under CPU load (15 s
+  timeout). Worth watching in CI.
+- The `docs` workstream can embed `docs/assets/hero-dark.png`, `docs/assets/demo.webp` and any
+  `docs/assets/screenshots/*.png` (names listed in `docs/assets/README.md`).
+- Remaining minor visual observations: model-detail tabs scroll horizontally on 390 px phones; the
+  compare table's base column is narrower than the others.
