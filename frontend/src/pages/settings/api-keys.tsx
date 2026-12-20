@@ -207,7 +207,10 @@ export default function ApiKeysSettings() {
                     </TableRow>
                   ))
                 : keys.data.map((k) => (
-                    <TableRow key={k.id} className={k.revoked_at ? "opacity-60" : undefined}>
+                    <TableRow
+                      key={k.id}
+                      className={k.revoked_at ? "text-muted-foreground" : undefined}
+                    >
                       <TableCell className="font-medium">{k.name}</TableCell>
                       <TableCell>
                         <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">

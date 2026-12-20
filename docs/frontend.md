@@ -196,7 +196,7 @@ story stays coherent.
 | Component | `components/__tests__` | primitives, DataTable, charts, app shell, palette |
 | Page | `pages/__tests__` | full app at a route against MSW: login flow, promote, launch job, predict, API keys, policy… |
 | Accessibility | `pages/__tests__/a11y.test.tsx`, `styles/contrast.test.ts` | axe-core on every main page (colour contrast excluded in jsdom); token contrast ≥ 4.5:1 computed from the OKLCH values in both themes |
-| E2E | `e2e/` (Playwright) | `smoke.spec.ts` against the mock-mode dev server (desktop + mobile projects); opt-in `screenshots.spec.ts` captures every page in both themes |
+| E2E | `e2e/` (Playwright) | 10 specs (auth, navigation, models, jobs, playground, monitoring, datasets, settings, roles, axe a11y) against the mock-mode dev server; `@mobile` tests also run on a Pixel 7 project; opt-in `screenshots.spec.ts` (docs screenshots) — see `frontend/README.md` |
 
 `npm run test:coverage` enforces global thresholds (lines/statements 70 %, functions 65 %,
 branches 60 %).

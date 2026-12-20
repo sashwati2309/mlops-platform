@@ -1844,20 +1844,22 @@ export class MockDb {
   }
 
   /** Advance queued/running jobs according to wall-clock time. Called on every request. */
-  tick(now = Date.now()) {
+  tick(now = Date.now(), speed = mockJobSpeed()) {
     for (const job of this.jobs) {
       if (job.status !== "running") continue;
-      const elapsed = now - (job.startedMs ?? now);
+      const elapsed = (now - (job.startedMs ?? now)) * speed;
       job.progress = round(Math.min(0.99, elapsed / job.durationMs), 3);
       job.logs = renderLogs(job.plannedLogs, job.durationMs, job.progress);
-      if (elapsed >= job.durationMs) this.finishJob(job, (job.startedMs ?? now) + job.durationMs);
+      if (elapsed >= job.durationMs)
+        this.finishJob(job, (job.startedMs ?? now) + job.durationMs / speed);
     }
     const running = this.jobs.some((j) => j.status === "running");
     if (!running) {
-      const next = this.jobs.find((j) => j.status === "queued" && now - j.createdMs >= 1200);
+      const pickUp = 1200 / speed;
+      const next = this.jobs.find((j) => j.status === "queued" && now - j.createdMs >= pickUp);
       if (next) {
         next.status = "running";
-        next.startedMs = Math.max(now, next.createdMs + 1200);
+        next.startedMs = Math.max(now, next.createdMs + pickUp);
         next.started_at = iso(next.startedMs);
         next.logs = renderLogs(next.plannedLogs, next.durationMs, 0);
       }
@@ -2560,6 +2562,20 @@ export class MockDb {
       actor,
     });
     return m;
+  }
+}
+
+/**
+ * Wall-clock multiplier for mock jobs, read from `localStorage["driftwise.mock.jobSpeed"]` (1–100,
+ * default 1). End-to-end tests and the recorded demo tour set it so a 12-second training job — and
+ * the long-running seeded one ahead of it in the single-worker queue — finish quickly.
+ */
+export function mockJobSpeed(): number {
+  try {
+    const raw = Number(globalThis.localStorage?.getItem("driftwise.mock.jobSpeed"));
+    return Number.isFinite(raw) && raw >= 1 ? Math.min(raw, 100) : 1;
+  } catch {
+    return 1;
   }
 }
 

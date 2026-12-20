@@ -44,7 +44,7 @@ export function ErrorState({
         <p className="text-sm font-semibold">{heading}</p>
         <p className="text-[13px] text-muted-foreground">{errorMessage(error)}</p>
         {api && api.code && !api.isNetwork && (
-          <p className="font-mono text-[11px] text-muted-foreground/80">
+          <p className="font-mono text-[11px] text-muted-foreground">
             {api.status} · {api.code}
           </p>
         )}

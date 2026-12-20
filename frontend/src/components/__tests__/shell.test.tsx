@@ -25,7 +25,7 @@ describe("App shell", () => {
       "page",
     );
     expect(
-      await screen.findByRole("link", { name: "All systems operational" }),
+      await screen.findByRole("link", { name: /All systems operational/ }),
     ).toBeInTheDocument();
     expect(await screen.findByText("Demo workspace")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Account menu for Avery Chen/ }));
@@ -57,7 +57,7 @@ describe("App shell", () => {
     const { user } = renderApp("/");
     await screen.findByRole("navigation", { name: "Main" }, { timeout: 8000 });
     expect(document.documentElement).toHaveClass("dark");
-    await user.click(screen.getByRole("button", { name: "Open command palette" }));
+    await user.click(screen.getByRole("button", { name: /Search or jump to/ }));
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     await user.click(within(dialog).getByText(/Switch to light theme/));
     await waitFor(() => expect(document.documentElement).not.toHaveClass("dark"));
