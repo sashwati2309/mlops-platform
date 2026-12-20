@@ -105,7 +105,7 @@ for the same e-mail from the same address within five minutes lock that combinat
 | 403 | `forbidden` (role too low), `account_disabled` |
 | 404 | `not_found` |
 | 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |
-| 422 | `validation_error`, `schema_error`, `schema_mismatch`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset` |
+| 422 | `validation_error`, `schema_error`, `schema_mismatch`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
 | 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
 | 503 | `registry_unavailable` (MLflow down) |
@@ -617,6 +617,11 @@ need a valid target column):
 
 Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten. A model's
 reference data only changes through `POST /models/{name}/reference`.
+
+Upload limits: UTF-8 CSV text (a leading byte-order mark is fine) with a `.csv`, `.txt` or no
+extension (`422 unsupported_file_type` otherwise), no binary content (`422 invalid_csv`), at most
+1,000,000 rows (`422 too_many_rows`) and 500 columns, and `MAX_UPLOAD_MB` (`413` while
+streaming). Any directory part of the client's file name is discarded.
 
 ## 9. Policies
 
