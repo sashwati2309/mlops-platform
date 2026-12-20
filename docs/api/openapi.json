@@ -1955,10 +1955,16 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": "string",
-              "pattern": "^(api|ui)$",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(api|ui)$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "description": "Caller type for analytics",
-              "default": "",
               "title": "Source"
             },
             "description": "Caller type for analytics"
