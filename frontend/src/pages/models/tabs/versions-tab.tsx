@@ -287,8 +287,8 @@ export function VersionsTab({
                         )}
                       </p>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
+                    <div className="flex items-start gap-4">
+                      <div className="w-28 text-right">
                         <p className="tabular text-lg font-semibold">
                           {formatPercent(v.metrics.accuracy)}
                         </p>
@@ -304,12 +304,12 @@ export function VersionsTab({
                         </p>
                       </div>
                       <div
-                        className="flex flex-col items-end gap-1.5"
+                        className="flex w-28 flex-col items-start gap-1.5"
                         onClick={(e) => e.stopPropagation()}
                         onKeyDown={(e) => e.stopPropagation()}
                         role="presentation"
                       >
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <div className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
                           <Checkbox
                             id={`cmp-${v.version}`}
                             checked={selected.includes(v.version)}
@@ -318,7 +318,14 @@ export function VersionsTab({
                           />
                           <label htmlFor={`cmp-${v.version}`}>Compare</label>
                         </div>
-                        {actions(v)}
+                        {isChamp ? (
+                          <span className="inline-flex h-7 items-center gap-1.5 px-2 text-xs text-success">
+                            <span className="size-1.5 rounded-full bg-success" aria-hidden />
+                            Serving
+                          </span>
+                        ) : (
+                          actions(v)
+                        )}
                       </div>
                     </div>
                   </div>

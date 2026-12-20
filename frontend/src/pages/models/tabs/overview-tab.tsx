@@ -23,7 +23,10 @@ import {
   humanizeAlgorithm,
   metricLabel,
 } from "@/lib/format";
-import { Activity, BarChart3 } from "lucide-react";
+import { Activity, ArrowRight, BarChart3 } from "lucide-react";
+import { Link } from "react-router";
+import { TimeAgo } from "@/components/common/time-ago";
+import { completeBuckets, niceScale } from "@/lib/utils";
 
 const METRICS = [
   "accuracy",
@@ -44,7 +47,8 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
     n: (traffic.data ?? []).reduce((a, p) => a + (p.class_counts[c] ?? 0), 0),
   }));
   const total = classTotals.reduce((a, x) => a + x.n, 0);
-  const stacked = (traffic.data ?? []).map((p) => ({ ts: p.ts, ...p.class_counts }));
+  const series = completeBuckets(traffic.data ?? []);
+  const stacked = series.map((p) => ({ ts: p.ts, ...p.class_counts }));
 
   return (
     <div className="space-y-4">
@@ -72,6 +76,19 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
                   </div>
                 ))}
               </dl>
+            ) : null}
+            {champ ? (
+              <div className="mt-4 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                <span>
+                  Promoted <TimeAgo value={champ.promoted_at} />
+                </span>
+                <Link
+                  to={`/models/${model.name}/versions/${champ.version}`}
+                  className="inline-flex items-center gap-1 font-medium text-brand hover:underline"
+                >
+                  Version details <ArrowRight className="size-3.5" aria-hidden />
+                </Link>
+              </div>
             ) : (
               <EmptyState
                 compact
@@ -127,7 +144,7 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
             {traffic.isPending ? (
               <Skeleton className="h-[300px]" />
             ) : traffic.data?.length ? (
-              <TrafficCharts data={traffic.data} syncId={`m-${model.name}`} height={170} />
+              <TrafficCharts data={series} syncId={`m-${model.name}`} height={170} />
             ) : (
               <EmptyState compact title="No traffic" />
             )}
@@ -177,7 +194,7 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
                   <ResponsiveContainer>
                     <BarChart
                       data={stacked}
-                      margin={{ top: 0, right: 0, left: -28, bottom: 0 }}
+                      margin={{ top: 0, right: 12, left: 0, bottom: 0 }}
                       barCategoryGap={2}
                     >
                       <CartesianGrid {...gridProps} />
@@ -187,7 +204,20 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
                         minTickGap={36}
                         {...axisProps}
                       />
-                      <YAxis {...axisProps} width={44} />
+                      <YAxis
+                        {...axisProps}
+                        {...niceScale(
+                          [
+                            0,
+                            ...series.map((p) =>
+                              Object.values(p.class_counts).reduce((a, b) => a + b, 0),
+                            ),
+                          ],
+                          3,
+                        )}
+                        interval={0}
+                        width={44}
+                      />
                       <Tooltip
                         cursor={{ fill: "var(--accent)" }}
                         content={makeTooltip({

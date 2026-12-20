@@ -15,7 +15,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useDriftReport, useDriftReports, useDriftTimeline } from "@/lib/api/hooks";
 import type { DriftReportSummary, ModelDetail } from "@/lib/api/types";
-import { formatDate, formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import {
+  formatDate,
+  formatDateTime,
+  formatNumber,
+  formatPercent,
+  formatWindow,
+} from "@/lib/format";
 
 export function MonitoringTab({
   model,
@@ -58,9 +64,7 @@ export function MonitoringTab({
       id: "window",
       header: "Window",
       cell: (r) => (
-        <span className="text-muted-foreground">
-          {formatDate(r.window_start, "MMM d HH:mm")} → {formatDate(r.window_end, "HH:mm")}
-        </span>
+        <span className="text-muted-foreground">{formatWindow(r.window_start, r.window_end)}</span>
       ),
     },
     { id: "rows", header: "Rows", align: "right", cell: (r) => formatNumber(r.n_current) },

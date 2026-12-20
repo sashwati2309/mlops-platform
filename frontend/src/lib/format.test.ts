@@ -3,6 +3,7 @@ import {
   formatBytes,
   formatCompact,
   formatDate,
+  formatWindow,
   formatDayHeading,
   formatDeltaPp,
   formatDuration,
@@ -77,6 +78,11 @@ describe("date formatting", () => {
 
   it("formats absolute dates and day headings", () => {
     expect(formatDate("2026-12-20T14:30:00Z", "yyyy-MM-dd")).toBe("2026-12-20");
+    const sameDay = formatWindow("2026-12-20T06:00:00", "2026-12-20T12:00:00");
+    expect(sameDay).toBe("Dec 20 06:00 → 12:00");
+    expect(formatWindow("2026-12-19T18:00:00", "2026-12-20T18:00:00", true)).toBe(
+      "Dec 19, 2026 18:00 → Dec 20, 2026 18:00",
+    );
     expect(formatDayHeading(new Date().toISOString())).toBe("Today");
     expect(formatDayHeading(new Date(Date.now() - 86400_000).toISOString())).toBe("Yesterday");
     expect(formatDayHeading("2020-03-02T12:00:00Z")).toMatch(/Monday, Mar 2/);

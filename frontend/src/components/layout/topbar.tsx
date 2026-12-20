@@ -1,5 +1,6 @@
 import { Menu, Search } from "lucide-react";
-import { useMatches, type UIMatch } from "react-router";
+import { Link, useMatches, type UIMatch } from "react-router";
+import { Logo } from "@/components/common/logo";
 import { Breadcrumbs, type Crumb } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -35,6 +36,13 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
       >
         <Menu />
       </Button>
+      <Link
+        to="/"
+        aria-label="Driftwise home"
+        className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+      >
+        <Logo />
+      </Link>
       <Breadcrumbs items={crumbs} className="hidden flex-1 sm:block" />
       <div className="flex-1 sm:hidden" />
       <button

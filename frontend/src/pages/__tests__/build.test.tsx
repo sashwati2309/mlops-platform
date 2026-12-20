@@ -8,7 +8,7 @@ describe("Experiments", () => {
     const { user } = renderApp("/experiments");
     await findHeading("Experiments");
     expect(await screen.findByText("rf-sweep-d6-n200")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /driftwise\/wine-cultivar-classifier/ }));
+    await user.click(screen.getByRole("button", { name: /^wine-cultivar-classifier/ }));
     await waitFor(() => expect(screen.queryByText("rf-sweep-d6-n200")).not.toBeInTheDocument());
     expect(screen.getByText("wine-cultivar-classifier-v2")).toBeInTheDocument();
   });

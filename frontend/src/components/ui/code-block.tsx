@@ -41,11 +41,14 @@ export function CodeBlock({
   language,
   className,
   title,
+  wrap,
 }: {
   code: string;
   language?: string;
   className?: string;
   title?: string;
+  /** Wrap long lines instead of scrolling horizontally (narrow cards). */
+  wrap?: boolean;
 }) {
   return (
     <div
@@ -73,7 +76,12 @@ export function CodeBlock({
           className="absolute top-2 right-2 text-zinc-400 hover:bg-white/10 hover:text-zinc-100"
         />
       )}
-      <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed">
+      <pre
+        className={cn(
+          "overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed",
+          wrap && "break-all whitespace-pre-wrap",
+        )}
+      >
         <code>{code}</code>
       </pre>
     </div>

@@ -1,4 +1,5 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { niceScale } from "@/lib/utils";
 import { axisProps, ChartFrame, gridProps, makeTooltip } from "./chart-kit";
 
 function fmtEdge(v: number): string {
@@ -38,7 +39,7 @@ export function HistogramOverlay({
           data={data}
           barGap={1}
           barCategoryGap="18%"
-          margin={{ top: 4, right: 0, left: -24, bottom: 0 }}
+          margin={{ top: 4, right: 12, left: 0, bottom: 0 }}
         >
           <CartesianGrid {...gridProps} />
           <XAxis
@@ -49,10 +50,12 @@ export function HistogramOverlay({
             tick={{ ...axisProps.tick, fontSize: 10 }}
           />
           <YAxis
+            {...niceScale([0, ...reference, ...current], 4)}
+            interval={0}
             tickFormatter={(v: number) => `${Math.round(v * 100)}%`}
             {...axisProps}
             tick={{ ...axisProps.tick, fontSize: 10 }}
-            width={52}
+            width={44}
           />
           <Tooltip
             cursor={{ fill: "var(--accent)", opacity: 0.6 }}

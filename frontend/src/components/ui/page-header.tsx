@@ -26,7 +26,7 @@ export function PageHeader({
         {eyebrow && <div className="text-xs font-medium text-muted-foreground">{eyebrow}</div>}
         <h1 className="text-xl font-semibold tracking-tight text-balance md:text-2xl">{title}</h1>
         {description && (
-          <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground md:text-sm">
+          <p className="max-w-2xl text-[13px] leading-relaxed text-pretty text-muted-foreground md:text-sm">
             {description}
           </p>
         )}
