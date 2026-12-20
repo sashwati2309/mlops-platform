@@ -26,7 +26,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from driftwise.db.base import utcnow
 from driftwise.db.models import Dataset, Event, Job, MLModel, Policy
@@ -345,6 +345,9 @@ def _seed_model(
         policy = session.scalar(select(Policy).where(Policy.model_name == spec.name))
         if policy is not None:
             policy.updated_at = created_at + timedelta(minutes=5)
+            # Paused while the back-dated history is written (resumed by seed_demo): with no
+            # drift_check jobs yet, the worker's scheduler would queue a real, empty check.
+            policy.enabled = False
         session.commit()
 
         reference = dataset_service.load_reference(ctx, session, model)
@@ -517,6 +520,17 @@ def _sample_upload(ctx: AppContext, model_name: str) -> None:
         )
 
 
+def _resume_schedule(ctx: AppContext, spec: DemoModel) -> None:
+    """Re-enable a seeded model's policy, keeping its back-dated ``updated_at``."""
+    with ctx.db.session() as session:
+        session.execute(
+            update(Policy)
+            .where(Policy.model_name == spec.name)
+            .values(enabled=bool(spec.policy.get("enabled", True)), updated_at=Policy.updated_at)
+        )
+        session.commit()
+
+
 def seed_demo(
     ctx: AppContext,
     *,
@@ -541,7 +555,10 @@ def seed_demo(
             summary["skipped"].append(spec.name)
             continue
         say(f"seeding {spec.name} ({HISTORY_DAYS} days of history)…")
-        stats = _seed_model(ctx, spec, now=now, log=say, seed=1000 + index)
+        try:
+            stats = _seed_model(ctx, spec, now=now, log=say, seed=1000 + index)
+        finally:
+            _resume_schedule(ctx, spec)
         _sample_upload(ctx, spec.name)
         summary["models"].append(stats)
         if progress is not None:
