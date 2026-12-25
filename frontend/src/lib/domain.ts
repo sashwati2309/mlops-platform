@@ -92,3 +92,11 @@ export function autopilotStatus(
     detail: `${of(retrain)} retrain on drift; ${full} of them also promote automatically.`,
   };
 }
+
+/**
+ * A version's `reason` for display: the API prefixes reasons of automatic promotions with
+ * "auto: " (the gate's message follows); people see the message alone.
+ */
+export function displayReason(reason: string | null | undefined): string | null {
+  return reason ? reason.replace(/^auto:\s*/, "") : null;
+}

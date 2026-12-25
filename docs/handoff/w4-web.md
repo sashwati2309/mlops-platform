@@ -90,3 +90,51 @@ coordinator-approved API additions in `W4_CONTRACT.md`, which `w4-backend` imple
   to `next`; assertion fixed, spec re-run 5/5, full suite re-run green.)
 
 **Docs** — `docs/frontend.md` (§4 passwords), `frontend/README.md` (e2e table).
+
+---
+
+## 3 · R-09 (UI) / R-37 / R-26 — guardrails, the gate's own verdict, honest mock events
+
+**What**
+- Types: `PromotionReason` adds `guardrail_failed`; `PromotionDecision.guardrails?:
+  GuardrailCheck[]` (`{metric, candidate, champion, tolerance, passed}`, contract §7);
+  `Policy.guardrail_metrics?: string[]`, `guardrail_tolerance?: number` (**assumed names** — see
+  "Contract assumptions" below).
+- `components/models/gate-decision.tsx` (new, shared): reason-code copy map, `GateDecisionCard`
+  (headline, gate message, candidate vs champion — the champion labelled "re-scored on this
+  candidate's hold-out" — change, outcome) and `GuardrailTable` (metric, candidate, champion,
+  direction-aware change, allowed regression "≤ 0.050 higher" / "≤ 1.0 pp lower", Passed/Failed).
+  Job detail uses it (replacing its private card).
+- Version page (R-37): the gate verdict comes from the training job's `result.decision`
+  (`useJobs({model, status: "succeeded", limit: 200})` — no comma-separated filters, which contract
+  §9's enum validation might reject) with a link to the job; a separate **Promotion** card shows
+  who promoted it and when, "after passing the gate" for automatic promotions, and "Reason
+  given: …" for a manual reason. The API's `auto: ` prefix is stripped for display
+  (`displayReason()`, also in the versions timeline and challenger banner).
+- Policy tab: guardrail metrics (checkboxes, primary metric excluded) + "Allowed regression" slider,
+  rendered only when the policy has `guardrail_metrics`; absent fields are never sent.
+- Mocks: `decisionFor()` implements guardrails (default `log_loss` + `roc_auc_ovr`, tolerance
+  0.05) for seeded and runtime training, with guardrail lines in the train log; iris v5 is now the
+  R-09 scenario (accuracy beats v4 by +0.7 pp, log loss 0.413 vs ≈0.08 → `guardrail_failed`);
+  rejected/auto-promoted versions get the gate's message as `reason` (auto ones prefixed `auto: `,
+  like the API). R-26: removed the `drift.detected`/info "Feature drift below threshold" event
+  (the backend emits nothing there) and the second "vN awaiting review" `model.trained` event (the
+  single `model.trained` message now says it awaits review); static reasons that duplicated the
+  gate were removed from the story.
+
+**Tests / dry run**
+- New `components/__tests__/gate-decision.test.tsx` (tolerance formatting, unknown reason code,
+  card without/with guardrails); `db.test.ts` (iris v5 guardrail verdict + log line, `auto:` vs
+  manual reasons, event semantics: every `drift.detected` is a warning, no "below threshold" /
+  "awaiting review" titles, one `model.trained` per version); version page tests (gate card +
+  "re-scored" label on v4, failed guardrail table on v5, manual reason kept apart on
+  breast-cancer v2); policy guardrail edit + save, hidden when absent; job detail shows the
+  guardrail table.
+- e2e `models.spec.ts`: version detail asserts the gate card; new guardrail rejection test (version
+  page → job link → same verdict and FAIL log line).
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 24 files,
+  **222 passed** (statements 89.24 %, branches 80.60 %, functions 84.47 %, lines 90.86 %) ·
+  `build` / `build:demo` OK · Playwright **83 passed, 0 failed** (50 skipped).
+
+**Docs** — `docs/frontend.md` (Promotion gate decisions; mock event semantics),
+`frontend/README.md` (story, e2e table).

@@ -19,6 +19,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ModelDetail, ModelVersion } from "@/lib/api/types";
+import { displayReason } from "@/lib/domain";
 import {
   formatDateTime,
   formatNumber,
@@ -260,7 +261,7 @@ export function VersionsTab({
                       </div>
                       {v.reason && (
                         <p className="text-[13px] leading-relaxed text-muted-foreground">
-                          {v.reason}
+                          {displayReason(v.reason)}
                         </p>
                       )}
                       <p className="text-xs text-muted-foreground">

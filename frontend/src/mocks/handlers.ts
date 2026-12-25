@@ -991,10 +991,19 @@ export const handlers = [
       if (body.drift_share_threshold <= 0 || body.drift_share_threshold > 1)
         errs.drift_share_threshold = "Must be in (0, 1].";
       if (body.psi_threshold <= 0) errs.psi_threshold = "Must be positive.";
+      if (
+        body.guardrail_tolerance !== undefined &&
+        (body.guardrail_tolerance < 0 || body.guardrail_tolerance > 1)
+      )
+        errs.guardrail_tolerance = "Must be between 0 and 1.";
       if (Object.keys(errs).length)
         return error(422, "validation_error", "Policy is invalid.", { fields: errs });
       const changed = Object.entries(body)
-        .filter(([k, v]) => (m.policy as unknown as Record<string, unknown>)[k] !== v)
+        .filter(
+          ([k, v]) =>
+            JSON.stringify((m.policy as unknown as Record<string, unknown>)[k]) !==
+            JSON.stringify(v),
+        )
         .map(([k]) => k);
       m.policy = {
         ...m.policy,
