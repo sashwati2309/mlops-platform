@@ -213,3 +213,22 @@ The aggregation tests also run against Postgres (see the final verification entr
 Full run: ruff/format/mypy clean; `pytest --cov` → 623 passed, 2 skipped, 97 %.
 **Docs:** `docs/api.md` §5 (traffic notes), §10 (KPI window), OpenAPI regenerated (nullable
 latencies, descriptions).
+
+### R-23, R-24, contract item 4 — `reference.changed`, `DELETE /datasets/{id}`, `max_upload_mb`  (2026-12-25)
+**What:**
+- `set_reference` emits **`reference.changed`** (severity `info`, payload
+  `{dataset_id, previous_dataset_id}`) instead of `dataset.uploaded`; setting the current
+  reference again is a no-op without an event. SPEC §7.10 lists the new event types.
+- **`DELETE /api/v1/datasets/{id}`** (admin, W4 contract item 8) → 204: deletes the row and its
+  file (only ever inside `DATA_DIR`, after the commit) and emits `dataset.deleted`
+  (`payload {dataset_id, kind}`). A model's current reference → `409 dataset_in_use`
+  (`details.models`).
+- `GET /system/info` adds **`max_upload_mb`** (W4 contract item 4).
+**Why:** review R-23 (audits could not tell an upload from a reference switch), R-24 (junk
+uploads and their files accumulated forever), contract item 4 (client-side size checks).
+**Tests:** written first: `test_delete_dataset` (editor 403, admin 204, file gone, 404 after,
+event payload, reference → 409 with the model listed), `test_reference_change_has_its_own_event`
+(payload, idempotent), `test_system_info_reports_the_upload_limit`; the RBAC matrices list the
+new route.
+Full run: ruff/format/mypy clean; `pytest --cov` → 627 passed, 2 skipped, 97 %.
+**Docs:** `docs/api.md` §2/§3/§8/§10, `docs/design/SPEC.md` §7.10, OpenAPI regenerated.

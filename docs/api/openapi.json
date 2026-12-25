@@ -3833,6 +3833,88 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Delete a dataset",
+        "description": "Remove a dataset and its file from `DATA_DIR` (admin).\n\nA dataset that is a model's current reference cannot be deleted (`409 dataset_in_use`, with\nthe models in `details.models`); set another reference first. Emits `dataset.deleted`.",
+        "operationId": "delete_dataset_api_v1_datasets__dataset_id__delete",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -7323,6 +7405,14 @@
           "object_store_console_url": {
             "type": "string",
             "title": "Object Store Console Url"
+          },
+          "max_upload_mb": {
+            "type": "number",
+            "title": "Max Upload Mb",
+            "description": "Largest dataset upload accepted (`MAX_UPLOAD_MB`), for client-side checks.",
+            "examples": [
+              50
+            ]
           }
         },
         "type": "object",
@@ -7332,7 +7422,8 @@
           "environment",
           "demo_mode",
           "mlflow_ui_url",
-          "object_store_console_url"
+          "object_store_console_url",
+          "max_upload_mb"
         ],
         "title": "SystemInfo"
       },

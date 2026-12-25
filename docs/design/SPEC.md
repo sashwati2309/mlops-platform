@@ -526,7 +526,10 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 
 Event types: `model.created`, `model.trained`, `model.promoted`, `model.rejected`, `model.rolled_back`,
 `drift.detected`, `drift.cleared`, `retrain.triggered`, `job.failed`, `dataset.uploaded`,
-`policy.updated`, `api_key.created`, `api_key.revoked`, `user.created`.
+`dataset.deleted`, `reference.changed`, `policy.updated`, `api_key.created`, `api_key.revoked`,
+`user.created`, `user.password_changed` (the last four lifecycle types added in wave 4, see §11).
+`reference.changed` (severity `info`, payload `{dataset_id, previous_dataset_id}`) is emitted when
+a model's reference dataset changes; it used to be logged as `dataset.uploaded`.
 
 ---
 

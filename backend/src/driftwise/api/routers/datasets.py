@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 
-from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer
+from driftwise.api.deps import Admin, CtxDep, Editor, SessionDep, Viewer
 from driftwise.api.schemas.common import error_responses
 from driftwise.api.schemas.datasets import Dataset, DatasetDetail
 from driftwise.services import datasets as dataset_service
@@ -80,3 +80,18 @@ def get_dataset(dataset_id: int, _: Viewer, ctx: CtxDep, session: SessionDep) ->
             "preview": preview,
         }
     )
+
+
+@router.delete(
+    "/{dataset_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a dataset",
+    responses=error_responses(401, 403, 404, 409),
+)
+def delete_dataset(dataset_id: int, principal: Admin, ctx: CtxDep, session: SessionDep) -> None:
+    """Remove a dataset and its file from `DATA_DIR` (admin).
+
+    A dataset that is a model's current reference cannot be deleted (`409 dataset_in_use`, with
+    the models in `details.models`); set another reference first. Emits `dataset.deleted`.
+    """
+    dataset_service.delete_dataset(ctx, session, dataset_id, actor=principal.email)
