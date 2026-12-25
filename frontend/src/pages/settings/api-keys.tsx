@@ -144,7 +144,7 @@ function CreateKeyBody({ onDone }: { onDone: () => void }) {
 
 export default function ApiKeysSettings() {
   const { can, user } = useAuth();
-  const keys = useApiKeys();
+  const keys = useApiKeys(can("api_keys"));
   const revoke = useRevokeApiKey();
   const [createOpen, setCreateOpen] = useState(false);
   const [toRevoke, setToRevoke] = useState<ApiKey | null>(null);

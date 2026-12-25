@@ -99,6 +99,15 @@ Use `toastError(err, { title })` (`lib/notify.ts`) for toasts: it uses the map, 
 and gives each error object one toast, so the global handler and a caller's own `catch` don't stack
 two. Form and inline errors use `errorMessage(err)`; `ErrorState` shows the title and message.
 
+
+Error states lead somewhere: `ErrorState` adds a primary "Back to …" link on detail pages,
+derived from the path (`backLinkFor()`: model → all models, version → versions, job → all jobs,
+report → monitoring, dataset → datasets, run → experiments); tabs pass `back={null}`. Viewers
+never trigger requests they can't make (the API-keys list isn't fetched for them), and the
+playground says inline why Predict is disabled. The root routes have a `hydrateFallbackElement`,
+and selects start controlled; `e2e/console.spec.ts` fails on any console error or warning on
+every route (admin and viewer), with an explicit allow-list for tooling noise.
+
 ## 4. Auth and roles
 
 1. `POST /auth/login` → token stored in `localStorage` (`driftwise.token`) → `GET /auth/me` cached

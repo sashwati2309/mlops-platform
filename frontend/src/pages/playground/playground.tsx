@@ -34,6 +34,7 @@ import {
   usePredict,
   usePredictions,
 } from "@/lib/api/hooks";
+import { useAuth } from "@/lib/auth";
 import type { DatasetProfile, FeatureSchema, ModelDetail, PredictResponse } from "@/lib/api/types";
 import { formatMs, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -197,6 +198,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
   const [edited, setEdited] = useState<Values>({});
   const values: Values = { ...medians, ...edited };
   const predict = usePredict(model.name);
+  const { can } = useAuth();
   const recent = usePredictions(model.name, { limit: 8 }, { refetchInterval: 5000 });
   const [result, setResult] = useState<PredictResponse | null>(null);
   const [lang, setLang] = useState("curl");
@@ -346,8 +348,12 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
             )}
           </CardContent>
           <div className="flex items-center gap-3 border-t border-border px-5 py-3">
-            <p className="text-xs text-muted-foreground">
-              Served by the current champion{model.champion ? ` (v${model.champion.version})` : ""}.
+            <p className="text-xs text-muted-foreground" id="predict-note">
+              {!can("predict")
+                ? "Viewers can explore inputs and code; sending predictions needs the Editor role."
+                : model.champion
+                  ? `Served by the current champion (v${model.champion.version}).`
+                  : "No champion yet — train and promote a version to serve predictions."}
             </p>
             <PermissionGate capability="predict">
               <Button
@@ -357,6 +363,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
                 onClick={() => run()}
                 loading={predict.isPending}
                 disabled={!model.champion}
+                aria-describedby="predict-note"
               >
                 <Zap /> Predict
               </Button>
@@ -495,7 +502,8 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
 export default function PlaygroundPage() {
   const [params, setParams] = useSearchParams();
   const models = useModels();
-  const name = params.get("model") ?? models.data?.[0]?.name;
+  // "" (not undefined) until the models load, so the Select is controlled from the first render.
+  const name = params.get("model") ?? models.data?.[0]?.name ?? "";
   const model = useModel(name);
 
   return (

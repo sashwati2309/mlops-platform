@@ -324,3 +324,19 @@ describe("data display", () => {
     expect(screen.getByText("0.5")).toBeInTheDocument();
   });
 });
+
+describe("ErrorState back links", () => {
+  it("maps detail pages to their parent list", async () => {
+    const { backLinkFor } = await import("@/components/common/states");
+    expect(backLinkFor("/models/iris")).toEqual({ to: "/models", label: "Back to models" });
+    expect(backLinkFor("/models/iris/policy")).toEqual({ to: "/models", label: "Back to models" });
+    expect(backLinkFor("/models/iris/versions/9")?.to).toBe("/models/iris/versions");
+    expect(backLinkFor("/models/iris/compare")?.label).toBe("Back to model");
+    expect(backLinkFor("/jobs/4")?.label).toBe("All jobs");
+    expect(backLinkFor("/monitoring/reports/2")?.to).toBe("/monitoring");
+    expect(backLinkFor("/datasets/3")?.to).toBe("/datasets");
+    expect(backLinkFor("/runs/abc")?.to).toBe("/experiments");
+    expect(backLinkFor("/jobs")).toBeNull();
+    expect(backLinkFor("/settings/users")).toBeNull();
+  });
+});

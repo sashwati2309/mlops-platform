@@ -67,6 +67,7 @@ export default function ModelDetailPage() {
       <ErrorState
         error={new Error(`There is no "${tabParam}" tab on a model page.`)}
         title="Page not found"
+        back={{ to: `/models/${encodeURIComponent(name)}`, label: "Back to model" }}
       />
     );
   }

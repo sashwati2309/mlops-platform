@@ -40,7 +40,7 @@ export function MonitoringTab({
   const policy = model.policy;
 
   if (timeline.isError)
-    return <ErrorState error={timeline.error} onRetry={() => timeline.refetch()} />;
+    return <ErrorState error={timeline.error} onRetry={() => timeline.refetch()} back={null} />;
 
   const points = timeline.data ?? [];
   const features = model.schema.features.map((f) => f.name);

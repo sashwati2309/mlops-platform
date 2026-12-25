@@ -59,9 +59,17 @@ test.describe("navigation", () => {
     await expect(pageHeading(page, "Overview")).toBeVisible();
   });
 
-  test("unknown model shows a not-found state", async ({ page }) => {
+  test("unknown model shows a not-found state with a way back", async ({ page }) => {
     await page.goto("/models/no-such-model");
     await expect(page.getByText(/not found/i).first()).toBeVisible();
+    await page.getByRole("link", { name: /Back to models/ }).click();
+    await expect(pageHeading(page, "Models")).toBeVisible();
+  });
+
+  test("unknown job leads back to all jobs", async ({ page }) => {
+    await page.goto("/jobs/99999");
+    await page.getByRole("link", { name: /All jobs/ }).click();
+    await expect(pageHeading(page, "Jobs")).toBeVisible();
   });
 
   test("theme choice persists across reloads", async ({ page }) => {

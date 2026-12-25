@@ -171,7 +171,7 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
         />
       </div>
       {q.isError ? (
-        <ErrorState error={q.error} onRetry={() => q.refetch()} />
+        <ErrorState error={q.error} onRetry={() => q.refetch()} back={null} />
       ) : (
         <>
           <TableContainer>

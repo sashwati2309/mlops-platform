@@ -25,6 +25,7 @@ test.describe("role-based access (viewer)", () => {
       "aria-disabled",
       "true",
     );
+    await expect(page.getByText(/sending predictions needs the Editor role/)).toBeVisible();
     await page.goto("/settings/api-keys");
     await expect(page.getByText("API keys need the Editor role")).toBeVisible();
     await expect(page.getByRole("button", { name: "Create key" })).toHaveCount(0);
