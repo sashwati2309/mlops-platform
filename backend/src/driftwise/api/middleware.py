@@ -179,10 +179,11 @@ def _too_large_message(limit: int) -> str:
 #: JSON API responses never need to load anything or be framed.
 API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 #: Swagger UI and ReDoc load their bundles from jsDelivr and render inline styles.
+#: The docs pages (``api/docs.py``) load pinned, integrity-checked assets from jsDelivr only.
 DOCS_CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
-    "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "font-src 'self' data:; img-src 'self' data: https:; "
     "worker-src 'self' blob:; frame-ancestors 'none'"
 )
 DOCS_PATHS = ("/api/docs", "/api/redoc", "/docs/oauth2-redirect")

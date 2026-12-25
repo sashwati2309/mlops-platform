@@ -260,3 +260,26 @@ prediction and now), no check queued 5 min after seeding, iris due after 61 min,
 drift check right after seeding reports drift and queues a retrain.
 Full run: ruff/format/mypy clean; `pytest --cov` → 628 passed, 2 skipped, 97 %.
 **Docs:** `backend/README.md` (demo timeline and scheduler behaviour).
+
+### R-33, R-36 — Pinned, integrity-checked API docs assets; rollback toggling documented  (2026-12-25)
+**What:**
+- `api/docs.py` serves `/api/docs`, `/docs/oauth2-redirect` and `/api/redoc` itself (FastAPI's
+  `docs_url`/`redoc_url` are off): `swagger-ui-dist@5.36.0` (bundle + CSS) and
+  `redoc@2.5.4` from jsDelivr, each with a SHA-384 `integrity` attribute,
+  `crossorigin="anonymous"` and `referrerpolicy="no-referrer"`. Hashes were computed from the
+  npm package files (`npm pack`, `openssl dgst -sha384`); jsDelivr serves npm files unmodified.
+  ReDoc no longer loads Google Fonts (no SRI possible), so the docs CSP drops
+  `fonts.googleapis.com`/`fonts.gstatic.com`.
+- R-36: `docs/api.md` §4 explains that rollback swaps champion and `previous` (v3 → v2 → v3) and
+  how to go further back (`{"version": n}`), plus the alias-derived status from R-03.
+**Why:** review R-33 (unpinned `swagger-ui-dist@5` without SRI) and R-36.
+**Tests:** `test_docs_pages_pin_their_assets_with_integrity` (every external asset of both pages
+is the pinned URL with an exact version, its hash and `crossorigin`; the OAuth2 redirect page
+works); the existing docs/CSP/public-route tests still pass.
+**Caveats:** the hashes could not be cross-checked against jsDelivr itself from this sandbox (the
+proxy refuses `cdn.jsdelivr.net`); they match the files of the published npm packages. The docs
+pages still need internet access (self-hosting the ~2 MB of assets was judged not worth the repo
+weight).
+Full run (tree including this commit and the lock files of the next): ruff/format/mypy clean
+(80 files); `pytest --cov` → 629 passed, 2 skipped, 97 %.
+**Docs:** `docs/api.md` §4, `backend/README.md` (security notes: how to bump a version and hash).
