@@ -90,3 +90,19 @@ floors (`backend/pyproject.toml`, hardening P6-01g). Link check → 0 broken.
 **Next / caveats:** wave-3 fixes (fix-platform, fix-web) should add their user-visible changes
 under `[1.0.0]` (e.g. `/metrics` no longer proxied by the web container, new upload error toasts)
 when they land.
+
+### FD-04 — Consolidated `docs/HANDOFF.md`  (2026-12-25)
+**What:** Appended one consolidated entry per wave-1/wave-2 workstream (core, api, web, infra,
+platform, e2e, docs, hardening) in the log's template (what / why / tests / docs / caveats), each
+linking its detailed `docs/handoff/<name>.md`, plus an entry for the wave-2 integration
+(`duet/04-platform`, `duet/05-docs-demo`, integrated numbers) and one for wave 3 in progress
+(fix-platform, fix-web, fix-docs, review, commercial — planned scope).
+**Why:** The coordinator's log only had the Phase 0 entry; the detailed logs lived in eight
+separate files.
+**Tests / dry run:** every number copied from the corresponding handoff file's final entry;
+branch composition checked with `git log polish/04-platform..duet/04-platform` (7 commits) and
+`git log duet/04-platform..duet/05-docs-demo` (23 commits); link check → 405 links, 0 broken
+(anchors `core.md#spec-deviations`, `hardening.md#spec-deviations` resolved).
+**Docs updated:** `docs/HANDOFF.md`.
+**Next / caveats:** `docs/RESUME.md` exists only on `wip/resume` (not part of the product
+branches), so `HANDOFF.md` does not link it.
