@@ -155,6 +155,10 @@ def run_training(
         "Promotion decision for v%s: %s — %s", candidate.version, decision.reason, decision.message
     )
 
+    # Last checkpoint: a cancel stops the job here, before production changes. Nothing below may
+    # raise JobCancelled, or a job that promoted a version would be reported as cancelled.
+    progress(0.95)
+
     promoted = False
     display = model.display_name
     trained_payload = {
@@ -204,7 +208,6 @@ def run_training(
         logger.info(
             "v%s passed the gate but auto_promote is off; left as challenger", candidate.version
         )
-    progress(0.95)
 
     return {
         "version": candidate.version,
