@@ -27,7 +27,7 @@ from driftwise.api.schemas.common import error_responses
 from driftwise.db import models as orm
 from driftwise.errors import AuthenticationError, BadRequestError, RateLimitedError
 from driftwise.services import security, users
-from driftwise.services.ratelimit import login_key, password_key
+from driftwise.services.ratelimit import LockedOutError, login_key, password_key
 
 router = APIRouter()
 
@@ -60,18 +60,13 @@ def login(body: LoginRequest, request: Request, ctx: CtxDep, session: SessionDep
     """
     limiter = ctx.login_limiter
     key = login_key(body.email, request.client.host if request.client else None)
-    retry_after = limiter.retry_after(key)
-    if retry_after is not None:
-        raise RateLimitedError(
-            "Too many failed sign-in attempts; try again later",
-            retry_after=retry_after,
-        )
     try:
-        user = users.authenticate(session, body.email, body.password)
-    except AuthenticationError:
-        limiter.record_failure(key)
-        raise
-    limiter.reset(key)
+        with limiter.attempt(key, failure=AuthenticationError):
+            user = users.authenticate(session, body.email, body.password)
+    except LockedOutError as exc:
+        raise RateLimitedError(
+            "Too many failed sign-in attempts; try again later", retry_after=exc.retry_after
+        ) from None
     return _token_response(ctx, user)
 
 
@@ -121,20 +116,18 @@ def change_password(
     """
     limiter = ctx.login_limiter
     key = password_key(principal.email, request.client.host if request.client else None)
-    retry_after = limiter.retry_after(key)
-    if retry_after is not None:
-        raise RateLimitedError("Too many wrong passwords; try again later", retry_after=retry_after)
     try:
-        user = users.change_own_password(
-            session,
-            principal.user,
-            current_password=body.current_password,
-            new_password=body.new_password,
-        )
-    except BadRequestError:
-        limiter.record_failure(key)
-        raise
-    limiter.reset(key)
+        with limiter.attempt(key, failure=BadRequestError):
+            user = users.change_own_password(
+                session,
+                principal.user,
+                current_password=body.current_password,
+                new_password=body.new_password,
+            )
+    except LockedOutError as exc:
+        raise RateLimitedError(
+            "Too many wrong passwords; try again later", retry_after=exc.retry_after
+        ) from None
     return _token_response(ctx, user)
 
 

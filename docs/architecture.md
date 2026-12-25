@@ -447,6 +447,9 @@ flowchart TB
   replicas behind the proxy (serving caches are per process; promotions propagate within the TTL)
   and keep **one** worker with the scheduler (more workers with `--no-scheduler` add job
   throughput safely thanks to the atomic claim).
+* **Several processes, one champion:** promotions, rollbacks and training decisions of a model take
+  a database lock (`driftwise.db.locks`: an advisory lock on Postgres, a lock file next to the
+  SQLite database), so a candidate is always judged against the champion it would replace.
 * **Release images** are published to GHCR for `linux/amd64` and `linux/arm64` by a tag-triggered
   workflow; switch with `DRIFTWISE_IMAGE_PREFIX` / `DRIFTWISE_IMAGE_TAG`.
 

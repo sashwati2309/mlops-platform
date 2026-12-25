@@ -352,3 +352,23 @@ and `make smoke` 6 of 6.
 be judged against the same old champion; concurrent requests can remove the last two admins;
 parallel sign-ins can pass the rate limit before their failures are counted; creating the same
 user or model at the same moment may answer 500 instead of 409.
+
+### W6-01 — Races between requests and processes  (2026-12-25, branch `release/07-concurrency`)
+**What:** Fixes the four races listed under W5 and the wrong license reference:
+- `driftwise.db.locks.exclusive` is a named lock across processes (Postgres advisory lock; a lock
+  file next to a SQLite database). `AppContext.model_lock` wraps it, re-entrant, and is held by
+  promote, rollback and the end of a training. Scoring stays outside the lock; if the champion
+  changed meanwhile, the candidate is judged again.
+- Removing an admin locks the admin rows before counting them.
+- `AttemptLimiter.attempt` counts running attempts, so excess parallel attempts wait for a result.
+- Unique-constraint errors on users, models, policies and the first admin are handled.
+- `license_info` is gone from the OpenAPI document until the owner chooses a license.
+**Why:** Found by reading the code; the new tests showed that every one was real (both admins gone,
+15 guesses checked with a limit of 5).
+**Tests / dry run:** `tests/integration/test_races.py` forces each race; 11 of its 12 tests failed
+before the fix. Full run: backend 653 passed,
+2 skipped on SQLite (96.68 % coverage) and 654 passed, 1 skipped on Postgres 16; frontend 241
+passed and both builds; Playwright 118 passed, 50 skipped (opt-in); `make demo` and `make smoke`
+(6 of 6).
+**Docs updated:** `SECURITY.md`, `docs/architecture.md`, `docs/testing.md`, `CHANGELOG.md`, OpenAPI.
+**Next / caveats:** the sign-in limit is still counted per API process.

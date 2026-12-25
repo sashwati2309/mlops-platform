@@ -120,7 +120,6 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         redoc_url=None,
         openapi_tags=TAGS,
         lifespan=lifespan,
-        license_info={"name": "See repository LICENSE"},
     )
     app.state.ctx = ctx or AppContext(settings)
     app.state.settings = settings

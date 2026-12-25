@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Promotion gate:** two trainings of one model on different workers, or a promotion or rollback
+  during a training, could let a candidate replace a champion it was never compared with.
+- **Last admin:** two concurrent requests could remove the last two admins.
+- **Sign-in limit:** parallel wrong passwords were all checked before the first failure counted.
+- Creating the same user or model twice at the same moment answers `409` instead of `500`, and
+  several API processes can start on an empty database.
+- The OpenAPI document no longer points to a `LICENSE` file that does not exist.
+
 ## [1.0.0] - Unreleased
 
 The first product release: the side project `mlops-platform` becomes **Driftwise**, a

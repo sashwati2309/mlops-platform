@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -24,7 +25,10 @@ from driftwise.services import models as model_service
 from driftwise.services import predictions as prediction_service
 
 if TYPE_CHECKING:
-    from driftwise.core.training import Algorithm
+    from driftwise.core.promotion import PromotionDecision, PromotionPolicy
+    from driftwise.core.registry import ModelVersionInfo
+    from driftwise.core.schema import DatasetSchema
+    from driftwise.core.training import Algorithm, TrainResult
     from driftwise.services.context import AppContext
 
 logger = logging.getLogger(__name__)
@@ -66,7 +70,6 @@ def run_training(
     history. Both default to "now"; ``decision_time`` defaults to ``event_time``.
     """
     from driftwise.core.datasets import build_training_frame
-    from driftwise.core.promotion import decide
     from driftwise.core.registry import CHAMPION
     from driftwise.core.training import TrainConfig, train
 
@@ -142,80 +145,85 @@ def run_training(
     progress(0.75)
 
     # ---- promotion gate: champion re-scored on the candidate's hold-out set
-    champion = ctx.registry.get_alias(model.name, CHAMPION)
-    champion_metrics: dict[str, float] | None = None
-    champion_metrics_source = None
-    if champion is not None and champion.version != candidate.version:
-        champion_metrics, champion_metrics_source = _champion_metrics(
-            ctx, model, champion, result, schema
-        )
     gate = policies.promotion_policy(policy)
-    decision = decide(result.metrics, champion_metrics, gate)
-    logger.info(
-        "Promotion decision for v%s: %s — %s", candidate.version, decision.reason, decision.message
-    )
+    verdict = _judge(ctx, model, candidate, result, schema, gate)
 
     # Last checkpoint: a cancel stops the job here, before production changes. Nothing below may
     # raise JobCancelled, or a job that promoted a version would be reported as cancelled.
     progress(0.95)
 
-    promoted = False
     display = model.display_name
-    trained_payload = {
-        "version": candidate.version,
-        "algorithm": algo,
-        "metrics": _round_metrics(result.metrics),
-        "n_production_rows": result.n_production_rows,
-        "trigger": trigger,
-    }
-    events.emit(
-        session,
-        "model.trained",
-        f"{display} v{candidate.version} trained",
-        message=f"{algo} · {gate.metric} {result.metrics.get(gate.metric, float('nan')):.4f}"
-        + (f" · {result.n_production_rows} production rows" if result.n_production_rows else ""),
-        severity="info",
-        model_name=model.name,
-        payload=trained_payload,
-        actor=actor,
-        created_at=event_time,
-    )
-    if decision.promote and promote_automatically:
-        model_service.promote(
-            ctx,
-            session,
-            model,
-            candidate.version,
-            actor=actor,
-            reason=f"auto: {decision.message}",
-            created_at=decision_time or event_time,
-        )
-        promoted = True
-    elif not decision.promote:
-        ctx.registry.reject(model.name, candidate.version, reason=decision.message)
+    trained_message = f"{algo} · {gate.metric} {result.metrics.get(gate.metric, float('nan')):.4f}"
+    if result.n_production_rows:
+        trained_message += f" · {result.n_production_rows} production rows"
+
+    # Scoring happens outside the lock because it can be slow. If a promotion, a rollback or
+    # another training changed the champion meanwhile, that verdict is about the wrong version.
+    with ctx.model_lock(model.name):
+        current = ctx.registry.get_alias(model.name, CHAMPION)
+        if _version(current) != _version(verdict.champion):
+            logger.info(
+                "The champion changed to v%s during the comparison; judging again",
+                _version(current),
+            )
+            verdict = _judge(ctx, model, candidate, result, schema, gate)
+        champion, decision = verdict.champion, verdict.decision
+
+        promoted = False
+        trained_payload = {
+            "version": candidate.version,
+            "algorithm": algo,
+            "metrics": _round_metrics(result.metrics),
+            "n_production_rows": result.n_production_rows,
+            "trigger": trigger,
+        }
         events.emit(
             session,
-            "model.rejected",
-            f"{display} v{candidate.version} rejected by the promotion gate",
-            message=decision.message,
-            severity="warning",
+            "model.trained",
+            f"{display} v{candidate.version} trained",
+            message=trained_message,
+            severity="info",
             model_name=model.name,
-            payload={"version": candidate.version, "decision": decision.to_dict()},
+            payload=trained_payload,
             actor=actor,
-            created_at=decision_time or event_time,
+            created_at=event_time,
         )
-    else:
-        logger.info(
-            "v%s passed the gate but auto_promote is off; left as challenger", candidate.version
-        )
+        if decision.promote and promote_automatically:
+            model_service.promote(
+                ctx,
+                session,
+                model,
+                candidate.version,
+                actor=actor,
+                reason=f"auto: {decision.message}",
+                created_at=decision_time or event_time,
+            )
+            promoted = True
+        elif not decision.promote:
+            ctx.registry.reject(model.name, candidate.version, reason=decision.message)
+            events.emit(
+                session,
+                "model.rejected",
+                f"{display} v{candidate.version} rejected by the promotion gate",
+                message=decision.message,
+                severity="warning",
+                model_name=model.name,
+                payload={"version": candidate.version, "decision": decision.to_dict()},
+                actor=actor,
+                created_at=decision_time or event_time,
+            )
+        else:
+            logger.info(
+                "v%s passed the gate but auto_promote is off; left as challenger", candidate.version
+            )
 
     return {
         "version": candidate.version,
         "algorithm": algo,
         "metrics": _round_metrics(result.metrics),
         "champion_version": champion.version if champion else None,
-        "champion_metrics": _round_metrics(champion_metrics),
-        "champion_metrics_source": champion_metrics_source,
+        "champion_metrics": _round_metrics(verdict.champion_metrics),
+        "champion_metrics_source": verdict.champion_metrics_source,
         "decision": decision.to_dict(),
         "promoted": promoted,
         "n_train": result.n_train,
@@ -223,6 +231,44 @@ def run_training(
         "n_production_rows": result.n_production_rows,
         "trigger": trigger,
     }
+
+
+@dataclass(frozen=True)
+class _Verdict:
+    """A promotion decision and the champion it was made against."""
+
+    champion: ModelVersionInfo | None
+    champion_metrics: dict[str, float] | None
+    champion_metrics_source: str | None
+    decision: PromotionDecision
+
+
+def _version(info: ModelVersionInfo | None) -> int | None:
+    return None if info is None else info.version
+
+
+def _judge(
+    ctx: AppContext,
+    model: MLModel,
+    candidate: ModelVersionInfo,
+    result: TrainResult,
+    schema: DatasetSchema,
+    gate: PromotionPolicy,
+) -> _Verdict:
+    """Compare the candidate with the current champion."""
+    from driftwise.core.promotion import decide
+    from driftwise.core.registry import CHAMPION
+
+    champion = ctx.registry.get_alias(model.name, CHAMPION)
+    metrics: dict[str, float] | None = None
+    source = None
+    if champion is not None and champion.version != candidate.version:
+        metrics, source = _champion_metrics(ctx, model, champion, result, schema)
+    decision = decide(result.metrics, metrics, gate)
+    logger.info(
+        "Promotion decision for v%s: %s — %s", candidate.version, decision.reason, decision.message
+    )
+    return _Verdict(champion, metrics, source, decision)
 
 
 def _champion_metrics(

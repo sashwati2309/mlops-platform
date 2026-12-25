@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 
-from driftwise.services.ratelimit import AttemptLimiter, login_key
+from driftwise.services.ratelimit import AttemptLimiter, LockedOutError, login_key
 
 
 class FakeClock:
@@ -86,3 +88,50 @@ def test_invalid_configuration() -> None:
 def test_login_key_normalises_email() -> None:
     assert login_key(" Admin@Example.COM ", "10.0.0.1") == "admin@example.com|10.0.0.1"
     assert login_key("a@b.c", None) == "a@b.c|unknown"
+
+
+def test_attempt_counts_only_the_named_failure() -> None:
+    limiter, _ = make(max_attempts=1)
+    with pytest.raises(KeyError), limiter.attempt("k", failure=ValueError):
+        raise KeyError  # an outage, say: not the caller's fault
+    assert limiter.retry_after("k") is None
+    with pytest.raises(ValueError, match="wrong"), limiter.attempt("k", failure=ValueError):
+        raise ValueError("wrong")
+    with pytest.raises(LockedOutError) as locked, limiter.attempt("k", failure=ValueError):
+        pytest.fail("a locked key must not run the attempt")
+    assert locked.value.retry_after == 60
+
+
+def test_successful_attempt_clears_the_key() -> None:
+    limiter, _ = make(max_attempts=2)
+    limiter.record_failure("k")
+    with limiter.attempt("k", failure=ValueError):
+        pass
+    limiter.record_failure("k")
+    assert limiter.retry_after("k") is None
+
+
+def test_attempt_waits_while_running_ones_could_reach_the_limit() -> None:
+    limiter, _ = make(max_attempts=1)
+    order: list[str] = []
+
+    def second() -> None:
+        with limiter.attempt("k", failure=ValueError):
+            order.append("second")
+
+    with limiter.attempt("k", failure=ValueError):
+        waiting = threading.Thread(target=second)
+        waiting.start()
+        waiting.join(timeout=0.2)
+        assert waiting.is_alive()
+        with limiter.attempt("other", failure=ValueError):  # other keys are not held up
+            order.append("first")
+    waiting.join(timeout=10)
+    assert order == ["first", "second"]
+
+
+def test_disabled_limiter_runs_every_attempt() -> None:
+    limiter, _ = make(max_attempts=0)
+    for _ in range(5):
+        with pytest.raises(ValueError, match="x"), limiter.attempt("k", failure=ValueError):
+            raise ValueError("x")

@@ -48,7 +48,9 @@ the test that covers it.
 * **Login rate limiting:** after 5 failed sign-ins for the same e-mail from the same client
   address within 5 minutes, `POST /api/v1/auth/login` answers `429 rate_limited` with a
   `Retry-After` header (`DRIFTWISE_LOGIN_MAX_ATTEMPTS`, `DRIFTWISE_LOGIN_WINDOW_SECONDS`; `0`
-  attempts disables it). A successful sign-in resets the count.
+  attempts disables it). A successful sign-in resets the count. Attempts that are still being
+  checked count too, so a burst of parallel guesses gets no extra tries. The count is kept per API
+  process; add a limit at the proxy when you run several replicas.
 * **Access tokens** are **HS256 JWTs** signed with `DRIFTWISE_SECRET_KEY` and valid for
   `DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES` (default 12 h). Only HS256 is accepted (`none` and
   other algorithms are rejected), and `exp`, `iat` and `sub` are required. The role is read from
