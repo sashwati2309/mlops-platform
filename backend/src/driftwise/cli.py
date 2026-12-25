@@ -391,6 +391,36 @@ def create_user(
     typer.echo(f"Created {user.role} {user.email} (id {user.id})")
 
 
+@app.command("reset-password")
+def reset_password(
+    email: Annotated[str, typer.Argument(help="Login email of the account.")],
+    password: Annotated[
+        str,
+        typer.Option(
+            prompt="New password",
+            hide_input=True,
+            confirmation_prompt=True,
+            help="New password, at least 8 characters (prompted when omitted).",
+        ),
+        # The empty default is a placeholder: typer prompts whenever the option is omitted.
+    ] = "",  # nosec B107
+) -> None:
+    """Set a new password for a user (for example a forgotten admin password).
+
+    Signs that user out of every existing session; their API keys keep working.
+    """
+    from driftwise.errors import DriftwiseError
+    from driftwise.services import users
+
+    ctx = _context()
+    with ctx.db.session() as session:
+        try:
+            user = users.reset_password(session, email, password, actor="cli")
+        except DriftwiseError as exc:
+            _fail(exc.message)
+    typer.echo(f"Password reset for {user.email}; existing sessions were signed out")
+
+
 @app.command("export-openapi")
 def export_openapi(
     path: Annotated[Path, typer.Argument(help="Output file, e.g. docs/api/openapi.json.")],

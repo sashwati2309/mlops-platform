@@ -64,6 +64,7 @@ Every command reads the same settings as the API and has `--help`.
 | `driftwise drift MODEL [--window-hours] [--min-samples]` | Run a drift check now (queues a retrain when the policy says so) |
 | `driftwise simulate MODEL [--n] [--drift] [--features] [--label-fraction] [--forever --interval]` | Send synthetic traffic through the serving path, with ground-truth labels |
 | `driftwise create-user EMAIL [--role] [--name] [--password]` | Create a console user (password is prompted when omitted) |
+| `driftwise reset-password EMAIL [--password]` | Set a new password (prompted when omitted), e.g. a forgotten admin password; signs that user out everywhere |
 | `driftwise export-openapi PATH` | Write the OpenAPI document (no database or MLflow needed) |
 | `driftwise version` | Print the version |
 
@@ -134,12 +135,15 @@ implementation details are:
 
 * **Tokens** — HS256 JWTs (`sub`, `iat`, `exp`, `typ=access`); any other algorithm, including
   `none`, is rejected. The role inside the token is informational: every request re-reads the
-  user, so role changes and deactivation apply immediately. Changing a password (admin
-  `PATCH /users/{id}`) records `password_changed_at` and revokes every token issued earlier
-  (`401 token_revoked`).
+  user, so role changes and deactivation apply immediately. Changing a password (self-service
+  `POST /auth/password`, which checks the current password and returns a fresh token; admin
+  `PATCH /users/{id}`; or `driftwise reset-password`) records `password_changed_at`, revokes every
+  token issued earlier (`401 token_revoked`) and emits `user.password_changed`. Wrong current
+  passwords share the login throttle's settings (separate counter).
 * **API keys** — only the SHA-256 digest is stored; the digest is checked with a constant-time
   compare, revoked keys and keys of disabled owners are refused, and a key acts with its owner's
-  current role.
+  current role — except on the session-only routes (`/api-keys`, `/users`, `/auth/password`),
+  which answer `403 session_required` to any key, so a leaked key cannot mint a successor.
 * **Login** — unknown e-mails cost the same bcrypt work as wrong passwords, so accounts cannot be
   enumerated through timing. After `LOGIN_MAX_ATTEMPTS` failures for the same e-mail and client IP
   within `LOGIN_WINDOW_SECONDS`, `POST /auth/login` answers `429 rate_limited` with `Retry-After`

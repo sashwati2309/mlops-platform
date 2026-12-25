@@ -105,3 +105,32 @@ duplicate headers, label matching), `backend/README.md` (untrusted input), OpenA
 **Spec deviations:** `ModelDetail.ignored_columns` (W4 contract item 5); prediction
 `schema_error.details` no longer carries the unused `invalid_labels` key (it now has the fixed keys
 above).
+
+### R-07, R-11 — Password changes and session-only routes  (2026-12-25)
+**What:**
+- `POST /api/v1/auth/password {current_password, new_password}` (any role, W4 contract item 1):
+  checks the current password (`400 invalid_password`, counted by the login limiter under a
+  separate `password|…` key → `429 rate_limited`), refuses an unchanged password
+  (`422 password_unchanged`) or a short one (`422 validation_error`), sets `password_changed_at`
+  (every older token → `401 token_revoked`) and returns a fresh `TokenResponse`.
+- Admin `PATCH /users/{id} {password}` keeps working, now through the same `_set_password`
+  helper; `driftwise reset-password EMAIL [--password]` (prompts, with confirmation) for operators.
+  All three emit the new event `user.password_changed` (`payload {user_id, reason}`).
+- `require_session()` in `api/deps.py` → `ViewerSession` / `EditorSession` / `AdminSession`.
+  `/api-keys` (all methods), `/users` (all methods) and `/auth/password` answer
+  `403 session_required` (`details.auth = "api_key"`) to any API key, checked before the role.
+**Why:** review R-07 (no way to change a password, setup guide promised one) and R-11 (an API key
+could mint its own successor and manage users).
+**Tests:** written first, seen failing: `test_change_own_password` (old token revoked, fresh token
+works, new password logs in, event recorded), `test_change_password_errors` (4 cases),
+`test_change_password_needs_a_session`, `test_wrong_current_password_is_throttled`,
+`test_admin_reset_revokes_and_is_recorded`, `test_api_keys_cannot_use_session_only_routes`
+(admin, editor and viewer keys × 8 routes), CLI `reset-password` (prompt, `--password`,
+case-insensitive e-mail, short password and unknown user fail). The RBAC matrices list the new
+route; `test_api_key_follows_its_owner` now probes with an editor action (`POST /jobs`) instead of
+`POST /api-keys`.
+Full run: ruff/format/mypy clean; `pytest --cov` → 610 passed, 2 skipped, 97 %.
+**Docs:** `docs/api.md` (§1 session-only rule and password change, §2 error codes, §11 table),
+`backend/README.md` (CLI table, security notes), OpenAPI regenerated.
+**Spec deviations:** event type `user.password_changed` (not in the contract list; added because
+R-07 asks for events; SPEC §7.10 lists it).
