@@ -110,8 +110,9 @@ _SERVER_SCHEMES = frozenset({"http", "https", "databricks", "databricks-uc"})
 _FLUENT_LOCK = threading.RLock()
 #: One re-entrant lock per (registry, model): promote/rollback/reject are read-modify-write
 #: sequences over several MLflow calls, so concurrent callers in one process (API threads, the
-#: in-process worker) must not interleave them. Other processes cannot corrupt the outcome
-#: either: a version's status is derived from the ``champion`` alias (see ``_to_version_info``).
+#: in-process worker) must not interleave them. Between processes the application takes a database
+#: lock as well (``AppContext.model_lock``); and a version's status is derived from the ``champion``
+#: alias in any case (see ``_to_version_info``).
 _MODEL_LOCKS: dict[tuple[str, str], threading.RLock] = {}
 _MODEL_LOCKS_GUARD = threading.Lock()
 

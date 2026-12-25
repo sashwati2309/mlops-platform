@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from driftwise.core.metrics import METRICS
@@ -99,7 +100,11 @@ def get_policy(session: Session, model_name: str) -> Policy:
     if policy is None:
         policy = default_policy(model_name)
         session.add(policy)
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:  # another request or the scheduler created it just now
+            session.rollback()
+            return find_policy(session, model_name)
     return policy
 
 

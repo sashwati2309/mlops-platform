@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from driftwise.db.base import utcnow
@@ -406,6 +407,10 @@ def create_model(
             commit=False,
         )
         session.commit()
+    except IntegrityError as exc:  # the same name was created after the check above
+        session.rollback()
+        dataset_service.remove_file(reference_path)
+        raise ConflictError(f"Model '{name}' already exists", code="model_exists") from exc
     except BaseException:
         session.rollback()
         dataset_service.remove_file(reference_path)  # the snapshot written above
@@ -451,9 +456,10 @@ def promote(
     """Point ``champion`` at ``version``; the serving cache picks it up immediately."""
     from driftwise.core.registry import CHAMPION
 
-    # The registry lock spans reading the old champion, moving the alias and recording the event,
-    # so racing promotions in this process produce one consistent "v2 -> v3" story each.
-    with ctx.registry.model_lock(model.name):
+    # The lock spans reading the old champion, moving the alias and recording the event, so racing
+    # promotions (also from other API processes and workers) each tell one consistent "v2 -> v3"
+    # story.
+    with ctx.model_lock(model.name):
         current = get_registry_version(ctx, model.name, version)
         if current.status == "rejected" and event_type == "model.promoted" and not reason:
             reason = "manual override of a rejected candidate"
@@ -493,7 +499,7 @@ def rollback(
     reason: str | None,
 ) -> dict[str, Any]:
     """Return production to ``version`` (default: the version holding the ``previous`` alias)."""
-    with ctx.registry.model_lock(model.name):
+    with ctx.model_lock(model.name):
         if version is None:
             previous = ctx.registry.get_alias(model.name, "previous")
             if previous is None:

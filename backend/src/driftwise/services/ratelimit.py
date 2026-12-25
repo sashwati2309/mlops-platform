@@ -5,6 +5,10 @@ sliding window. Once a key reaches ``max_attempts`` failures inside ``window_sec
 until the oldest of those failures leaves the window; callers answer ``429`` with ``Retry-After``.
 A successful login clears the key.
 
+Checking a password takes a while (bcrypt), so :meth:`AttemptLimiter.attempt` also counts attempts
+that are still running: at most as many run at once as may still fail, and the rest wait for a
+result. Otherwise a burst of parallel guesses would all be checked before the first failure counts.
+
 Design notes:
 
 * The state lives in the API process. With several uvicorn workers each worker counts on its own,
@@ -22,8 +26,17 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections import Counter, OrderedDict, deque
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+
+
+class LockedOutError(Exception):
+    """The key has too many recent failures; try again in ``retry_after`` seconds."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(f"locked for {retry_after}s")
+        self.retry_after = retry_after
 
 
 class AttemptLimiter:
@@ -46,7 +59,8 @@ class AttemptLimiter:
         self.max_keys = max_keys
         self._clock = clock
         self._failures: OrderedDict[str, deque[float]] = OrderedDict()
-        self._lock = threading.Lock()
+        self._running: Counter[str] = Counter()  # attempts whose outcome is not known yet
+        self._lock = threading.Condition()
 
     @property
     def enabled(self) -> bool:
@@ -69,13 +83,48 @@ class AttemptLimiter:
         if not self.enabled:
             return None
         with self._lock:
-            now = self._clock()
-            failures = self._prune(key, now)
-            if failures is None or len(failures) < self.max_attempts:
-                return None
-            # Locked until enough failures age out of the window to drop below the limit.
-            unlock_at = failures[len(failures) - self.max_attempts] + self.window_seconds
-            return max(1, math.ceil(unlock_at - now))
+            return self._retry_after(key)
+
+    def _retry_after(self, key: str) -> int | None:
+        now = self._clock()
+        failures = self._prune(key, now)
+        if failures is None or len(failures) < self.max_attempts:
+            return None
+        # Locked until enough failures age out of the window to drop below the limit.
+        unlock_at = failures[len(failures) - self.max_attempts] + self.window_seconds
+        return max(1, math.ceil(unlock_at - now))
+
+    @contextmanager
+    def attempt(self, key: str, *, failure: type[Exception]) -> Iterator[None]:
+        """Run one attempt: raising ``failure`` inside the block counts, success clears the key.
+
+        Raises :class:`LockedOutError` without running the block when the key is locked. Any other
+        exception leaves the count unchanged.
+        """
+        if not self.enabled:
+            yield
+            return
+        with self._lock:
+            while (retry_after := self._retry_after(key)) is None:
+                if len(self._failures.get(key, ())) + self._running[key] < self.max_attempts:
+                    break
+                self._lock.wait()
+            else:
+                raise LockedOutError(retry_after)
+            self._running[key] += 1
+        try:
+            yield
+        except failure:
+            self.record_failure(key)
+            raise
+        else:
+            self.reset(key)
+        finally:
+            with self._lock:
+                self._running[key] -= 1
+                if not self._running[key]:
+                    del self._running[key]
+                self._lock.notify_all()
 
     def record_failure(self, key: str) -> None:
         """Count one failed attempt for ``key``."""

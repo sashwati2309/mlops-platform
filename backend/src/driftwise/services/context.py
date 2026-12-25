@@ -11,10 +11,13 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from driftwise.config import Settings, is_local_store
 from driftwise.db import migrate
+from driftwise.db.locks import exclusive
 from driftwise.db.session import Database
 from driftwise.services.ratelimit import AttemptLimiter
 
@@ -38,6 +41,7 @@ class AppContext:
         self._registry: RegistryClient | None = None
         self._registry_lock = threading.Lock()
         self._serving: PredictionService | None = None
+        self._model_locks_held: set[str] = set()  # guarded by each model's registry lock
         self.login_limiter = AttemptLimiter(
             max_attempts=settings.login_max_attempts,
             window_seconds=settings.login_window_seconds,
@@ -72,6 +76,24 @@ class AppContext:
                         artifact_root=artifact_root,
                     )
         return self._registry
+
+    @contextmanager
+    def model_lock(self, name: str) -> Iterator[None]:
+        """Serialise changes of model ``name``'s champion across threads *and* processes.
+
+        Re-entrant within a thread (rollback -> promote nests). Hold it around "read the champion,
+        decide, move the alias"; keep slow work outside, because promotions through the API wait.
+        """
+        with self.registry.model_lock(name):  # this process first, so only one thread waits below
+            if name in self._model_locks_held:
+                yield
+                return
+            with exclusive(self.settings.database_url, self.db.engine, f"model:{name}"):
+                self._model_locks_held.add(name)
+                try:
+                    yield
+                finally:
+                    self._model_locks_held.discard(name)
 
     @property
     def serving(self) -> PredictionService:

@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from driftwise.config import Settings
@@ -71,6 +72,31 @@ def count_active_admins(session: Session) -> int:
     )
 
 
+def _email_taken(email: str) -> ConflictError:
+    return ConflictError(f"A user with email {email} already exists", code="email_taken")
+
+
+def _lock_admins(session: Session) -> None:
+    """Make concurrent requests that may remove an admin take turns until this one commits.
+
+    A no-op ``UPDATE`` locks the rows on Postgres and the database on SQLite, which has no
+    ``SELECT ... FOR UPDATE``. Whoever waited then counts what the other request left.
+    """
+    session.execute(
+        update(User)
+        .where(User.role == "admin", User.is_active.is_(True))
+        .values(role=User.role)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _reload_user(session: Session, user_id: int) -> User:
+    user = session.get(User, user_id, populate_existing=True)
+    if user is None:
+        raise NotFoundError(f"User {user_id} not found")
+    return user
+
+
 def create_user(
     session: Session,
     *,
@@ -87,7 +113,7 @@ def create_user(
         _check_password(password)
     email = normalize_email(email)
     if get_user_by_email(session, email) is not None:
-        raise ConflictError(f"A user with email {email} already exists", code="email_taken")
+        raise _email_taken(email)
     user = User(
         email=email,
         name=name or email.split("@", 1)[0],
@@ -96,7 +122,11 @@ def create_user(
         is_active=True,
     )
     session.add(user)
-    session.flush()
+    try:
+        session.flush()
+    except IntegrityError as exc:  # the same address was created after the check above
+        session.rollback()
+        raise _email_taken(email) from exc
     events.emit(
         session,
         "user.created",
@@ -123,11 +153,11 @@ def update_user(
 ) -> User:
     """Update a user, refusing changes that would leave the system without an active admin."""
     user = get_user(session, user_id)
-    losing_admin = (
-        user.role == "admin"
-        and user.is_active
-        and ((role is not None and role != "admin") or is_active is False)
-    )
+    may_remove_admin = (role is not None and role != "admin") or is_active is False
+    if may_remove_admin:
+        _lock_admins(session)
+        user = _reload_user(session, user_id)
+    losing_admin = may_remove_admin and user.role == "admin" and user.is_active
     if losing_admin and count_active_admins(session) <= 1:
         raise ConflictError(
             "This is the last active admin; promote someone else first", code="last_admin"
@@ -198,6 +228,8 @@ def delete_user(session: Session, user_id: int, *, actor: User) -> None:
     user = get_user(session, user_id)
     if user.id == actor.id:
         raise ConflictError("You cannot delete your own account", code="cannot_delete_self")
+    _lock_admins(session)
+    user = _reload_user(session, user_id)
     if user.role == "admin" and user.is_active and count_active_admins(session) <= 1:
         raise ConflictError("Cannot delete the last active admin", code="last_admin")
     session.delete(user)
@@ -226,15 +258,18 @@ def ensure_bootstrap_admin(session: Session, settings: Settings) -> User | None:
     """Create the bootstrap admin from settings when the user table is empty."""
     if session.scalar(select(func.count()).select_from(User)):
         return None
-    user = create_user(
-        session,
-        email=settings.admin_email,
-        name="Administrator",
-        password=settings.bootstrap_password,
-        role="admin",
-        actor="system",
-        enforce_policy=False,
-    )
+    try:
+        user = create_user(
+            session,
+            email=settings.admin_email,
+            name="Administrator",
+            password=settings.bootstrap_password,
+            role="admin",
+            actor="system",
+            enforce_policy=False,
+        )
+    except ConflictError:  # another API process starting at the same time was faster
+        return None
     logger.info("Created bootstrap admin %s", user.email)
     return user
 

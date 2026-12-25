@@ -4,9 +4,6 @@
     "title": "Driftwise API",
     "summary": "Self-healing MLOps \u2014 train, ship, monitor and retrain models on autopilot.",
     "description": "\n**Driftwise** is a self-healing MLOps control plane: train models, gate promotions, serve\npredictions, collect ground truth, detect data drift and retrain on production data \u2014 on autopilot.\n\n### Authentication\n* **Console users** log in with `POST /api/v1/auth/login` and send `Authorization: Bearer <token>`.\n* **Machines** send `X-API-Key: dw_...` (create keys under *Settings \u2192 API keys*). A key acts with\n  the role of the user who created it.\n\n### Roles\n`viewer` can read everything \u00b7 `editor` can also train, promote, predict, send feedback, upload\ndatasets and edit policies \u00b7 `admin` can also manage users.\n\n### Conventions\nJSON is snake_case and timestamps are ISO-8601 UTC. Lists that can grow are paginated with\n`limit` (default 50, max 500) and `offset` and return `{\"items\": [...], \"total\": n}`.\nErrors always look like `{\"error\": {\"code\": \"not_found\", \"message\": \"...\", \"details\": {}}}`.\n",
-    "license": {
-      "name": "See repository LICENSE"
-    },
     "version": "1.0.0"
   },
   "paths": {
