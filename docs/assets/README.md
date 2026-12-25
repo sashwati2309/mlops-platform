@@ -3,10 +3,16 @@
 Everything in this folder is **generated** from the web console in mock mode — don't edit the
 images by hand; regenerate them.
 
+> **Captured in mock demo mode.** The screenshots and the tour show the console running on its
+> in-browser mock API (`npm run dev:mock`): three seeded models (iris, breast-cancer screening and
+> wine cultivars) with a scripted 14-day history. The mock follows the backend's API contract and
+> event semantics, but `make demo` seeds a smaller real dataset (two models), so names, numbers and
+> times differ there. Captions that reuse these images should say "mock data".
+
 | File                                                                 | What                                                                                                                                   | Size                     |
 | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
 | `hero-dark.png`                                                      | Overview page, dark theme, 1600×1000 at 2× (3200×2000) — README hero                                                                   | ≈ 150 KB (budget 900 KB) |
-| `demo.webp`                                                          | ~33 s animated tour: sign in → overview → model detail → drift report → playground prediction → promote a challenger (960×600, 12 fps) | ≈ 2.3 MB                 |
+| `demo.webp`                                                          | ~33 s animated tour: sign in → overview → model detail → drift report → playground prediction → promote a challenger (960×600, 12 fps) | ≈ 2.0 MB                 |
 | `screenshots/{page}-{theme}.png`                                     | 20 pages × `dark`/`light` at 1440×900                                                                                                  | 30–90 KB each            |
 | `screenshots/overview-mobile-dark.png`, `playground-mobile-dark.png` | Phone layout, 390×844 at 2×                                                                                                            | ≈ 100 KB                 |
 
@@ -34,7 +40,7 @@ npm run demo:record                 # record the tour and convert it (needs ffmp
   only optimises (again just the changed files); add `--all` to re-optimise every image.
 - `npm run demo:record` runs `e2e/demo-tour.spec.ts` with `DEMO_TOUR=1` (1280×800 video with a
   visible cursor), then `scripts/demo-tour.mjs` converts it with ffmpeg — sped up 1.55×, 960 px
-  wide — to both an animated WebP and a GIF and keeps the smaller one (the WebP: ~2.3 MB vs
+  wide — to both an animated WebP and a GIF and keeps the smaller one (the WebP: ~2.0 MB vs
   ~17 MB for the GIF). `npm run demo:record -- --convert-only` reuses the last recording.
   Set `FFMPEG=/path/to/ffmpeg` if it isn't on `PATH`.
 - The browser clock is pinned to `2026-12-18T14:20:00Z` (override with `SCREENSHOT_CLOCK`), so
