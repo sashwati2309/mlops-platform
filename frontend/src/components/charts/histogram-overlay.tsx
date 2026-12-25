@@ -39,7 +39,7 @@ export function HistogramOverlay({
           data={data}
           barGap={1}
           barCategoryGap="18%"
-          margin={{ top: 4, right: 12, left: 0, bottom: 0 }}
+          margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
         >
           <CartesianGrid {...gridProps} />
           <XAxis

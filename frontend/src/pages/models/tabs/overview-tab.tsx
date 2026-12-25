@@ -194,7 +194,7 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
                   <ResponsiveContainer>
                     <BarChart
                       data={stacked}
-                      margin={{ top: 0, right: 12, left: 0, bottom: 0 }}
+                      margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
                       barCategoryGap={2}
                     >
                       <CartesianGrid {...gridProps} />

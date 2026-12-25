@@ -370,6 +370,17 @@ describe("serving & feedback (§7.7)", () => {
     });
     expect(labeled.items.every((x) => x.label)).toBe(true);
   });
+
+  it("reports null latency for buckets without traffic (W4 contract §3)", async () => {
+    asEditor();
+    await api.createModel({ name: "quiet-model", display_name: "Quiet", dataset: "iris" });
+    const t = await api.traffic("quiet-model", 6, 60);
+    expect(t.length).toBeGreaterThan(0);
+    expect(t.every((p) => p.count === 0)).toBe(true);
+    expect(t.every((p) => p.avg_latency_ms === null && p.p95_latency_ms === null)).toBe(true);
+    const busy = await api.traffic("iris-classifier", 6, 60);
+    expect(busy.filter((p) => p.count > 0).every((p) => p.p95_latency_ms !== null)).toBe(true);
+  });
 });
 
 describe("monitoring (§7.8)", () => {

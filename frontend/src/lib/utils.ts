@@ -110,3 +110,23 @@ export function niceScale(
   for (let t = start; t <= end + step / 2; t += step) ticks.push(Number(t.toPrecision(12)));
   return { domain: [ticks[0]!, ticks[ticks.length - 1]!], ticks };
 }
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Local-midnight ticks for a time axis spanning [from, to] (epoch ms): every day, or every n-th day
+ * so there are at most `maxTicks`. Unlike a categorical axis, spacing follows time, not the number
+ * of data points.
+ */
+export function dayTicks(from: number, to: number, maxTicks = 8): number[] {
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return [];
+  const first = new Date(from);
+  first.setHours(0, 0, 0, 0);
+  if (first.getTime() < from) first.setDate(first.getDate() + 1);
+  const days = Math.floor((to - first.getTime()) / DAY_MS) + 1;
+  const every = Math.max(1, Math.ceil(days / maxTicks));
+  const ticks: number[] = [];
+  for (const d = new Date(first); d.getTime() <= to; d.setDate(d.getDate() + every))
+    ticks.push(d.getTime());
+  return ticks;
+}

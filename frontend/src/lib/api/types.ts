@@ -138,8 +138,9 @@ export interface OverviewKpis {
 export interface TrafficPoint {
   ts: ISODateString;
   count: number;
-  avg_latency_ms: number;
-  p95_latency_ms: number;
+  /** Null for a bucket without traffic (W4 contract §3) — charts draw a gap, not 0 ms. */
+  avg_latency_ms: number | null;
+  p95_latency_ms: number | null;
 }
 
 export interface ModelTrafficPoint extends TrafficPoint {

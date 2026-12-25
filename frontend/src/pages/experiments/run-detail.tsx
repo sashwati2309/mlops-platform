@@ -142,7 +142,7 @@ export default function RunDetailPage() {
                   </p>
                   <ChartFrame height={200} label={`${key} by step`}>
                     <ResponsiveContainer>
-                      <LineChart data={pts} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
+                      <LineChart data={pts} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                         <CartesianGrid {...gridProps} />
                         <XAxis
                           type="number"

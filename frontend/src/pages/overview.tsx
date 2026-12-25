@@ -285,7 +285,8 @@ export default function OverviewPage() {
     pts.length ? pts.reduce((a, p) => a + p.count, 0) / pts.length : 0;
   const perfSeries = perf.map((q) => q.data ?? []);
   const fleet = fleetAccuracy(perfSeries);
-  const prevP95 = prev.length ? Math.max(...prev.map((p) => p.p95_latency_ms)) : 0;
+  const prevP95s = prev.map((p) => p.p95_latency_ms).filter((v): v is number => v !== null);
+  const prevP95 = prevP95s.length ? Math.max(...prevP95s) : 0;
   const k = data?.kpis;
   const loading = overview.isPending;
   const traffic = range === "24" ? last : series;
@@ -339,7 +340,7 @@ export default function OverviewPage() {
                 }
               : undefined
           }
-          spark={last.map((p) => p.p95_latency_ms)}
+          spark={last.map((p) => p.p95_latency_ms).filter((v): v is number => v !== null)}
           sparkColor="var(--chart-2)"
           footnote={k ? `Average ${formatMs(k.avg_latency_ms_24h)}` : undefined}
         />

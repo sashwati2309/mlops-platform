@@ -72,6 +72,18 @@ export function Sparkline({
   const id = useId().replace(/:/g, "");
   const width = 120;
   const values = data.filter((v) => Number.isFinite(v));
+  if (values.length === 1) {
+    // One data point has no trend: show it as the latest-value dot alone (no flat line).
+    return (
+      <div className={cn("relative w-full", className)} style={{ height }} aria-hidden>
+        <span
+          data-slot="spark-dot"
+          className="absolute top-1/2 left-full size-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-card"
+          style={{ background: color }}
+        />
+      </div>
+    );
+  }
   if (values.length < 2) {
     return <div className={cn("h-8", className)} style={{ height }} aria-hidden />;
   }

@@ -173,6 +173,14 @@ and Toaster. The `/__ui` route renders all of them in both themes.
 * Never two y-axes: traffic shows requests and latency as two stacked charts with a synced crosshair.
 * Sequential data (drift heatmap, confusion matrix) uses one hue from `seq-low` to `seq-high`.
 * Every chart has an `aria-label`, a hover tooltip (`TooltipCard`) and a legend when it has ≥ 2 series.
+* Time is a time scale: x values are epoch ms with `type="number" scale="time"` and day ticks from
+  `dayTicks()` (local midnights, thinned to ≤ 7–8), so spacing follows time rather than the number
+  of data points (drift-share charts on Monitoring and the model's Monitoring tab).
+* Missing is not zero: an hour without requests has `null` latency (W4 contract §3); latency lines
+  don't connect nulls, so they show a gap, and the tooltip says "No traffic". A fleet row with no
+  drift check shows `—`, a single check is a lone dot (no fake flat trend), and drift-alert chips
+  only list checked models.
+* Charts keep ≥ 8 px top margin so the highest tick label is never clipped.
 
 ### Promotion gate decisions
 
