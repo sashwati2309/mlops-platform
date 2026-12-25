@@ -122,7 +122,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -194,6 +194,96 @@
         ]
       }
     },
+    "/api/v1/auth/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change your own password",
+        "description": "Change the signed-in user's password and return a fresh token.\n\nEvery token issued before the change stops working (`401 token_revoked`), so other browsers\nare signed out; keep using the token in this response. API keys are not affected. A wrong\n`current_password` answers `400 invalid_password` and counts towards the same throttle as\nfailed sign-ins (`429 rate_limited`). Requires a console session: API keys get\n`403 session_required`.",
+        "operationId": "change_password_api_v1_auth_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts; see the Retry-After header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -227,7 +317,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -284,7 +374,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -330,7 +420,7 @@
           "users"
         ],
         "summary": "Update a user",
-        "description": "Change name, role, active flag or password. The last active admin cannot be demoted.",
+        "description": "Change name, role, active flag or password. The last active admin cannot be demoted.\n\nSetting `password` (an admin reset) signs that user out everywhere: their existing tokens\nanswer `401 token_revoked`.",
         "operationId": "update_user_api_v1_users__user_id__patch",
         "security": [
           {
@@ -383,7 +473,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -465,7 +555,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -541,7 +631,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -599,7 +689,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -670,7 +760,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1012,7 +1102,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1188,7 +1278,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1531,7 +1621,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1629,7 +1719,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1800,7 +1890,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1892,7 +1982,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2002,7 +2092,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2212,7 +2302,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2302,7 +2392,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2743,7 +2833,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3077,7 +3167,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3229,7 +3319,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3642,7 +3732,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low)",
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6181,6 +6271,30 @@
           "total"
         ],
         "title": "Page[Prediction]"
+      },
+      "PasswordChange": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "New Password",
+            "description": "At least 8 characters; must differ."
+          }
+        },
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChange",
+        "description": "Change your own password (``POST /auth/password``)."
       },
       "PerformancePoint": {
         "properties": {

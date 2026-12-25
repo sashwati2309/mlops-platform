@@ -188,3 +188,115 @@ def test_api_key_flow(client: Any, auth: Any) -> None:
 
     events = client.get(f"{API}/events?type=api_key.", headers=editor).json()
     assert {e["type"] for e in events["items"]} == {"api_key.created", "api_key.revoked"}
+
+
+# ------------------------------------------------------------------------- change password
+def _backdated_token(ctx: Any, user_id: int, role: str) -> dict[str, str]:
+    """A token issued 30 s ago (iat has one-second resolution, see security.token_predates)."""
+    from datetime import UTC, datetime, timedelta
+
+    from driftwise.services import security
+
+    token, _ = security.create_access_token(
+        user_id,
+        role,
+        secret=ctx.settings.jwt_secret,
+        expires_minutes=60,
+        now=datetime.now(UTC) - timedelta(seconds=30),
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_change_own_password(client: Any, auth: Any, ctx: Any) -> None:
+    """R-07: any role changes its own password; older tokens are revoked, a fresh one returned."""
+    auth.viewer  # noqa: B018 - creates the viewer
+    me = client.get(f"{API}/auth/me", headers=auth.viewer).json()
+    old_token = _backdated_token(ctx, me["id"], "viewer")
+    r = client.post(
+        f"{API}/auth/password",
+        json={"current_password": PASSWORD, "new_password": "brand-new-secret"},
+        headers=old_token,
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["token_type"] == "bearer"
+    assert body["user"]["email"] == "viewer@driftwise.dev"
+    fresh = {"Authorization": f"Bearer {body['access_token']}"}
+    assert client.get(f"{API}/auth/me", headers=fresh).status_code == 200
+    revoked = client.get(f"{API}/auth/me", headers=old_token)
+    assert revoked.status_code == 401
+    assert revoked.json()["error"]["code"] == "token_revoked"
+    assert (
+        client.post(
+            f"{API}/auth/login", json={"email": "viewer@driftwise.dev", "password": PASSWORD}
+        ).status_code
+        == 401
+    )
+    auth.login("viewer@driftwise.dev", "brand-new-secret")
+    events = client.get(f"{API}/events?type=user.password_changed", headers=auth.admin).json()
+    assert events["total"] == 1
+    event = events["items"][0]
+    assert event["actor"] == "viewer@driftwise.dev"
+    assert event["payload"] == {"user_id": me["id"], "reason": "changed by the user"}
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "code"),
+    [
+        (
+            {"current_password": "wrong", "new_password": "brand-new-secret"},
+            400,
+            "invalid_password",
+        ),
+        ({"current_password": PASSWORD, "new_password": PASSWORD}, 422, "password_unchanged"),
+        ({"current_password": PASSWORD, "new_password": "short"}, 422, "validation_error"),
+        ({"new_password": "brand-new-secret"}, 422, "validation_error"),
+    ],
+)
+def test_change_password_errors(
+    client: Any, auth: Any, body: dict[str, str], status: int, code: str
+) -> None:
+    r = client.post(f"{API}/auth/password", json=body, headers=auth.editor)
+    assert r.status_code == status, r.text
+    assert r.json()["error"]["code"] == code
+    assert client.get(f"{API}/auth/me", headers=auth.editor).status_code == 200  # not revoked
+
+
+def test_change_password_needs_a_session(client: Any, auth: Any) -> None:
+    key = client.post(f"{API}/api-keys", json={"name": "k"}, headers=auth.editor).json()["key"]
+    body = {"current_password": PASSWORD, "new_password": "brand-new-secret"}
+    r = client.post(f"{API}/auth/password", json=body, headers={"X-API-Key": key})
+    assert r.status_code == 403
+    assert r.json()["error"]["code"] == "session_required"
+    assert client.post(f"{API}/auth/password", json=body).status_code == 401
+
+
+def test_wrong_current_password_is_throttled(client: Any, auth: Any, ctx: Any) -> None:
+    headers = auth.editor
+    body = {"current_password": "wrong", "new_password": "brand-new-secret"}
+    for _ in range(ctx.settings.login_max_attempts):
+        assert client.post(f"{API}/auth/password", json=body, headers=headers).status_code == 400
+    limited = client.post(f"{API}/auth/password", json=body, headers=headers)
+    assert limited.status_code == 429
+    assert limited.headers["Retry-After"]
+    # signing in is throttled separately
+    assert auth.login("editor@driftwise.dev")
+
+
+def test_admin_reset_revokes_and_is_recorded(client: Any, auth: Any, ctx: Any) -> None:
+    auth.editor  # noqa: B018
+    users = client.get(f"{API}/users", headers=auth.admin).json()
+    editor = next(u for u in users if u["role"] == "editor")
+    old_token = _backdated_token(ctx, editor["id"], "editor")
+    r = client.patch(
+        f"{API}/users/{editor['id']}", json={"password": "reset-by-admin"}, headers=auth.admin
+    )
+    assert r.status_code == 200
+    assert client.get(f"{API}/auth/me", headers=old_token).json()["error"]["code"] == (
+        "token_revoked"
+    )
+    event = client.get(f"{API}/events?type=user.password_changed", headers=auth.admin).json()[
+        "items"
+    ][0]
+    assert event["actor"] == ADMIN_EMAIL
+    assert event["payload"]["reason"] == "reset by an admin"

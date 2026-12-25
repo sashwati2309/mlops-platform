@@ -33,6 +33,7 @@ EVENT_TYPES = (
     "api_key.created",
     "api_key.revoked",
     "user.created",
+    "user.password_changed",
 )
 
 
