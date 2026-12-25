@@ -48,7 +48,10 @@ Roles are ordered **viewer < editor < admin**:
   launch jobs, manage their own API keys
 * `admin` — also manage users and see every API key
 
-An API key acts with the role of the user who created it.
+An API key acts with the role of the user who created it, with one exception: keys are machine
+credentials, so the **session-only** routes — `/api-keys` (all methods), `/users` (all methods)
+and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
+A leaked key can therefore never mint its own successor or touch accounts.
 
 ```bash
 curl -s -X POST $B/auth/login -H 'Content-Type: application/json' \
@@ -90,6 +93,26 @@ for the same e-mail from the same address within five minutes lock that combinat
 {"error":{"code":"invalid_credentials","message":"Invalid email or password","details":{}}}
 ```
 
+**Change your own password** (any role, console session only):
+
+```bash
+curl -s -X POST $B/auth/password -H "$H" -H 'Content-Type: application/json' \
+  -d '{"current_password":"driftwise","new_password":"<at least 8 characters>"}'
+```
+
+The answer has the same shape as `POST /auth/login`: a **fresh token** to keep using. Every token
+issued before the change is revoked (`401 token_revoked`, so other browsers are signed out); API
+keys keep working. Errors: `400 invalid_password` (wrong `current_password`, throttled like failed
+sign-ins with `429 rate_limited`), `422 password_unchanged` (same as the current one),
+`422 validation_error` (shorter than 8 characters), `403 session_required` (called with an API
+key). Admins reset someone else's password with `PATCH /users/{id} {"password": ...}`, which
+revokes that user's tokens the same way; operators without a working admin account run
+`driftwise reset-password EMAIL` on the server (it prompts for the new password). All three record
+a `user.password_changed` event.
+
+Tokens carry their issue time in whole seconds, so a token issued in the same second as a password
+change is still accepted.
+
 ## 2. Conventions and errors
 
 * JSON bodies and responses use **snake_case**; timestamps are ISO-8601 in UTC (`…Z`).
@@ -102,10 +125,11 @@ for the same e-mail from the same address within five minutes lock that combinat
 | Status | Typical codes |
 |---|---|
 | 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key` |
-| 403 | `forbidden` (role too low), `account_disabled` |
+| 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
+| 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
 | 404 | `not_found` |
 | 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |
-| 422 | `validation_error`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
+| 422 | `validation_error`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
 | 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
 | 500 | `internal_error`, `untrusted_model` (a model artifact failed the skops-only integrity check) |
@@ -729,10 +753,20 @@ model version they registered; `GET /runs/{run_id}` adds `metric_history` and th
 
 | Method | Path | Role |
 |---|---|---|
+| POST | `/auth/password` | any role (your own password) |
 | GET / POST | `/users` | admin |
 | PATCH / DELETE | `/users/{id}` | admin |
 | GET / POST | `/api-keys` | editor (own keys; admins see all) |
 | DELETE | `/api-keys/{id}` | editor (revoke) |
+
+All of these need a console session (`Authorization: Bearer`); an API key gets
+`403 session_required`:
+
+```json
+{"error": {"code": "session_required",
+  "message": "This action needs a signed-in console session; API keys cannot manage API keys, users or passwords",
+  "details": {"auth": "api_key"}}}
+```
 
 ```bash
 curl -s -X POST $B/users -H "$H" -H 'Content-Type: application/json' \

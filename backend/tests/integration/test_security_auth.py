@@ -115,11 +115,13 @@ def test_api_key_follows_its_owner(client: Any, auth: Any) -> None:
     key = client.post(f"{API}/api-keys", json={"name": "ci"}, headers=auth.editor).json()["key"]
     headers = {"X-API-Key": key}
     editor_id = _user_id(client, auth, "editor")
-    assert client.post(f"{API}/api-keys", json={"name": "k2"}, headers=headers).status_code == 201
+    job = {"type": "drift_check", "model_name": "no-such-model"}  # editor action: 404, not 403
+    assert client.post(f"{API}/jobs", json=job, headers=headers).status_code == 404
 
     client.patch(f"{API}/users/{editor_id}", json={"role": "viewer"}, headers=auth.admin)
-    demoted = client.post(f"{API}/api-keys", json={"name": "k3"}, headers=headers)
+    demoted = client.post(f"{API}/jobs", json=job, headers=headers)
     assert demoted.status_code == 403
+    assert demoted.json()["error"]["code"] == "forbidden"
 
     client.patch(f"{API}/users/{editor_id}", json={"is_active": False}, headers=auth.admin)
     disabled = client.get(f"{API}/auth/me", headers=headers)
@@ -270,6 +272,7 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("POST", f"{API}/api-keys"): "editor",
     ("DELETE", f"{API}/api-keys/{{key_id}}"): "editor",
     ("GET", f"{API}/system/health"): "viewer",
+    ("POST", f"{API}/auth/password"): "viewer",
     ("GET", f"{API}/events"): "viewer",
     ("GET", f"{API}/overview"): "viewer",
     ("GET", f"{API}/models"): "viewer",

@@ -107,3 +107,12 @@ class AttemptLimiter:
 def login_key(email: str, client_ip: str | None) -> str:
     """Limiter key for a login attempt: normalised e-mail plus client address."""
     return f"{email.strip().lower()}|{client_ip or 'unknown'}"
+
+
+def password_key(email: str, client_ip: str | None) -> str:
+    """Limiter key for wrong ``current_password`` answers on ``POST /auth/password``.
+
+    Separate from :func:`login_key` so a typo while changing a password does not count against
+    signing in, yet a stolen session cannot guess the current password without limit.
+    """
+    return "password|" + login_key(email, client_ip)

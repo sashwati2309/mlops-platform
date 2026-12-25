@@ -24,6 +24,7 @@ COMMANDS = [
     "drift",
     "simulate",
     "create-user",
+    "reset-password",
     "export-openapi",
     "version",
 ]
@@ -95,6 +96,14 @@ def test_operational_commands(cli_env: Path, model_name: str) -> None:
     assert "Created editor ops@example.com" in created.output
     dup = invoke("create-user", "ops@example.com", "--password", "longpassword")
     assert dup.exit_code == 1
+    reset = invoke("reset-password", "ops@example.com", input="another-secret\nanother-secret\n")
+    assert reset.exit_code == 0, reset.output
+    assert "Password reset for ops@example.com" in reset.output
+    assert invoke("reset-password", "OPS@example.com", "--password", "third-secret").exit_code == 0
+    assert invoke("reset-password", "ops@example.com", "--password", "short").exit_code == 1
+    assert (
+        invoke("reset-password", "nobody@example.com", "--password", "long-enough").exit_code == 1
+    )
 
     # A model to operate on (created through the service layer, not trained yet).
     from driftwise.config import get_settings
