@@ -105,24 +105,21 @@ def find_active(session: Session, model_name: str | None, types: tuple[str, ...]
 def cancel(session: Session, job_id: int) -> Job:
     """Cancel a queued job immediately; flag a running job for cooperative cancellation."""
     job = get_job(session, job_id)
+    values: dict[str, Any] = {"cancel_requested": True}
     if job.status == "queued":
-        result = session.execute(
-            update(Job)
-            .where(Job.id == job_id, Job.status == "queued")
-            .values(status="cancelled", finished_at=utcnow(), cancel_requested=True)
-            .execution_options(synchronize_session=False)
-        )
-        session.commit()
-        session.expire_all()
-        if result.rowcount == 0:  # type: ignore[attr-defined]  # claimed in the meantime
-            session.refresh(job)
-            return cancel(session, job_id)
-    elif job.status == "running":
-        job.cancel_requested = True
-        session.commit()
-    else:
+        values |= {"status": "cancelled", "finished_at": utcnow()}
+    elif job.status != "running":
         raise ConflictError(f"Job {job_id} is already {job.status}", code="job_finished")
+    result = session.execute(
+        update(Job)
+        .where(Job.id == job_id, Job.status == job.status)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    session.commit()
     session.refresh(job)
+    if result.rowcount == 0:  # type: ignore[attr-defined]  # claimed or finished in the meantime
+        return cancel(session, job_id)
     return job
 
 
