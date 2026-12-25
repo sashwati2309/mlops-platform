@@ -163,8 +163,9 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DRIFTWISE_API_UPSTREAM` | `api:8000` | `host:port` that `/api`, `/healthz`, `/readyz` and `/metrics` are proxied to. Resolved at request time, so the console starts before the API. |
-| `DRIFTWISE_MAX_UPLOAD_SIZE` | `100m` | Largest request body (dataset uploads). nginx size syntax. |
+| `DRIFTWISE_API_UPSTREAM` | `api:8000` | `host:port` that `/api` and `/healthz` are proxied to. Resolved at request time, so the console starts before the API. `/readyz` and `/metrics` are **not** proxied (they answer `404` on the public port); probe and scrape the API container directly ([deployment](deployment.md#monitoring-and-logs)). |
+| `DRIFTWISE_MAX_UPLOAD_MB` | `50` | Shared with the API (which enforces it). nginx accepts this + 1 MB of multipart framing (the API's own body limit), so a file just over the limit gets the API's JSON `422 file_too_large`; nginx answers its own `413` only above that. |
+| `DRIFTWISE_MAX_UPLOAD_SIZE` | *(derived: `51m`)* | Optional explicit nginx `client_max_body_size` (nginx size syntax, e.g. `200m`). Leave unset so it follows `DRIFTWISE_MAX_UPLOAD_MB`; if you set it, keep it at least `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB. |
 | `DRIFTWISE_CSP` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` | Content-Security-Policy header. Widen only if you add third-party resources (analytics, CDN fonts). Set in `docker-compose.override.yml`. |
 | `NGINX_ENTRYPOINT_LOCAL_RESOLVERS` | `1` | Lets the entrypoint copy the container's DNS servers into the config (needed for lazy upstream resolution). |
 

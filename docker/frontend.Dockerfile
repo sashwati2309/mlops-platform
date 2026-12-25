@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1.7
 #
 # Driftwise web console: Vite build served by an unprivileged nginx that also
-# proxies /api, /healthz, /readyz and /metrics to the control-plane API.
+# proxies /api and /healthz to the control-plane API (/readyz and /metrics stay
+# internal: scrape the API container directly).
 #
 # Build from the repository root:
 #   docker build -f docker/frontend.Dockerfile -t driftwise/frontend:local .
@@ -64,13 +65,17 @@ LABEL org.opencontainers.image.title="driftwise-frontend" \
       dev.driftwise.build-mode="${BUILD_MODE}"
 
 # Runtime knobs (rendered into the nginx config at start-up).
+# The request-body limit is derived at start-up from DRIFTWISE_MAX_UPLOAD_MB
+# (default 50) + 1 MB unless DRIFTWISE_MAX_UPLOAD_SIZE is set; see
+# docker/nginx/entrypoint.d/15-driftwise-env.envsh.
 ENV DRIFTWISE_API_UPSTREAM=api:8000 \
-    DRIFTWISE_MAX_UPLOAD_SIZE=100m \
+    DRIFTWISE_MAX_UPLOAD_MB=50 \
     DRIFTWISE_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     NGINX_ENTRYPOINT_WORKER_PROCESSES_AUTOTUNE=1
 
 COPY docker/nginx/templates/ /etc/nginx/templates/
+COPY --chmod=0755 docker/nginx/entrypoint.d/ /docker-entrypoint.d/
 COPY --from=build --chown=nginx:root /app/dist/ /usr/share/nginx/html/
 
 EXPOSE 8080

@@ -1,0 +1,31 @@
+#!/bin/sh
+# Driftwise: derive nginx settings from the stack's environment.
+#
+# Sourced (not executed) by the nginx image's /docker-entrypoint.sh before
+# 20-envsubst-on-templates.sh renders /etc/nginx/templates, so the variables
+# exported here are available to the templates.
+#
+#   DRIFTWISE_MAX_UPLOAD_MB    the API's CSV upload limit in MB (default 50, the
+#                              backend default). The proxy accepts that plus 1 MB
+#                              of multipart framing (the API's own body limit), so
+#                              a file just over the limit gets the API's JSON error
+#                              and nginx only refuses bodies the API would refuse.
+#   DRIFTWISE_MAX_UPLOAD_SIZE  optional explicit client_max_body_size in nginx
+#                              syntax (e.g. 200m); wins over the derived value.
+
+driftwise_upload_mb="${DRIFTWISE_MAX_UPLOAD_MB:-50}"
+case "$driftwise_upload_mb" in
+    ''|*[!0-9]*)
+        echo "driftwise-env: DRIFTWISE_MAX_UPLOAD_MB='$driftwise_upload_mb' is not a whole number; using 50" >&2
+        driftwise_upload_mb=50
+        ;;
+esac
+
+if [ -z "${DRIFTWISE_MAX_UPLOAD_SIZE:-}" ]; then
+    DRIFTWISE_MAX_UPLOAD_SIZE="$((driftwise_upload_mb + 1))m"
+fi
+export DRIFTWISE_MAX_UPLOAD_SIZE
+if [ -z "${NGINX_ENTRYPOINT_QUIET_LOGS:-}" ]; then
+    echo "driftwise-env: client_max_body_size ${DRIFTWISE_MAX_UPLOAD_SIZE} (MAX_UPLOAD_MB ${driftwise_upload_mb})"
+fi
+unset driftwise_upload_mb

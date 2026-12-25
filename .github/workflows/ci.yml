@@ -218,6 +218,7 @@ jobs:
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
           shellcheck scripts/*.sh
+          shellcheck -s sh docker/nginx/entrypoint.d/*.envsh
 
       - name: PowerShell scripts
         shell: pwsh

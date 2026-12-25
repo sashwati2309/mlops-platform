@@ -16,13 +16,10 @@
 		-Server
 	}
 
-	# The web container serves the console and proxies /api, /healthz,
-	# /readyz and /metrics to the API.
+	# The web container serves the console and proxies /api and /healthz to
+	# the API. /readyz and /metrics stay internal (the web container answers
+	# 404); scrape api:8000 on the compose network instead.
 	reverse_proxy web:8080
-
-	# Optional: keep Prometheus metrics off the public internet.
-	# @metrics path /metrics
-	# respond @metrics 404
 }
 
 # Optional: expose the MLflow UI behind basic auth. MLflow itself has no login.
