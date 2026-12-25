@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { pageHeading, settle, startSignedIn } from "./support";
 
 test.describe("navigation", () => {
@@ -101,21 +101,73 @@ test.describe("phone layout @mobile", () => {
     await expect(drawer).toBeHidden();
   });
 
-  test("pages never scroll sideways", async ({ page, isMobile }) => {
+  // Pixel 7 (412 px) and the narrower 390 px of most current iPhones.
+  for (const width of [412, 390]) {
+    test(`pages never scroll sideways at ${width} px`, async ({ page, isMobile }) => {
+      test.skip(!isMobile, "phone-only layout");
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width, height: 844 });
+      await startSignedIn(page, "admin");
+      for (const path of [
+        "/",
+        "/models",
+        "/models/iris-classifier",
+        "/models/iris-classifier/versions",
+        "/models/iris-classifier/monitoring",
+        "/models/iris-classifier/predictions",
+        "/models/iris-classifier/policy",
+        "/models/iris-classifier/versions/4",
+        "/models/iris-classifier/compare?versions=3,4,5",
+        "/playground?model=iris-classifier",
+        "/jobs",
+        "/monitoring",
+        "/datasets",
+        "/settings/system",
+      ]) {
+        await page.goto(path);
+        await settle(page, 200);
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        expect(overflow, `horizontal overflow on ${path} at ${width} px`).toBeLessThanOrEqual(1);
+      }
+    });
+  }
+
+  test("model tabs scroll inside their bar with faded edges", async ({ page, isMobile }) => {
     test.skip(!isMobile, "phone-only layout");
+    await page.setViewportSize({ width: 390, height: 844 });
     await startSignedIn(page, "admin");
-    for (const path of [
-      "/",
-      "/models/iris-classifier",
-      "/playground?model=iris-classifier",
-      "/jobs",
-    ]) {
-      await page.goto(path);
-      await settle(page, 300);
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(overflow, `horizontal overflow on ${path}`).toBeLessThanOrEqual(1);
-    }
+    // Opened directly on the last tab: it is scrolled into view, and more tabs hide to the left.
+    await page.goto("/models/iris-classifier/policy");
+    await settle(page, 300);
+    const bar = page.getByRole("tablist");
+    const policy = page.getByRole("tab", { name: "Policy" });
+    await expect(policy).toHaveAttribute("aria-selected", "true");
+    await expectWithinBar(policy);
+    await expect(bar).toHaveAttribute("data-overflow-start", "true");
+    expect(await bar.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    // Scrolling the bar back to the start fades the other edge instead.
+    await bar.evaluate((el) => el.scrollTo({ left: 0 }));
+    await expect(bar).toHaveAttribute("data-overflow-end", "true");
+    await expect(bar).not.toHaveAttribute("data-overflow-start", "true");
+    await expectWithinBar(page.getByRole("tab", { name: "Overview" }));
+    // Choosing a tab keeps it visible.
+    await page.getByRole("tab", { name: /Predictions/ }).click();
+    await expect(page).toHaveURL(/\/predictions$/);
+    await expectWithinBar(page.getByRole("tab", { name: /Predictions/ }));
   });
 });
+
+/** The tab is fully visible inside its (scrolling) tab bar. */
+async function expectWithinBar(tab: Locator) {
+  await expect
+    .poll(() =>
+      tab.evaluate((el) => {
+        const bar = el.closest('[role="tablist"]')!.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        return r.left >= bar.left - 1 && r.right <= bar.right + 1;
+      }),
+    )
+    .toBe(true);
+}

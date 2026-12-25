@@ -145,7 +145,9 @@ disabled under `prefers-reduced-motion` (CSS media query + `useReducedMotion()` 
 
 `src/components/ui` contains Button (variants `primary · secondary · outline · ghost · danger ·
 danger-ghost · link`, sizes, `loading`), Card, Badge, Input/Textarea, Label/Field, Select, Switch,
-Slider, Checkbox, Tabs (underline and pill), Dialog/AlertDialog, Sheet, DropdownMenu, Tooltip,
+Slider, Checkbox, Tabs (underline and pill; underline tabs that don't fit scroll inside their bar
+with faded edges and keep the active tab in view, so phones never scroll the page sideways),
+Dialog/AlertDialog, Sheet, DropdownMenu, Tooltip,
 Popover, ScrollArea, Separator, Skeleton, Progress, Kbd, Avatar, Table (+ `SortableHead` with
 `aria-sort`), DataTable (filter, sort, paginate), Pagination, Segmented, EmptyState, StatCard
 (with sparkline and direction-aware delta), PageHeader/SectionHeader, Breadcrumbs, CodeBlock/CopyButton
