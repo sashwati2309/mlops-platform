@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 import pytest
@@ -230,3 +231,48 @@ def test_experiments_and_runs(env: Env) -> None:
     assert c.get(f"{API}/runs/does-not-exist", headers=h).status_code == 404
     assert c.get(f"{API}/runs?experiment_id=999999", headers=h).status_code == 404
     assert c.get(f"{API}/runs?model=nope", headers=h).status_code == 404
+
+
+def test_concurrent_promotions_keep_one_champion_and_a_consistent_trail(
+    client: Any, auth: Any, run_jobs: Any, model_name: str
+) -> None:
+    """R-03: racing promote calls end with one champion and an unbroken v_a -> v_b event chain."""
+    import threading
+
+    create_trained_model(client, auth.editor, run_jobs, model_name)
+    for _ in range(2):  # v2 and v3 as plain candidates
+        client.post(
+            f"{API}/jobs",
+            json={"type": "train", "model_name": model_name, "params": {"auto_promote": False}},
+            headers=auth.editor,
+        )
+    run_jobs()
+    headers = auth.editor
+    start = threading.Barrier(8)
+    codes: list[int] = []
+
+    def promote(version: int) -> None:
+        start.wait()
+        response = client.post(
+            f"{API}/models/{model_name}/versions/{version}/promote", headers=headers
+        )
+        codes.append(response.status_code)
+
+    threads = [threading.Thread(target=promote, args=(3 - i % 3,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert codes == [200] * 8
+    versions = client.get(f"{API}/models/{model_name}/versions", headers=auth.viewer).json()
+    champions = [v["version"] for v in versions if v["status"] == "champion"]
+    holders = [v["version"] for v in versions if "champion" in v["aliases"]]
+    assert len(champions) == 1
+    assert champions == holders
+    promoted = client.get(
+        f"{API}/events?model={model_name}&type=model.promoted&limit=100", headers=auth.viewer
+    ).json()["items"][::-1]
+    chain = [(e["payload"]["previous_version"], e["payload"]["version"]) for e in promoted]
+    for (_, before), (after_previous, _) in itertools.pairwise(chain):
+        assert after_previous == before
+    assert chain[-1][1] == champions[0]

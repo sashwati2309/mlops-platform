@@ -442,21 +442,24 @@ def promote(
     """Point ``champion`` at ``version``; the serving cache picks it up immediately."""
     from driftwise.core.registry import CHAMPION
 
-    current = get_registry_version(ctx, model.name, version)
-    if current.status == "rejected" and event_type == "model.promoted" and not reason:
-        reason = "manual override of a rejected candidate"
-    previous = ctx.registry.get_alias(model.name, CHAMPION)
-    info = ctx.registry.promote(
-        model.name, version, actor=actor, reason=reason or "manual promotion"
-    )
-    ctx.serving.invalidate(model.name)
-    if previous is None or previous.version != version:
+    # The registry lock spans reading the old champion, moving the alias and recording the event,
+    # so racing promotions in this process produce one consistent "v2 -> v3" story each.
+    with ctx.registry.model_lock(model.name):
+        current = get_registry_version(ctx, model.name, version)
+        if current.status == "rejected" and event_type == "model.promoted" and not reason:
+            reason = "manual override of a rejected candidate"
+        previous = ctx.registry.get_alias(model.name, CHAMPION)
+        info = ctx.registry.promote(
+            model.name, version, actor=actor, reason=reason or "manual promotion"
+        )
+        ctx.serving.invalidate(model.name)
+        if previous is not None and previous.version == version:
+            return version_dict(info)
         verb = "rolled back to" if event_type == "model.rolled_back" else "promoted"
-        title = f"{model.display_name} {verb} v{version}"
         events.emit(
             session,
             event_type,
-            title,
+            f"{model.display_name} {verb} v{version}",
             message=reason or "",
             severity="success" if event_type == "model.promoted" else "warning",
             model_name=model.name,
@@ -481,22 +484,23 @@ def rollback(
     reason: str | None,
 ) -> dict[str, Any]:
     """Return production to ``version`` (default: the version holding the ``previous`` alias)."""
-    if version is None:
-        previous = ctx.registry.get_alias(model.name, "previous")
-        if previous is None:
-            raise ConflictError(
-                "There is no previous champion to roll back to", code="no_previous_version"
-            )
-        version = previous.version
-    return promote(
-        ctx,
-        session,
-        model,
-        version,
-        actor=actor,
-        reason=reason or "rollback",
-        event_type="model.rolled_back",
-    )
+    with ctx.registry.model_lock(model.name):
+        if version is None:
+            previous = ctx.registry.get_alias(model.name, "previous")
+            if previous is None:
+                raise ConflictError(
+                    "There is no previous champion to roll back to", code="no_previous_version"
+                )
+            version = previous.version
+        return promote(
+            ctx,
+            session,
+            model,
+            version,
+            actor=actor,
+            reason=reason or "rollback",
+            event_type="model.rolled_back",
+        )
 
 
 def compare(ctx: AppContext, model: MLModel, versions: list[int]) -> list[dict[str, Any]]:
