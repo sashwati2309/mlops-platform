@@ -28,7 +28,7 @@ Requires Python 3.11 or 3.12.
 cd backend
 python -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -e ".[dev]"            # add ",postgres" for psycopg
+pip install -c requirements-dev.lock -e ".[dev]"   # add ",postgres" for psycopg
 driftwise dev --demo               # API + in-process worker, seeded with two weeks of history
 ```
 
@@ -216,6 +216,31 @@ The backend runs unchanged on Windows (PowerShell), macOS and Linux:
   upload's file name is reduced to the bare name.
 * **Paths** — `pathlib` everywhere; dataset paths are stored relative to `DATA_DIR` with `/`
   separators, so a `DATA_DIR` created on one OS can be mounted on another.
+
+## Dependency lock files
+
+`pyproject.toml` states the supported ranges; two lock files pin the exact versions that CI and
+the Docker image install, for Python 3.11 and 3.12 on Linux, macOS and Windows (`uv`'s universal
+resolution, with environment markers where versions differ):
+
+| File | Contents | Used by |
+|---|---|---|
+| `requirements.lock` | runtime + `[postgres]` | `docker/backend.Dockerfile` (`uv pip install --constraint requirements.lock ".[postgres]"`) |
+| `requirements-dev.lock` | runtime + `[postgres]` + `[dev]` | CI backend job, local development (`-c requirements-dev.lock`) |
+
+They are *constraints*: they never add packages, they only pin what `pyproject.toml` asks for. To
+refresh them (after changing a dependency, or to pick up new releases), run from the repository
+root and commit both files after the test suite passes:
+
+```bash
+uv pip compile backend/pyproject.toml --extra postgres --universal --python-version 3.11 \
+  -o backend/requirements.lock
+uv pip compile backend/pyproject.toml --extra postgres --extra dev --universal --python-version 3.11 \
+  -o backend/requirements-dev.lock
+```
+
+Add `--upgrade-package <name>` to bump a single dependency (for example after a security
+advisory) while keeping everything else where it is.
 
 ## Database migrations
 
