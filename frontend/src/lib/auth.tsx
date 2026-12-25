@@ -26,6 +26,11 @@ interface AuthContextValue {
    */
   sessionEndReason: SessionEndReason | null;
   login: (credentials: LoginRequest) => Promise<User>;
+  /**
+   * Changes the signed-in user's password (`POST /auth/password`) and switches to the fresh token
+   * the API returns — every token issued before the change is revoked server-side.
+   */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<User>;
   logout: () => void;
   can: (capability: Capability) => boolean;
 }
@@ -76,6 +81,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [qc],
   );
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      const res = await api.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      tokenStore.set(res.access_token);
+      qc.setQueryData(qk.me, res.user);
+      return res.user;
+    },
+    [qc],
+  );
+
   const user = hasToken ? (me.data ?? null) : null;
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -85,10 +103,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionExpired: sessionEndReason !== null,
       sessionEndReason,
       login,
+      changePassword,
       logout,
       can: (capability) => can(user?.role, capability),
     }),
-    [user, hasToken, me.isPending, sessionEndReason, login, logout],
+    [user, hasToken, me.isPending, sessionEndReason, login, changePassword, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

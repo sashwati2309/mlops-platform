@@ -47,6 +47,12 @@ export interface LoginResponse {
   user: User;
 }
 
+/** POST /auth/password — the signed-in user changes their own password (session only). */
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
 export interface CreateUserRequest {
   email: string;
   name: string;

@@ -11,6 +11,41 @@ describe("Settings", () => {
     expect(screen.getByText("Your role")).toBeInTheDocument();
   });
 
+  it("changes the own password and keeps the session on the fresh token", async () => {
+    const { user } = renderApp("/settings/profile", { as: "editor" });
+    await screen.findByRole("heading", { name: "Change password" });
+    const current = screen.getByLabelText("Current password");
+    const next = screen.getByLabelText("New password");
+    const confirm = screen.getByLabelText("Confirm new password");
+    // Client-side checks first: too short, same as current, mismatch.
+    await user.type(current, "driftwise");
+    await user.type(next, "short");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("At least 8 characters")).toBeInTheDocument();
+    await user.clear(next);
+    await user.type(next, "correct-Horse-battery-9");
+    expect(screen.getByText("Strong.")).toBeInTheDocument();
+    await user.type(confirm, "something-else");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("Passwords don't match")).toBeInTheDocument();
+    // A wrong current password is reported on its field (API: 400 invalid_password).
+    await user.clear(confirm);
+    await user.type(confirm, "correct-Horse-battery-9");
+    await user.clear(current);
+    await user.type(current, "not-my-password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("That isn't your current password")).toBeInTheDocument();
+    await user.clear(current);
+    await user.type(current, "driftwise");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("Password changed")).toBeInTheDocument();
+    expect(getDb().users.find((u) => u.id === 2)!.password).toBe("correct-Horse-battery-9");
+    // The stored token was swapped for the fresh one and still works.
+    expect(localStorage.getItem("driftwise.token")).toMatch(/^mock\.2\..+\.1$/);
+    expect(screen.getByLabelText("Current password")).toHaveValue("");
+    expect(screen.getByText("Jordan Patel", { selector: "h2" })).toBeInTheDocument();
+  });
+
   it("changes theme and density", async () => {
     const { user } = renderApp("/settings/appearance");
     await user.click(await screen.findByRole("radio", { name: /Light/ }));
@@ -78,6 +113,31 @@ describe("Settings", () => {
     await waitFor(() =>
       expect(getDb().users.some((u) => u.email === "morgan@driftwise.dev")).toBe(true),
     );
+  });
+
+  it("lets admins reset another user's password after confirming", async () => {
+    const { user } = renderApp("/settings/users", { as: "admin" });
+    expect(await screen.findByText("Sam Okafor")).toBeInTheDocument();
+    // Admins change their own password on the profile page instead.
+    expect(screen.getByRole("link", { name: /Change yours/ })).toHaveAttribute(
+      "href",
+      "/settings/profile",
+    );
+    await user.click(screen.getByRole("button", { name: "Reset password for Sam Okafor" }));
+    const dialog = await screen.findByRole("dialog", { name: /Reset password for Sam Okafor/ });
+    await user.click(within(dialog).getByRole("button", { name: "Reset password" }));
+    expect(await within(dialog).findByText("At least 8 characters")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /Generate/ }));
+    const input = within(dialog).getByLabelText("New password");
+    expect(input).toHaveAttribute("type", "text");
+    const generated = (input as HTMLInputElement).value;
+    expect(generated).toHaveLength(16);
+    await user.click(within(dialog).getByRole("button", { name: "Reset password" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const sam = getDb().users.find((u) => u.name === "Sam Okafor")!;
+    expect(sam.password).toBe(generated);
+    expect(sam.tokenVersion).toBe(1);
+    expect(await screen.findByText("Password reset for Sam Okafor")).toBeInTheDocument();
   });
 
   it("hides user management from non-admins", async () => {

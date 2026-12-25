@@ -172,7 +172,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (!res.ok) {
     const error = await parseError(res);
-    if (error.isUnauthorized && !skipAuthRedirect) onUnauthorized?.(error);
+    // A 401 for a token that has since been replaced (e.g. a request still in flight when the
+    // password was changed and a fresh token stored) says nothing about the current session.
+    if (error.isUnauthorized && !skipAuthRedirect && tokenStore.get() === token)
+      onUnauthorized?.(error);
     throw error;
   }
   if (res.status === 204) return undefined as T;
