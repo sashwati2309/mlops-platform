@@ -396,20 +396,23 @@ with a signature and an input example). Runs carry `driftwise.model_name` and
 
 | Concern | Implementation |
 |---|---|
-| **Passwords** | bcrypt (inputs above bcrypt's 72-byte limit are SHA-256 pre-hashed). Minimum 8 characters. |
-| **Console sessions** | JWT (HS256) signed with `DRIFTWISE_SECRET_KEY`, `typ=access`, 12-hour default lifetime; sent as `Authorization: Bearer`. Expired or invalid tokens return `401` and the console signs the user out. |
-| **Machine access** | API keys `dw_` + 32 URL-safe random characters, shown once. Only the **SHA-256 digest** is stored (plus an 8-character display prefix) and requests are matched by digest, so the plaintext never touches the database; `last_used_at` is recorded; revocation is immediate. A key acts with its owner's role. |
-| **Authorization** | Ordered roles `viewer` < `editor` < `admin`, enforced per endpoint by a single dependency (`require_role`). An integration test checks the matrix over every endpoint. |
-| **Account safety** | Login errors do not reveal whether an email exists; disabled users are rejected; you cannot delete yourself or remove the last admin. |
-| **Production guard** | With `DRIFTWISE_ENVIRONMENT=production` the API refuses to start without an explicit secret key and admin password, and rejects the development password. |
+| **Passwords** | bcrypt cost 12 (inputs above bcrypt's 72-byte limit are SHA-256 pre-hashed). Minimum 8 characters. A dummy bcrypt check runs for unknown e-mails, so timing does not reveal which accounts exist. |
+| **Console sessions** | JWT (HS256 only — `none` and other algorithms are rejected) signed with `DRIFTWISE_SECRET_KEY`, `typ=access`, required `exp`/`iat`/`sub`, 12-hour default lifetime; sent as `Authorization: Bearer`. A password change sets `users.password_changed_at` and revokes every older token (`401 token_revoked`). Expired or invalid tokens return `401` and the console signs the user out. |
+| **Machine access** | API keys `dw_` + 32 URL-safe random characters, shown once. Only the **SHA-256 digest** is stored (plus an 8-character display prefix); requests are looked up by digest and re-checked in constant time, so the plaintext never touches the database; `last_used_at` is recorded; revocation is immediate. A key acts with its owner's *current* role. |
+| **Authorization** | Ordered roles `viewer` < `editor` < `admin`, enforced per endpoint by a single dependency (`require_role`); the role is read from the database on every request. Two integration tests enumerate every OpenAPI operation: one fails if a route answers without credentials, the other checks each route's minimum role against SPEC §7. |
+| **Account safety** | Login errors do not reveal whether an email exists; 5 failures for one e-mail from one address within 5 minutes → `429 rate_limited` with `Retry-After` (in-process sliding window); disabled users are rejected; you cannot delete yourself or remove the last admin. |
+| **Production guard** | With `DRIFTWISE_ENVIRONMENT=production` the API refuses to start without an explicit secret key and admin password, with a short, repetitive or placeholder secret key (including the compose default), with the development or a short admin password, or with `CORS_ORIGINS=*`. |
+| **HTTP layer** | Request bodies limited while streaming (`MAX_REQUEST_MB`, uploads `MAX_UPLOAD_MB` + 1 MB → `413`); security headers on every API response (`nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, deny-all CSP, `no-store` under `/api/v1`); generic `500` bodies; safe request ids; log lines escape control characters. |
+| **Model artifacts** | Models are loaded from MLflow only as skops files with Driftwise's own type allow-list; pickle, bundled code and paths outside the model directory are refused (`500 untrusted_model`). See [ML core §9.2](ml-core.md#92-logging-a-training-run). |
 | **Audit** | Lifecycle actions emit events with the actor (user email or `system`). |
-| **Network** | One origin for console and API (nginx proxy, no CORS needed); CORS allow-list for other origins; all host ports bind to `127.0.0.1` by default; optional Caddy overlay for HTTPS with HSTS. |
+| **Network** | One origin for console and API (nginx proxy, no CORS needed); CORS allow-list without credentials for other origins; `/metrics` and `/readyz` are not proxied on the web port and stay on the internal network; all host ports bind to `127.0.0.1` by default; optional Caddy overlay for HTTPS with HSTS. |
 | **Browser** | Strict Content-Security-Policy, `X-Frame-Options: DENY`, `nosniff`, referrer and permissions policies; fonts self-hosted. |
-| **Uploads** | Size limits in nginx and the API, CSV parsing with schema validation, files stored under `DATA_DIR` with generated, unique names (never the client's path). |
-| **Containers** | Non-root users in every image, pinned base images, no secrets in layers. |
+| **Uploads** | Size limits in nginx and the API, CSV text only (`.csv`/`.txt`, no binary, ≤ 1,000,000 rows, ≤ 500 columns), schema validation, files stored under `DATA_DIR` with generated, unique names (never the client's path). |
+| **Containers** | Non-root users in every Driftwise image (backend, MLflow, web), pinned base images, no secrets in layers. |
 
-MLflow, the object-store console and `/metrics` have no Driftwise authentication; keep them on
-the private network. Vulnerability reporting and operator duties: [SECURITY.md](../SECURITY.md).
+MLflow and the object store have no Driftwise authentication by design, and `/metrics` is
+unauthenticated for Prometheus; keep them on the private network. Vulnerability reporting,
+operator duties and known limitations: [SECURITY.md](../SECURITY.md).
 
 ## 10. Deployment topology
 

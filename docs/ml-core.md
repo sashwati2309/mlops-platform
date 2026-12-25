@@ -346,7 +346,7 @@ and trusts the skops allow-list stored *inside* the artifact). It downloads the 
 `load_trusted_sklearn_model()` refuses pickle/cloudpickle, refuses bundled code, and runs
 `skops.io.load` with Driftwise's own `SKOPS_TRUSTED_TYPES`; anything else raises
 `UntrustedModelError` (the API answers `500 untrusted_model` and logs the reason). Keep MLflow
-and MinIO on a private network anyway: they also hold your training data and metrics.
+and the object store on a private network anyway: they also hold your training data and metrics.
 
 ### 9.3 Lifecycle operations
 
