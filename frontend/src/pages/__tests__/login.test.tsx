@@ -40,6 +40,8 @@ describe("Login", () => {
   it("fills demo credentials from the demo panel", async () => {
     const { user } = renderApp("/login", { as: null });
     await findHeading(/Sign in/);
+    // Each tile says what the role can do.
+    expect(await screen.findByRole("button", { name: /admin.*Full access/i })).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: /viewer/i }));
     await waitFor(() => expect(screen.getByLabelText("Email")).toHaveValue("viewer@driftwise.dev"));
     expect(screen.getByLabelText("Password")).toHaveValue("driftwise");

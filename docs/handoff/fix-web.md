@@ -181,3 +181,28 @@ first column was squeezed.
 (50 skipped). `docs/assets` total 4.6 MB.
 
 **Docs** — `docs/assets/README.md` (regenerate section).
+
+---
+
+## 6 · Real-stack check and sign-in polish
+
+**Real backend** — venv `/home/claude/venvs/fixweb` (uv, Python 3.12, `-e "backend[dev]"`);
+`driftwise dev --demo --port 8493` in `/tmp/fixweb-real`, `vite` (real mode,
+`DRIFTWISE_API_URL=http://127.0.0.1:8493`) on :5492, Playwright from the Docker image with
+`E2E_REAL_STACK=1`: `real-stack.spec.ts` **2 passed** (sign in → model → drift report → predict;
+every route renders without crash or error state). A throw-away probe against the same stack
+(not committed) confirmed the login lockout end to end: five wrong passwords → the real
+`429 rate_limited` with `Retry-After: 299` → "try again in 4:59" and a disabled "Try again in 4:59"
+button. `curl` confirmed the real envelopes match the mock's wording (`rate_limited`,
+`unsupported_file_type` "Only CSV files can be uploaded (got '.xlsx')"). Servers stopped.
+
+**Sign-in polish** — the demo panel's admin tile read "Everything + us…" (truncated at the
+sign-in column's width, also in the committed login screenshots); the hint is now "Full access".
+Regenerated `login-{dark,light}.png` (88 / 87 KB) and reviewed them. The ~1 s of the sign-in page
+in `demo.webp` still shows the old hint; re-recording the 2.3 MB tour for that was not worth the
+binary churn.
+
+**Tests** — login test asserts the tile hint. `npm run lint` 0 · `typecheck` clean ·
+`format:check` clean · `test:coverage` 21 files, **185 passed** (statements 88.85 %, branches
+79.62 %, functions 83.94 %, lines 90.55 %) · `build` / `build:demo` OK · Playwright **78 passed,
+0 failed** (50 skipped).
