@@ -1,4 +1,5 @@
 import {
+  Anchor,
   AlertTriangle,
   ArrowUpCircle,
   Brain,
@@ -9,6 +10,7 @@ import {
   Settings2,
   ShieldX,
   UserPlus,
+  Trash2,
   XCircle,
   Radar,
   RefreshCcw,
@@ -32,6 +34,8 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   "retrain.triggered": RefreshCcw,
   "job.failed": XCircle,
   "dataset.uploaded": Database,
+  "dataset.deleted": Trash2,
+  "reference.changed": Anchor,
   "policy.updated": Settings2,
   "api_key.created": KeyRound,
   "api_key.revoked": KeyRound,

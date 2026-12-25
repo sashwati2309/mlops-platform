@@ -148,6 +148,7 @@ describe("passwords and session-only routes (W4 contract §1–2)", () => {
 
 describe("system & overview (§7.2–7.3)", () => {
   it("serves public info, health, liveness and metrics", async () => {
+    expect((await api.systemInfo()).max_upload_mb).toBe(50);
     expect((await api.systemInfo()).demo_mode).toBe(true);
     asViewer();
     const health = await api.systemHealth();
@@ -435,6 +436,76 @@ describe("datasets, policy & events (§7.9–7.10)", () => {
     await expect(api.setReference("wine-cultivar-classifier", ds.id)).rejects.toMatchObject({
       status: 422,
     });
+  });
+
+  it("switches references with a reference.changed event and exposes the reference id", async () => {
+    asEditor();
+    const before = await api.getModel("iris-classifier");
+    expect(before.reference_dataset_id).toEqual(expect.any(Number));
+    const file = new File(
+      ["sepal_length,sepal_width,petal_length,petal_width,species\n5.1,3.5,1.4,0.2,setosa\n"],
+      "ref.csv",
+      { type: "text/csv" },
+    );
+    const ds = await api.uploadDataset({ file, name: "ref-2", model_name: "iris-classifier" });
+    const after = await api.setReference("iris-classifier", ds.id);
+    expect(after.reference_dataset_id).toBe(ds.id);
+    const events = await api.listEvents({ model: "iris-classifier", limit: 1 });
+    expect(events.items[0]).toMatchObject({ type: "reference.changed", severity: "info" });
+  });
+
+  it("creates a model from an uploaded CSV and reports ignored columns (contract §5)", async () => {
+    asEditor();
+    const csv = [
+      "size,weight,color,label",
+      ...Array.from({ length: 20 }, (_, i) =>
+        [i, (i % 2 ? 2 : 1) * 10 + i / 10, i % 3 ? "red" : "blue", i % 2 ? "big" : "small"].join(
+          ",",
+        ),
+      ),
+    ].join("\n");
+    const ds = await api.uploadDataset({
+      file: new File([csv], "things.csv", { type: "text/csv" }),
+      name: "things",
+    });
+    const m = await api.createModel({
+      name: "things-model",
+      display_name: "Things",
+      dataset: `dataset:${ds.id}`,
+      target: "label",
+      train_now: false,
+    });
+    expect(m.ignored_columns).toEqual(["color"]);
+    expect(m.n_features).toBe(2);
+    expect(m.class_names).toEqual(["big", "small"]);
+    expect(m.reference_dataset_id).toBe(ds.id);
+    expect((await api.getDataset(ds.id)).ignored_columns).toEqual(["color"]);
+    await expect(
+      api.createModel({ name: "nope-model", display_name: "Nope", dataset: "dataset:9999" }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      api.createModel({ name: "nope-model", display_name: "Nope", dataset: "mnist" }),
+    ).rejects.toMatchObject({ status: 422, code: "invalid_dataset" });
+  });
+
+  it("lets admins delete datasets that no model uses as its reference (contract §8)", async () => {
+    asAdmin();
+    const ds = await api.uploadDataset({
+      file: new File(["a,b\n1,2\n"], "junk.csv", { type: "text/csv" }),
+      name: "junk",
+    });
+    const reference = (await api.getModel("iris-classifier")).reference_dataset_id!;
+    await expect(api.deleteDataset(reference)).rejects.toMatchObject({
+      status: 409,
+      code: "dataset_in_use",
+    });
+    asEditor();
+    await expect(api.deleteDataset(ds.id)).rejects.toMatchObject({ status: 403 });
+    asAdmin();
+    await api.deleteDataset(ds.id);
+    await expect(api.getDataset(ds.id)).rejects.toMatchObject({ status: 404 });
+    const events = await api.listEvents({ limit: 1 });
+    expect(events.items[0]!.type).toBe("dataset.deleted");
   });
 
   it("reads and validates policies", async () => {

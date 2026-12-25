@@ -2026,6 +2026,7 @@ export class MockDb {
         class_names: m.def.classNames,
       },
       policy: m.policy,
+      reference_dataset_id: m.referenceDatasetId,
     };
   }
 
@@ -2520,8 +2521,68 @@ export class MockDb {
     return ds;
   }
 
-  createModel(input: T.CreateModelRequest, actor: string): ModelRec {
-    const def = BUILTIN_DATASETS[input.dataset];
+  /**
+   * A dataset definition learnt from an uploaded CSV (per-class means/SDs of its numeric columns),
+   * like the API's `reference_from_upload`: non-numeric columns are dropped and reported.
+   */
+  defFromUpload(
+    ds: DatasetRec,
+    targetName?: string,
+  ): { def: DatasetDef; ignored: string[] } | { error: string } {
+    const rows = this.datasetRows(ds);
+    const target =
+      targetName ?? (ds.columns.includes("target") ? "target" : ds.columns[ds.columns.length - 1]!);
+    if (!ds.columns.includes(target)) return { error: `Unknown target column '${target}'.` };
+    const labels = rows.map((r) => r[target]).filter((v) => v !== null && v !== undefined);
+    const classNames = [...new Set(labels.map(String))].sort();
+    if (classNames.length < 2) return { error: `Target '${target}' needs at least two classes.` };
+    const numeric = ds.columns.filter(
+      (c) =>
+        c !== target &&
+        rows.some((r) => typeof r[c] === "number") &&
+        rows.every((r) => r[c] === null || typeof r[c] === "number"),
+    );
+    const ignored = ds.columns.filter((c) => c !== target && !numeric.includes(c));
+    if (!numeric.length) return { error: "The dataset has no numeric feature columns." };
+    const byClass = classNames.map((cls) => rows.filter((r) => String(r[target]) === cls));
+    const stats = (vals: number[]) => {
+      const mean = vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length);
+      const sd = Math.sqrt(
+        vals.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, vals.length - 1),
+      );
+      return { mean, sd: sd || Math.abs(mean) * 0.05 || 0.1 };
+    };
+    const def: DatasetDef = {
+      key: `dataset:${ds.id}`,
+      title: ds.name,
+      target,
+      classNames,
+      priors: byClass.map((g) => g.length / labels.length),
+      nRows: rows.length,
+      features: numeric.map((name) => {
+        const s = byClass.map((g) =>
+          stats(g.map((r) => r[name]).filter((v): v is number => typeof v === "number")),
+        );
+        return {
+          name,
+          dtype: "numeric",
+          description: "",
+          unit: "",
+          means: s.map((x) => round(x.mean, 4)),
+          sds: s.map((x) => round(x.sd, 4)),
+          digits: 2,
+        };
+      }),
+    };
+    return { def, ignored };
+  }
+
+  createModel(
+    input: T.CreateModelRequest,
+    actor: string,
+    upload?: { dataset: DatasetRec; def: DatasetDef },
+  ): ModelRec {
+    const def = upload?.def ?? BUILTIN_DATASETS[input.dataset];
     if (!def) throw new Error(`Unknown dataset '${input.dataset}'`);
     const now = Date.now();
     const buckets: Bucket[] = [];
@@ -2567,22 +2628,28 @@ export class MockDb {
       labelFraction: 0.3,
     };
     this.models.push(m);
-    const ds = this.addDataset({
-      name: `${def.key}-reference`,
-      model_name: m.name,
-      kind: "reference",
-      createdMs: now,
-      createdBy: actor,
-      generator: { def, seed: `${m.name}-ref`, withTarget: true },
-      nRows: def.nRows,
-    });
-    m.referenceDatasetId = ds.id;
+    if (upload) {
+      // The upload itself becomes the reference, attached to the new model.
+      upload.dataset.model_name ??= m.name;
+      m.referenceDatasetId = upload.dataset.id;
+    } else {
+      const ds = this.addDataset({
+        name: `${def.key}-reference`,
+        model_name: m.name,
+        kind: "reference",
+        createdMs: now,
+        createdBy: actor,
+        generator: { def, seed: `${m.name}-ref`, withTarget: true },
+        nRows: def.nRows,
+      });
+      m.referenceDatasetId = ds.id;
+    }
     this.addEvent({
       type: "model.created",
       severity: "info",
       model_name: m.name,
       title: `Model ${m.displayName} created`,
-      message: `Registered on the builtin ${def.title} dataset (${def.features.length} features, ${def.classNames.length} classes).`,
+      message: `Registered on ${upload ? `the uploaded dataset ${def.title}` : `the builtin ${def.title} dataset`} (${def.features.length} features, ${def.classNames.length} classes).`,
       payload: { dataset: def.key },
       actor,
     });
