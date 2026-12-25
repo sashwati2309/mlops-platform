@@ -283,3 +283,27 @@ weight).
 Full run (tree including this commit and the lock files of the next): ruff/format/mypy clean
 (80 files); `pytest --cov` → 629 passed, 2 skipped, 97 %.
 **Docs:** `docs/api.md` §4, `backend/README.md` (security notes: how to bump a version and hash).
+
+### R-10 — Locked backend dependencies  (2026-12-25)
+**What:** `backend/requirements.lock` (runtime + `[postgres]`, 384 lines) and
+`backend/requirements-dev.lock` (+ `[dev]`) generated with
+`uv pip compile backend/pyproject.toml --extra postgres [--extra dev] --universal --python-version 3.11`
+(uv 0.14.0): one file per profile for Python 3.11 and 3.12 on every OS, with environment markers
+where versions fork (numpy 2.4.6 / 2.5.5, scikit-learn 1.9.1 / 1.10.0, scipy, contourpy for
+< / ≥ 3.12). They are used as **constraints**: `docker/backend.Dockerfile` installs
+`--constraint requirements.lock ".[postgres]"` (the lock is copied with `pyproject.toml`, so the
+dependency layer is cached until either changes) and the CI backend job installs
+`--constraint requirements-dev.lock -e ".[dev,postgres]"` (and keys its uv cache on the lock).
+`backend/README.md` documents both files and how to refresh them (`--upgrade-package` for a
+single bump). The security job keeps auditing a fresh resolve (unchanged, not owned here).
+**Why:** review R-10 — every image build resolved whatever was newest that day.
+**Tests / dry run:** the 3.12 pins equal the environment every test in this log ran in (`uv pip
+freeze` of the venv vs the lock: no difference). Image build with the proxy CA as BuildKit secret:
+`docker build --secret id=extra_ca,src=~/.ccr/ca-bundle.crt -f docker/backend.Dockerfile -t driftwise/backend:w4 .`
+→ success; every distribution in the image equals its lock pin (108 locked, only `driftwise` and
+`pip` extra); `docker run driftwise/backend:w4 version` → `driftwise 1.0.0 (python 3.12.16)`; a
+container answered `/healthz`, `/api/v1/system/info` (with `max_upload_mb`) and served the pinned
+docs page (container removed afterwards; the image `driftwise/backend:w4` is kept for the
+coordinator).
+Full run on this tree: ruff/format/mypy clean; `pytest --cov` → 629 passed, 2 skipped, 97 %.
+**Docs:** `backend/README.md` (*Dependency lock files*, quick start uses the dev lock).

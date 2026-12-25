@@ -63,10 +63,13 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-          cache-dependency-glob: backend/pyproject.toml
+          cache-dependency-glob: |
+            backend/pyproject.toml
+            backend/requirements-dev.lock
 
+      # requirements-dev.lock pins the whole tree (refresh it as backend/README.md describes).
       - name: Install
-        run: uv pip install --system -e ".[dev,postgres]"
+        run: uv pip install --system --constraint requirements-dev.lock -e ".[dev,postgres]"
 
       - name: Ruff (lint)
         run: ruff check --output-format=github .

@@ -39,15 +39,17 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     pip install "uv==${UV_VERSION}"; \
     python -m venv "$VIRTUAL_ENV"
 
-# 1) Dependencies only (cached until pyproject.toml changes). The package
-#    version lives in __init__.py, so copy that alone to let hatchling build.
-COPY backend/pyproject.toml backend/README.md ./
+# 1) Dependencies only (cached until pyproject.toml or the lock changes). The
+#    package version lives in __init__.py, so copy that alone to let hatchling
+#    build. requirements.lock pins every transitive dependency (`uv pip compile`,
+#    see backend/README.md), so the same commit always builds the same image.
+COPY backend/pyproject.toml backend/README.md backend/requirements.lock ./
 COPY backend/src/driftwise/__init__.py ./src/driftwise/__init__.py
 RUN --mount=type=secret,id=extra_ca,required=false \
     --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
     if [ -s /run/secrets/extra_ca ]; then export SSL_CERT_FILE=/run/secrets/extra_ca; fi; \
-    uv pip install --python "$VIRTUAL_ENV/bin/python" ".[postgres]"
+    uv pip install --python "$VIRTUAL_ENV/bin/python" --constraint requirements.lock ".[postgres]"
 
 # 2) The application itself (fast layer, no dependency resolution).
 COPY backend/ ./
