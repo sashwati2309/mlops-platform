@@ -154,3 +154,29 @@ others." CHANGELOG: "Fixed: login rate limiting behind the bundled nginx keyed e
 the web container's address; it now sees the real client IP (`DRIFTWISE_FORWARDED_ALLOW_IPS`,
 `DRIFTWISE_TRUSTED_PROXIES`, `driftwise api --forwarded-allow-ips`). nginx no longer forwards
 client-supplied `X-Forwarded-For` entries."
+
+### FP-05 — `make dev-demo`: no-Docker dev mode with demo data  (2026-12-25)
+**What:** new command in all three front doors — `make dev-demo`, `scripts/dev.sh dev-demo`,
+`.\scripts\dev.ps1 dev-demo` (added to the `ValidateSet`, the help text and the dispatch). It is
+`dev` with the backend started as `driftwise dev --demo` (the flag already existed: it seeds demo
+users, both models with 14 days of history, drift and events into the SQLite store under
+`.driftwise/`, then serves the API with the in-process worker) plus the Vite dev server.
+`cmd_dev` / `Invoke-Dev` take an optional demo switch, so `dev` is unchanged. Seeding is
+idempotent (second start: "already exists — skipped").
+**Why:** RESUME §4.2 — `make dev` started with an empty database; the docs told people to run
+`seed --demo` by hand.
+**Tests / dry run (real runs, stopped after the checks):**
+- `make dev-demo` (fresh `.driftwise/`): API and Vite answering after 18 s (seed ≈ 12 s);
+  `/api/v1/models` → `iris-classifier` champion v3, `breast-cancer-screening` v2;
+  `/api/v1/system/info` through the Vite proxy (:5173) → `demo_mode: true`.
+- `scripts/dev.sh dev-demo` (already seeded): up in 4 s, both models "already exists — skipped".
+- `pwsh scripts/dev.ps1 dev-demo` (fresh `.driftwise/`): up in 18 s, login + models through the
+  Vite proxy → both champions; processes stop with the group.
+- `make help`, `dev.sh help`, `dev.ps1 help` list `dev-demo`; `dev.ps1 bogus` → ValidateSet
+  error listing `dev-demo`; `check-powershell.ps1` OK; shellcheck `scripts/*.sh` OK.
+  (`backend/.venv` was a temporary symlink to this workstream's venv; removed afterwards.)
+**Docs updated:** Makefile/script help texts.
+**For fix-docs:** README / `docs/setup-guide.md` / `docs/user-guide.md` can now say
+"`make dev-demo` (Windows `.\scripts\dev.ps1 dev-demo`) — no-Docker dev mode with the demo data"
+instead of "run `driftwise seed --demo` after `make dev`". CHANGELOG: "Added: `make dev-demo` /
+`dev.ps1 dev-demo`."
