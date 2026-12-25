@@ -245,3 +245,69 @@ variables; 4 wrong logins → `401 401 401 429` (passthrough works); `smoke.sh` 
 **For fix-docs:** CHANGELOG: "Fixed: `DRIFTWISE_LOGIN_MAX_ATTEMPTS`, `DRIFTWISE_LOGIN_WINDOW_SECONDS`,
 `DRIFTWISE_MAX_REQUEST_MB` and `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` set in `.env` now reach
 the containers."
+
+---
+
+## Summary for the coordinator
+
+| # | Commit | Subject |
+|---|---|---|
+| FP-03 | `314032d` | fix(api): parse dataset uploads off the event loop |
+| FP-04 | `f901bc8` | test(backend): mark every integration module as integration |
+| FP-01 | `7a3e7fa` | fix(web): stop proxying /readyz and /metrics on the public port |
+| FP-02 | `7aef316` | fix(security): rate-limit logins by the real client IP behind nginx |
+| FP-05 | `9fd7e4e` | feat(scripts): add dev-demo, the no-Docker dev mode with demo data |
+| FP-06 | `617fdb8` | ci: add a security job running pip-audit, bandit and npm audit |
+| FP-07 | `5535954` | docs(adr): retitle ADR 0005 to Postgres, S3 storage and SQLite |
+| FP-08 | `44a278b` | fix(compose): pass the hardening settings through to the backend |
+
+Backend suite: 526 passed / 2 skipped before → **531 passed / 2 skipped, 97 %** after
+(+2 concurrency, +2 proxy, +1 marker guard; CLI test extended). `-m integration` 229 +
+`-m "not integration"` 302 = 531 collected.
+
+### Proposed CHANGELOG lines (Unreleased)
+* **Added** — `make dev-demo` / `scripts/dev.sh dev-demo` / `.\scripts\dev.ps1 dev-demo`: the
+  no-Docker dev mode with demo data seeded. CI `security` job (pip-audit, bandit, npm audit).
+  `driftwise api --forwarded-allow-ips`.
+* **Changed** — The web container no longer proxies `/readyz` and `/metrics` (404 on the public
+  port; scrape `api:8000` on the compose network or `127.0.0.1:8000`). nginx's request-body
+  limit follows `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (was a fixed `100m`;
+  `DRIFTWISE_MAX_UPLOAD_SIZE` is now an optional override). nginx overwrites `X-Forwarded-For`
+  instead of appending. `smoke.sh` / `smoke.ps1` read readiness from
+  `/api/v1/system/health`. ADR 0005 retitled.
+* **Fixed** — A large dataset upload blocked the API's event loop (worst `/healthz` gap
+  3.9 s → 65 ms). Login rate limiting behind nginx keyed every client on the web container's
+  address; it now uses the real client IP (`DRIFTWISE_FORWARDED_ALLOW_IPS`,
+  `DRIFTWISE_TRUSTED_PROXIES`). Hardening settings (`DRIFTWISE_LOGIN_*`,
+  `DRIFTWISE_MAX_REQUEST_MB`, `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS`) set in `.env` now reach
+  the containers. `pytest -m integration` selects every integration test.
+
+### Proposed SECURITY.md wording (replaces the matching hardening bullets)
+> * `/readyz` and `/metrics` are not exposed on the public web port (they answer `404` there);
+>   probe and scrape the API container on the internal network.
+> * The bundled nginx overwrites `X-Forwarded-For` with the client address, and the API trusts
+>   that header only from private-network peers (`DRIFTWISE_FORWARDED_ALLOW_IPS`), so login
+>   rate limiting sees real client IPs. List proxies in front of nginx in
+>   `DRIFTWISE_TRUSTED_PROXIES`; never set either to `*` while those ports are reachable by
+>   others.
+> * Uploads are limited by `DRIFTWISE_MAX_UPLOAD_MB` (enforced by the API while the body streams;
+>   the web container accepts that + 1 MB).
+> * Dependencies are audited in CI (`pip-audit`, `npm audit --omit=dev`, `bandit`); accepted
+>   advisories are listed with their reason in `.github/workflows/ci.yml`.
+
+### Other docs to align (owned by fix-docs)
+* `SECURITY.md` line 57 (`DRIFTWISE_MAX_UPLOAD_SIZE`), `docs/setup-guide.md` 413 row → see above.
+* README / setup guide / user guide: mention `make dev-demo`.
+* `CONTRIBUTING.md` CI job list: add `security`.
+* `docs/testing.md`: `pytest -m integration` / `-m "not integration"` now partition the suite.
+
+### Known gaps / caveats
+* pip-audit ignores **CVE-2026-137940** (Pillow, no fixed release; transitive via matplotlib,
+  not reachable). Drop the ignore once Pillow ships a fix — CI will otherwise keep passing.
+* With the default private-range trust, processes on the Docker host (or a LAN, if ports are
+  published there) can still set `X-Forwarded-For` when talking to the API port directly;
+  documented with the subnet-narrowing recipe in `docs/deployment.md`.
+* nginx still passes a client-supplied `X-Forwarded-Proto` through (unchanged; only affects the
+  scheme the API sees, nothing security-relevant uses it today).
+* Images `driftwise/{backend,frontend,mlflow}:fixplat` and `caddy:2-alpine` remain on the shared
+  daemon; all `fixplat` containers and volumes were removed.
