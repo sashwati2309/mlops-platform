@@ -28,6 +28,10 @@ describe("App shell", () => {
       await screen.findByRole("link", { name: /All systems operational/ }),
     ).toBeInTheDocument();
     expect(await screen.findByText("Demo workspace")).toBeInTheDocument();
+    // Unit tests run against a "real" API build (no VITE_API_MOCK): the note must not claim the
+    // data resets — only the in-browser mock does.
+    expect(screen.getByText("Sample models and traffic, seeded at start-up.")).toBeInTheDocument();
+    expect(screen.queryByText(/resets on reload/)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Account menu for Avery Chen/ }));
     expect(await screen.findByRole("menuitem", { name: /Sign out/ })).toBeInTheDocument();
   });
@@ -56,15 +60,16 @@ describe("App shell", () => {
   it("switches theme from the palette and the theme menu", async () => {
     const { user } = renderApp("/");
     await screen.findByRole("navigation", { name: "Main" });
-    expect(document.documentElement).toHaveClass("dark");
+    // Default is "system"; jsdom reports a light colour scheme.
+    expect(document.documentElement).not.toHaveClass("dark");
     await user.click(screen.getByRole("button", { name: /Search or jump to/ }));
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
-    await user.click(within(dialog).getByText(/Switch to light theme/));
-    await waitFor(() => expect(document.documentElement).not.toHaveClass("dark"));
-    expect(localStorage.getItem("driftwise.theme")).toBe("light");
-    await user.click(screen.getByRole("button", { name: /Change theme/ }));
-    await user.click(await screen.findByRole("menuitemradio", { name: /Dark/ }));
+    await user.click(within(dialog).getByText(/Switch to dark theme/));
     await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
+    expect(localStorage.getItem("driftwise.theme")).toBe("dark");
+    await user.click(screen.getByRole("button", { name: /Change theme/ }));
+    await user.click(await screen.findByRole("menuitemradio", { name: /Light/ }));
+    await waitFor(() => expect(document.documentElement).not.toHaveClass("dark"));
   });
 
   it("opens the mobile navigation sheet", async () => {

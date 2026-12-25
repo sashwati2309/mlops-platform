@@ -38,7 +38,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api/endpoints";
-import { qk, useMonitoringSummary } from "@/lib/api/hooks";
+import { qk, useMonitoringSummary, usePolicies } from "@/lib/api/hooks";
+import { checkSchedule } from "@/lib/domain";
 import type { DriftTimelinePoint } from "@/lib/api/types";
 import { formatDate, formatPercent } from "@/lib/format";
 
@@ -53,6 +54,8 @@ export default function MonitoringPage() {
       staleTime: 60_000,
     })),
   });
+  const policies = usePolicies(rows.map((r) => r.model_name));
+  const schedule = policies.data ? checkSchedule(policies.data) : null;
   const series = rows.map((r, i) => ({
     name: r.model_name,
     color: SERIES[i % SERIES.length]!,
@@ -88,7 +91,7 @@ export default function MonitoringPage() {
           label="Models monitored"
           icon={Radar}
           value={rows.length}
-          footnote="Scheduled checks every 6 hours"
+          footnote={schedule ? `Scheduled checks ${schedule}` : "Scheduled checks per model policy"}
         />
         <StatCard
           loading={summary.isPending}
