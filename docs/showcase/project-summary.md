@@ -49,8 +49,10 @@ Driftwise closes the loop in one product:
 * **No extra infrastructure for jobs.** A database-backed queue with an atomic conditional
   `UPDATE` claim works on both SQLite and Postgres; jobs stream logs and progress into their row;
   heartbeats recover jobs from crashed workers.
-* **A fair promotion gate.** The champion is re-scored on the candidate's hold-out set, so a
-  candidate whose test data contains new production rows is not compared with stale metrics.
+* **A fair promotion gate with guardrails.** The champion is re-scored on the candidate's
+  hold-out set, so a candidate whose test data contains new production rows is not compared with
+  stale metrics, and guardrail metrics (log loss, ROC AUC by default) reject a candidate that wins
+  on accuracy but becomes badly calibrated.
 * **Production-shaped platform.** Non-root multi-stage Docker images, a health-gated Compose stack
   (Postgres, S3-compatible storage, MLflow, API, worker, nginx-served console), Prometheus metrics,
   JSON logs, an optional HTTPS overlay, and a tag-triggered multi-arch release workflow.
@@ -75,13 +77,14 @@ Full details: [architecture](../architecture.md).
 
 | | |
 |---|---|
-| **Automated tests** | 500+ backend tests (unit + integration, SQLite and PostgreSQL) at **97 %** coverage; 150 frontend tests at **~90 %** line coverage; 74 Playwright end-to-end tests on desktop and mobile with axe accessibility checks; a CI compose smoke test of the real stack |
-| **Security review** | 13 findings fixed — 1 high (models are loaded only as skops files with Driftwise's own allow-list, so a write to MLflow cannot execute code), 5 medium (token revocation on password change, login rate limiting, streaming body limits, weak-secret refusal, bounded predict input), 7 low; `bandit`, `pip-audit` and `npm audit` clean |
+| **Automated tests** | 629 backend tests (unit + integration, SQLite and PostgreSQL) at **97 %** coverage; 241 frontend tests at **91 %** line coverage; 118 Playwright end-to-end tests on desktop and mobile with axe accessibility checks and a console-error sweep over 29 routes; a CI security audit and a compose smoke test of the real stack |
+| **Security review** | 13 findings fixed — 1 high (models are loaded only as skops files with Driftwise's own allow-list, so a write to MLflow cannot execute code), 5 medium (token revocation on password change, login rate limiting, streaming body limits, weak-secret refusal, bounded predict input), 7 low; `bandit`, `pip-audit` and `npm audit` clean and enforced in CI |
+| **Independent review** | A fresh-eyes staff-engineer review found 39 issues (promotion race, label handling, input validation, a single-metric gate, unscoped API keys, mock text in the real UI, unlocked dependencies, …); 36 were fixed with tests, 2 partly (the licence is the owner's choice; models cannot be archived yet) and 1 is an owner decision — tracked in [the review](../handoff/review.md#resolution-2026-12-25) |
 | **Closed loop, measured** | In the core integration test, after drift the old champion is right ≈ 56 % of the time on drifted traffic; the automatically retrained champion ≈ 96 %. In the demo seed, live accuracy drops from ≈ 0.95 to ≈ 0.65 during a drift episode and recovers after the drift-triggered retrain. |
-| **API surface** | 41 REST paths (49 operations), OpenAPI documented and snapshot-tested, uniform error envelope, role-based access on every endpoint (tested as a matrix) |
+| **API surface** | 42 REST paths (51 operations), OpenAPI documented and snapshot-tested, uniform error envelope, role-based access on every endpoint (tested as a matrix) |
 | **Serving latency** | Single-row inference ≈ 6 ms (logistic regression) to ≈ 7–12 ms (200-tree random forest) on a shared 4-CPU container |
 | **Setup time** | One command (`make demo` / `.\scripts\dev.ps1 demo`); the demo seed builds two weeks of realistic history — two models, six versions, ~10,000 predictions — in about 20 seconds |
-| **Codebase** | ≈ 11k lines of typed Python (ruff + mypy), ≈ 20k lines of strict TypeScript, 6 architecture decision records, full docs set |
+| **Codebase** | ≈ 13k lines of typed Python in the `driftwise` package (ruff + mypy), ≈ 26k lines of strict TypeScript in `frontend/src` (tests next to the code included), 6 architecture decision records, full docs set |
 
 ## Tech stack
 

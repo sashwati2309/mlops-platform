@@ -42,7 +42,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 > traffic; the retrained one ~96 %.
 >
 > Under the hood: FastAPI, MLflow 3 (aliases instead of the deprecated stages), scikit-learn,
-> PostgreSQL, a React + TypeScript console, Docker Compose — and 700+ automated tests.
+> PostgreSQL, a React + TypeScript console, Docker Compose — and nearly 1,000 automated tests.
 >
 > It runs locally with one command. Code and docs: [link to the repository]
 >
@@ -61,6 +61,8 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 > **1. A fair promotion gate.** A retrained model is evaluated on a test split that now contains
 > fresh production data. Comparing that with the champion's metrics from months ago is apples to
 > oranges — so Driftwise re-scores the champion on the candidate's own hold-out before deciding.
+> And winning on accuracy is not enough: guardrail metrics (log loss, ROC AUC) must not get
+> worse, so a more accurate but badly overconfident model stays out of production.
 >
 > **2. No message broker.** Jobs (training, drift checks, retrain pipelines) live in a database
 > table. Workers claim them with an atomic conditional UPDATE, which works on both SQLite (dev
@@ -75,7 +77,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 > control plane with RBAC and hashed API keys, a React 19 + TypeScript console, Prometheus
 > metrics, and CI that boots the full Docker stack and smoke-tests it.
 >
-> 500+ backend tests at 97 % coverage, 150 frontend tests, 74 Playwright end-to-end tests.
+> 629 backend tests at 97 % coverage, 241 frontend tests, 118 Playwright end-to-end tests.
 >
 > Repository with architecture docs and ADRs: [link]
 >
@@ -97,7 +99,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 >
 > `make demo` and it's running on your laptop. [link]
 >
-> #MLOps #MachineLearning #OpenSource #BuildInPublic
+> #MLOps #MachineLearning #BuildInPublic
 
 **Media:** `hero-dark.png` or `overview-mobile-dark.png` + `playground-mobile-dark.png` side by side.
 
@@ -110,3 +112,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
   image to your profile's *Featured* section.
 * Make sure the repository README, screenshots and demo tour are on the default branch before
   posting — that is where people will click.
+* The screenshots and the tour come from the console's built-in demo data (mock mode); say
+  "demo data" if a caption needs it.
+* Don't call the project open source until a licence has been chosen and a `LICENSE` file is in
+  the repository.

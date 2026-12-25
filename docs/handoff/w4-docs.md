@@ -60,3 +60,69 @@ keeps its `\|` escapes).
 **Docs updated:** `docs/handoff/review.md` (append-only section).
 **Next / caveats:** R-01 and R-02 need the owner; R-24 (archive models) is open for a later
 release.
+
+### W4-19 — Accuracy pass over the README, guides, policies and showcase  (2026-12-25)
+**What:**
+- **Numbers** everywhere (README testing table and "nearly 1,000 automated tests", testing guide
+  §2 and §9, CHANGELOG, showcase kit): 629 / 2 skipped / 97 %, 241 in 25 files / 91 % lines,
+  118 e2e, Postgres subset 153; 42 REST paths (51 operations); codebase size re-counted
+  (`git ls-files` of `backend/src/*.py` ≈ 13.3k lines, `frontend/src/*.ts(x)` ≈ 26k lines).
+- **`make dev-demo`** (+ `.\scripts\dev.ps1 dev-demo`) in the README no-Docker section, setup
+  guide (mode table, §7.1 rewritten, cheat sheet), user guide intro and CONTRIBUTING; manual
+  installs use `-c requirements-dev.lock` like `backend/README.md`.
+- **Internal-only `/readyz` and `/metrics`:** setup guide (smoke description, `curl` example now
+  on `:8000`, service table), `docs/api.md` §3 note, `architecture.md` container diagram node and
+  the user guide's Settings → System row (the metrics link works in dev mode, `404` behind the web
+  container). Testing guide: smoke reads readiness from `/api/v1/system/health`.
+- **413 troubleshooting** → raise `DRIFTWISE_MAX_UPLOAD_MB` (nginx follows it).
+- **SECURITY.md:** password changes (self-service, admin, CLI), session-only routes for API keys,
+  unauthenticated routes vs what the web port exposes, nginx body limit derived from
+  `DRIFTWISE_MAX_UPLOAD_MB`, upload/predict validation, path-free job logs, the fix-platform
+  forwarded-IP wording (`DRIFTWISE_FORWARDED_ALLOW_IPS`, `DRIFTWISE_TRUSTED_PROXIES`, never `*`),
+  SRI-pinned docs assets, supply chain (lock files, CI audits, the one Pillow ignore).
+- **testing.md:** marker commands (`-m integration` / `-m "not integration"` partition the suite,
+  the conftest hook and its guard test), the flaky-test note dropped, layer table and notable
+  tests (promotion race, guardrail case, `/healthz` during uploads, proxy IPs), CI diagram and
+  table gain the `security` job and the production-bundle check.
+- **CONTRIBUTING:** CI job list incl. `security` (and the rule for ignoring an advisory),
+  `make dev-demo`, a unit-only test command, a *Dependencies* note on the lock files.
+- **User guide:** change password (Profile), admin reset and `driftwise reset-password`,
+  guardrails in the gate table and the policy table, the version page's gate verdict and
+  Promotion card, rollback toggling, create model from an upload with the target picker and
+  ignored columns (and the trainable-reference rules), current reference and schedule in the
+  model header, overview schedule and autopilot badge, dataset delete and `reference.changed`,
+  duplicate headers, `schema_error` detail keys, session-only routes for keys, label matching,
+  path-free job logs and enqueue-time hyperparameter checks, viewer notes; tutorial step 5 now
+  expects the retrain on a fresh demo (R-16) and step 6 mentions `guardrail_failed`.
+- **README:** guardrails in *Why* and the feature grid, models from uploads, password management,
+  internal-only probes, locked dependencies and CI audits; a note that the screenshots and tour
+  come from the built-in demo data (three-model mock story vs two models in `make demo`); no
+  "open source" claim about Driftwise (the only "open-source" words describe other tools).
+- **Also:** `ml-core.md` §8 (guardrails, six reason codes, `core/metrics.py`), glossary
+  (*Guardrail metrics*, gate codes, policy), `use-cases.md` (models from uploads in the console),
+  `docs/README.md` (wave-3/4 handoffs listed), showcase (guardrail design decision and interview
+  answer, security answer, review numbers, `#OpenSource` dropped from the LinkedIn draft plus tips
+  on "demo data" captions and not claiming open source before a licence exists).
+**Why:** The doc follow-ups listed in the fix-platform, fix-web, fix-docs, w4-backend and w4-web
+handoffs, review findings R-01 (docs), R-07 (docs), R-16 (docs), R-25, R-26 (docs), R-36.
+**Tests / dry run:** every new claim checked in code or config: `Makefile`/`dev.ps1` `dev-demo`,
+`scripts/smoke.sh` (`/api/v1/system/health`), `frontend/vite.config.ts` (dev proxy still forwards
+`/readyz`, `/metrics`), `pages/settings/system.tsx` (`/metrics` link), `a11y.spec.ts` (15 app
+pages + sign-in = 16), `frontend/e2e/` (11 core specs + 3 opt-in), UI strings (`Change password`,
+`Reset password`, `Generate`, `Your uploads`, `Target column`, `Guardrail metrics`,
+`Allowed regression`, `Autopilot on/off/· n of m`, the viewer note "sending predictions needs the
+Editor role"), `core/promotion.py` (order of checks, defaults `log_loss`/`roc_auc_ovr`, 0.05),
+`services/datasets.py` (20 rows, 2 per class), `test_security_auth.py` `PUBLIC_ROUTES`, the
+`--ignore-vuln` in `ci.yml`. `grep` for stale numbers (`526`, `150`, `74`, `500+`, `700+`,
+`41 paths`, `49 operations`, "five decision codes") outside handoff logs → none.
+`check_links.py .` → 0 broken; `check_tables.py` over every touched file → 0 bad rows;
+`check-mermaid.mjs $(git ls-files '*.md')` → 15/15 blocks parse (changed: `architecture.md`
+container diagram, `testing.md` CI diagram; self-test `bad.md` still fails as it should).
+**Docs updated:** `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md` (two wording
+fixes), `docs/README.md`, `docs/api.md`, `docs/architecture.md`, `docs/glossary.md`,
+`docs/ml-core.md`, `docs/setup-guide.md`, `docs/testing.md`, `docs/use-cases.md`,
+`docs/user-guide.md`, `docs/showcase/*`.
+**Next / caveats:** `make setup` / `scripts/dev.sh setup` / `dev.ps1 setup` still install
+`backend[dev]` without the lock file (scripts are not docs; worth a one-line change by a platform
+workstream). `docs/api.md` was reviewed only for the `/readyz`/`/metrics` note (w4-backend
+updated the rest).

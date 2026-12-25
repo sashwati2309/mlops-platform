@@ -57,8 +57,10 @@ truth) arrive 3–12 months later, so accuracy cannot be measured quickly.
 
 **How Driftwise handles it**
 
-1. Register the model on the historical, approved training data (uploaded CSV → `POST /models`
-   with `dataset: "dataset:<id>"` and the target column). Encode categorical fields first.
+1. Register the model on the historical, approved training data: upload the CSV, then pick it
+   in **Create model** with its target column (or `POST /models` with `dataset: "dataset:<id>"`
+   and `target`). Encode categorical fields first — columns that are not numeric are ignored, and
+   the console names them.
 2. The decision service calls `predict` with an API key and stores the returned prediction `id`
    next to the application.
 3. A daily scheduled **drift check** flags `loan_amount` and `applicant_age` (high PSI) within a
