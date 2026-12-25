@@ -6,16 +6,14 @@ import { renderApp } from "@/test/utils";
 describe("Settings", () => {
   it("shows the profile and role cards", async () => {
     renderApp("/settings", { as: "editor" });
-    expect(
-      await screen.findByText("Jordan Patel", { selector: "h2" }, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Jordan Patel", { selector: "h2" })).toBeInTheDocument();
     expect(screen.getByText("editor@driftwise.dev", { selector: "p" })).toBeInTheDocument();
     expect(screen.getByText("Your role")).toBeInTheDocument();
   });
 
   it("changes theme and density", async () => {
     const { user } = renderApp("/settings/appearance");
-    await user.click(await screen.findByRole("radio", { name: /Light/ }, { timeout: 8000 }));
+    await user.click(await screen.findByRole("radio", { name: /Light/ }));
     await waitFor(() => expect(document.documentElement).not.toHaveClass("dark"));
     await user.click(screen.getByRole("radio", { name: "Compact" }));
     expect(document.documentElement.dataset.density).toBe("compact");
@@ -23,9 +21,7 @@ describe("Settings", () => {
 
   it("creates an API key, shows it once, and revokes keys", async () => {
     const { user } = renderApp("/settings/api-keys", { as: "admin" });
-    expect(
-      await screen.findByText("ci-pipeline", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("ci-pipeline")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Create key/ }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Create key" }));
@@ -53,14 +49,12 @@ describe("Settings", () => {
 
   it("blocks API keys for viewers", async () => {
     renderApp("/settings/api-keys", { as: "viewer" });
-    expect(
-      await screen.findByText("API keys need the Editor role", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("API keys need the Editor role")).toBeInTheDocument();
   });
 
   it("lets admins add users and change roles", async () => {
     const { user } = renderApp("/settings/users", { as: "admin" });
-    expect(await screen.findByText("Sam Okafor", undefined, { timeout: 8000 })).toBeInTheDocument();
+    expect(await screen.findByText("Sam Okafor")).toBeInTheDocument();
     await user.click(screen.getByRole("combobox", { name: "Role for Sam Okafor" }));
     await user.click(await screen.findByRole("option", { name: "Editor" }));
     await waitFor(() =>
@@ -88,17 +82,13 @@ describe("Settings", () => {
 
   it("hides user management from non-admins", async () => {
     renderApp("/settings/users", { as: "editor" });
-    expect(
-      await screen.findByText("Admins only", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Admins only")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Users/ })).not.toBeInTheDocument();
   });
 
   it("shows system health and platform links", async () => {
     renderApp("/settings/system");
-    expect(
-      await screen.findByText("Application database", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Application database")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: /MLflow UI/ })).toHaveAttribute(
       "href",
       "http://localhost:5000",

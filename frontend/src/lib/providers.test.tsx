@@ -47,9 +47,7 @@ describe("auth session", () => {
       ),
     );
     renderApp("/");
-    expect(
-      await screen.findByText("Database unavailable", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Database unavailable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Try again/ })).toBeInTheDocument();
   });
 });

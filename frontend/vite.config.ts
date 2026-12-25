@@ -66,7 +66,9 @@ export default defineConfig(({ mode }) => {
       // Only the design-token stylesheet is loaded (raw) by tests — see src/styles/contrast.test.ts.
       css: { include: [/globals\.css/] },
       include: ["src/**/*.test.{ts,tsx}"],
-      testTimeout: 15000,
+      // Generous because CI runners and dev machines are often shared: the a11y sweep renders and
+      // audits a dozen pages in one test. A hung test still fails, just later.
+      testTimeout: 30_000,
       coverage: {
         provider: "v8",
         include: ["src/**/*.{ts,tsx}"],

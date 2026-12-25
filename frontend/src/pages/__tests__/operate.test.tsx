@@ -17,7 +17,7 @@ describe("Jobs", () => {
 
   it("launches a simulate-traffic job from the dialog", async () => {
     const { user } = renderApp("/jobs?launch=simulate_traffic", { as: "editor" });
-    const dialog = await screen.findByRole("dialog", undefined, { timeout: 8000 });
+    const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: /Simulate traffic/ })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -33,7 +33,7 @@ describe("Jobs", () => {
 
   it("switches job types and submits a training job with hyper-parameters", async () => {
     const { user } = renderApp("/jobs?launch=train", { as: "admin" });
-    const dialog = await screen.findByRole("dialog", undefined, { timeout: 8000 });
+    const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Trees")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("radio", { name: /^Drift check/ }));
     expect(await within(dialog).findByLabelText("Minimum samples")).toBeInTheDocument();
