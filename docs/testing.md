@@ -204,6 +204,7 @@ recorded by `npm run demo:record` (`e2e/demo-tour.spec.ts` plus an ffmpeg conver
 | Stack smoke | `make demo && make smoke` (Windows: `.\scripts\dev.ps1 demo; .\scripts\smoke.ps1`) | Waits for `/healthz`, checks `/api/v1/system/info`, signs in, waits until the database and MLflow report `up` in `/api/v1/system/health`, lists models and makes a schema-driven prediction — public routes only, so it also works against a remote deployment |
 | Smoke against no-Docker mode | `scripts/smoke.sh --base-url http://localhost:8000` | Same checks against `driftwise dev` |
 | Smoke against a server | `scripts/smoke.sh --base-url https://driftwise.example.com` | Post-deploy verification |
+| Docs links | `python3 scripts/check-docs-links.py` | Every relative link, `#anchor` and image in the tracked Markdown files points at something that exists. Needs only Python 3.11+ and git, prints `file:line: message` and exits 1 when a link is broken; `--self-test` checks the checker itself |
 
 ## 7. Continuous integration
 
