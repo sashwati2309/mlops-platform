@@ -55,33 +55,49 @@ the test that covers it.
   the database on every request, so demotion and deactivation apply immediately. **Changing a
   password revokes every token issued before** (`users.password_changed_at`; older tokens get
   `401 token_revoked`).
+* **Password changes:** any signed-in user can change their own password
+  (`POST /api/v1/auth/password`; the current password is required, wrong guesses are
+  rate-limited like sign-ins, and the response carries a fresh token), an admin can reset another user's
+  password, and an operator can run `driftwise reset-password EMAIL` on the server. Every change
+  revokes older tokens and is recorded as `user.password_changed`.
 * **API keys** (`X-API-Key: dw_…`) are shown once at creation. Only their **SHA-256 digest**
   (re-checked in constant time) and an 8-character display prefix are stored. A key acts with
   its owner's *current* role, records when it was last used, and stops working when it is revoked
   or its owner is disabled. A password change does not revoke API keys; revoke them explicitly.
+  Keys **cannot use session-only routes**: `/api/v1/api-keys`, `/api/v1/users` and
+  `/api/v1/auth/password` answer `403 session_required` to any key, whatever its owner's role,
+  so a leaked key cannot mint its own successor, manage users or change a password.
 * **Role-based access control** on every endpoint: `viewer` (read), `editor` (also train,
   promote, roll back, predict, label, upload, edit policies, manage own API keys) and `admin`
   (everything, including users). Nobody can delete or deactivate themselves, and the last active
   admin cannot be demoted, deactivated or deleted.
-* **Public endpoints** are only `/healthz`, `/readyz`, `/metrics`, `GET /api/v1/system/info`,
-  `POST /api/v1/auth/login` and the API docs (`/api/docs`, `/api/redoc`,
-  `/api/v1/openapi.json`). An automated test enumerates every route of the OpenAPI document,
+* **Unauthenticated endpoints** are only `/healthz`, `/readyz`, `/metrics`,
+  `GET /api/v1/system/info`, `POST /api/v1/auth/login` and the API docs (`/api/docs`,
+  `/api/redoc`, `/docs/oauth2-redirect`, `/api/v1/openapi.json`). Of these, `/readyz` and
+  `/metrics` are **not exposed on the public web port** (the web container answers `404`); probe
+  and scrape them on the API port from the internal network. An automated test enumerates every route of the OpenAPI document,
   fails if a new route answers without credentials, and checks each route's minimum role against
   the specification.
 * Lifecycle and security-relevant actions (training, promotions, rollbacks, rejections, drift,
-  policy changes, dataset uploads, user creation, API key creation and revocation) are written to
-  the **activity log** with the acting user.
+  policy changes, dataset uploads and deletions, reference changes, user creation, password
+  changes, API key creation and revocation) are written to the **activity log** with the acting
+  user.
 
 ### Data handling
 
 * **Request bodies are limited while they stream** (`DRIFTWISE_MAX_REQUEST_MB`, default 10;
   uploads `DRIFTWISE_MAX_UPLOAD_MB`, default 50, plus 1 MB) and refused with
-  `413 payload_too_large` before anything is buffered.
+  `413 payload_too_large` before anything is buffered. The web container's nginx derives its own
+  body limit from the same `DRIFTWISE_MAX_UPLOAD_MB` (that + 1 MB), so one setting drives both.
 * **Uploads** must be CSV text (`.csv`, `.txt` or no extension; no binary content; at most
-  1,000,000 rows and 500 columns), are validated against the model schema, and are stored under
-  generated names in `DRIFTWISE_DATA_DIR` — a client-supplied path never reaches the file system.
+  1,000,000 rows and 500 columns; no repeated column names), are validated against the model
+  schema, and are stored under generated names in `DRIFTWISE_DATA_DIR` — a client-supplied path
+  never reaches the file system. A failed upload leaves no file behind, and an admin can delete
+  uploads (`DELETE /api/v1/datasets/{id}`, which only ever removes files inside the data
+  directory).
 * **Predictions** copy only the model's schema features out of the request and refuse non-finite
-  values (`NaN`, `Infinity`) with `422 schema_error`.
+  values (`NaN`, `Infinity`), values beyond the 32-bit float range, booleans and text with
+  `422 schema_error`. Training hyperparameters are validated before a job is queued.
 * Prediction requests and responses are stored in the application database for monitoring.
   Do not send personal data you are not allowed to retain, or put the database under your data
   retention policy.
@@ -93,7 +109,9 @@ the test that covers it.
 * The **web container** sends a strict Content-Security-Policy, `X-Frame-Options: DENY`,
   `nosniff`, `Referrer-Policy`, `Permissions-Policy` and `Cross-Origin-Opener-Policy` on every
   page.
-* **Errors** never include stack traces or internal messages (`500 internal_error`). Client
+* **Errors** never include stack traces or internal messages (`500 internal_error`), and job
+  logs, which every viewer can read, carry a one-line error without server paths (the traceback
+  goes to the server log only). Client
   request ids are accepted only in a safe format, and text logs escape control characters, so
   user input cannot forge log lines.
 * The Driftwise images (backend, MLflow, web) run as **non-root** users.
@@ -128,12 +146,17 @@ otherwise, with the reason logged). Keep MLflow and the object store on a privat
   design.** Keep them on private interfaces (an SSH tunnel for their UIs) or behind an
   authenticating proxy.
 * **`/metrics` and `/readyz` are for the internal network only.** The web container on port 3000
-  does not proxy them; Prometheus and orchestrators should reach the API directly on the compose
-  network (`api:8000`), whose host port is bound to `127.0.0.1` by default. They expose model
-  names and counters, no credentials.
-* Behind a reverse proxy, set `FORWARDED_ALLOW_IPS` (uvicorn) to the proxy's address so login
-  rate limiting sees real client addresses. The limiter is per API process, so the effective
-  limit is multiplied by the number of API workers.
+  answers `404` for both; Prometheus and orchestrators should reach the API directly on the
+  compose network (`api:8000`), whose host port is bound to `127.0.0.1` by default. They expose
+  model names and counters, no credentials.
+* **Client addresses behind proxies:** the bundled nginx overwrites `X-Forwarded-For` with the
+  client address, and the API trusts that header only from private-network peers
+  (`DRIFTWISE_FORWARDED_ALLOW_IPS`, passed to `driftwise api --forwarded-allow-ips`), so login
+  rate limiting sees real client IPs. List proxies in front of nginx in
+  `DRIFTWISE_TRUSTED_PROXIES`. Never set either to `*` while those ports are reachable by
+  others; narrowing the trusted range to the compose network's subnet is described in the
+  [deployment guide](docs/deployment.md#client-ip-addresses-behind-proxies). The limiter is per
+  API process, so the effective limit is multiplied by the number of API workers.
 * Restrict `DRIFTWISE_CORS_ORIGINS` to the front-ends you actually run.
 * Back up the database and object store, and protect the backups like the live data.
 * Apply updates: Dependabot keeps dependencies current in this repository; pull new releases
@@ -144,16 +167,22 @@ otherwise, with the reason logged). Keep MLflow and the object store on a privat
 * The console keeps its access token in `localStorage`. A cross-site scripting bug could read
   it; this is mitigated by the web container's strict CSP and the token's expiry and revocation
   on password change. Moving to an `HttpOnly` cookie would need CSRF protection.
-* The API docs pages (Swagger UI, ReDoc) load their scripts from the jsDelivr CDN.
+* The API docs pages (Swagger UI, ReDoc) load pinned versions of their scripts and styles from
+  the jsDelivr CDN with Subresource Integrity hashes, so they need internet access (they are not
+  self-hosted).
 * Token revocation has one-second resolution: a token issued in the same second as a password
   change survives until it expires.
 
 ### Supply chain
 
-At release, `pip-audit` (resolved environment and the declared minimum versions) and
-`npm audit` reported no known vulnerabilities, and `bandit -r backend/src` reported no issues
-(three annotated, justified exceptions). The declared minimum versions in
-`backend/pyproject.toml` are the first releases without known advisories.
+Backend dependencies are locked (`backend/requirements.lock`, `backend/requirements-dev.lock`)
+and installed as constraints by the Docker image and CI, so builds are reproducible; the frontend
+uses `package-lock.json`. Dependencies are audited in CI on every push (`pip-audit`,
+`npm audit --omit=dev`, `bandit -r backend/src`); accepted advisories are listed with their
+reason in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — currently one Pillow
+advisory with no fixed release, in code Driftwise never calls. `bandit` reports no issues (three
+annotated, justified exceptions). The declared minimum versions in `backend/pyproject.toml` are
+the first releases without known advisories.
 
 ### Out of scope
 

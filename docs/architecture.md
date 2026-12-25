@@ -46,7 +46,7 @@ flowchart TB
     SPA["Web console (React SPA)<br/>TanStack Query · typed API client"]
   end
   subgraph web["web container (nginx)"]
-    NGX["static files + reverse proxy<br/>/api /healthz /readyz /metrics"]
+    NGX["static files + reverse proxy<br/>/api /healthz<br/>(/readyz, /metrics → 404)"]
   end
   subgraph backend["backend image (Python)"]
     API["api: FastAPI app<br/>auth · RBAC · routers · serving cache"]
@@ -398,7 +398,7 @@ with a signature and an input example). Runs carry `driftwise.model_name` and
 |---|---|
 | **Passwords** | bcrypt cost 12 (inputs above bcrypt's 72-byte limit are SHA-256 pre-hashed). Minimum 8 characters. A dummy bcrypt check runs for unknown e-mails, so timing does not reveal which accounts exist. |
 | **Console sessions** | JWT (HS256 only — `none` and other algorithms are rejected) signed with `DRIFTWISE_SECRET_KEY`, `typ=access`, required `exp`/`iat`/`sub`, 12-hour default lifetime; sent as `Authorization: Bearer`. A password change sets `users.password_changed_at` and revokes every older token (`401 token_revoked`). Expired or invalid tokens return `401` and the console signs the user out. |
-| **Machine access** | API keys `dw_` + 32 URL-safe random characters, shown once. Only the **SHA-256 digest** is stored (plus an 8-character display prefix); requests are looked up by digest and re-checked in constant time, so the plaintext never touches the database; `last_used_at` is recorded; revocation is immediate. A key acts with its owner's *current* role. |
+| **Machine access** | API keys `dw_` + 32 URL-safe random characters, shown once. Only the **SHA-256 digest** is stored (plus an 8-character display prefix); requests are looked up by digest and re-checked in constant time, so the plaintext never touches the database; `last_used_at` is recorded; revocation is immediate. A key acts with its owner's *current* role, but session-only routes (`/api-keys`, `/users`, `/auth/password`) answer `403 session_required` to any key, so a leaked key cannot mint a successor or manage users. |
 | **Authorization** | Ordered roles `viewer` < `editor` < `admin`, enforced per endpoint by a single dependency (`require_role`); the role is read from the database on every request. Two integration tests enumerate every OpenAPI operation: one fails if a route answers without credentials, the other checks each route's minimum role against SPEC §7. |
 | **Account safety** | Login errors do not reveal whether an email exists; 5 failures for one e-mail from one address within 5 minutes → `429 rate_limited` with `Retry-After` (in-process sliding window); disabled users are rejected; you cannot delete yourself or remove the last admin. |
 | **Production guard** | With `DRIFTWISE_ENVIRONMENT=production` the API refuses to start without an explicit secret key and admin password, with a short, repetitive or placeholder secret key (including the compose default), with the development or a short admin password, or with `CORS_ORIGINS=*`. |

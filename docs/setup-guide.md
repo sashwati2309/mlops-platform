@@ -31,6 +31,7 @@ verify the install, stop and reset it, upgrade, and fix the problems people actu
 | **Docker stack** | `make up` · `.\scripts\dev.ps1 up` | Postgres, RustFS (S3), MLflow server, API, worker, web console | Evaluating the product, demos, a realistic setup |
 | **Docker stack + demo** | `make demo` · `.\scripts\dev.ps1 demo` | The above plus a one-shot demo seed and a traffic simulator | First look, screenshots, the [tutorial](user-guide.md#your-first-closed-loop-in-10-minutes) |
 | **No-Docker dev mode** | `make dev` · `.\scripts\dev.ps1 dev` | API + in-process worker on SQLite and a local MLflow store, Vite dev server | Hacking on the code with hot reload |
+| **No-Docker dev mode + demo** | `make dev-demo` · `.\scripts\dev.ps1 dev-demo` | The above, with the demo models, history and drift seeded on start | Trying the product without Docker, the tutorial without Docker |
 | **Console only (mock API)** | `make dev-mock` · `.\scripts\dev.ps1 dev-mock` | The React console with an in-browser mock API (MSW) | Front-end work, a zero-dependency look at the UI |
 
 All four use the same scripts: `make <target>` is a thin wrapper over `scripts/dev.sh <target>`,
@@ -224,27 +225,23 @@ MLflow server or object store is needed.
 
 ```bash
 make setup        # creates backend/.venv (uv if available, else venv) + npm ci in frontend/
-make dev          # API on :8000 + console with hot reload on :5173; Ctrl+C stops both
+make dev-demo     # API on :8000 with demo data + console with hot reload on :5173; Ctrl+C stops both
 ```
 
 ```powershell
 .\scripts\dev.ps1 setup
-.\scripts\dev.ps1 dev
+.\scripts\dev.ps1 dev-demo
 ```
 
-`make dev` starts an empty workspace (only the admin user). To load the demo history, run the
-seed **from the repository root** in a second terminal while `make dev` is running — it must use
-the same `.driftwise/` folder:
+`dev-demo` runs the backend as `driftwise dev --demo`: on the first start it seeds the demo users,
+both models with 14 days of history, drift and events into `.driftwise/` (about 20 seconds), and
+later starts skip the seed ("already exists — skipped"). Open <http://localhost:5173> once both
+servers answer.
 
-```bash
-backend/.venv/bin/driftwise seed --demo           # macOS / Linux, ~20 s
-```
-
-```powershell
-.\backend\.venv\Scripts\driftwise.exe seed --demo  # Windows
-```
-
-Refresh the console at <http://localhost:5173>.
+`make dev` (`.\scripts\dev.ps1 dev`) starts the same two servers with an empty workspace (only the
+admin user). To add the demo history to it later, run the seed **from the repository root** in a
+second terminal while it runs — it must use the same `.driftwise/` folder:
+`backend/.venv/bin/driftwise seed --demo` (Windows: `.\backend\.venv\Scripts\driftwise.exe seed --demo`).
 
 ### 7.2 By hand
 
@@ -254,7 +251,7 @@ Backend (any OS; activate the virtual environment the way your shell expects):
 cd backend
 python -m venv .venv
 source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -e ".[dev]"              # add ",postgres" to talk to a Postgres database
+pip install -c requirements-dev.lock -e ".[dev]"   # add ",postgres" to talk to Postgres
 driftwise dev --demo                 # seeds demo data, then serves on http://localhost:8000
 ```
 
@@ -337,8 +334,9 @@ make smoke                    # or: scripts/smoke.sh
 .\scripts\smoke.ps1
 ```
 
-It waits for `/healthz` and `/readyz`, reads `/api/v1/system/info`, signs in as the admin, lists
-the models and — when a model has a champion — makes a real prediction built from the model's
+It waits for `/healthz`, reads `/api/v1/system/info`, signs in as the admin, waits until
+`/api/v1/system/health` reports the database and MLflow `up` (the same check as `/readyz`, which
+the web port does not expose), lists the models and — when a model has a champion — makes a real prediction built from the model's
 schema. Exit code 0 means every step passed. Options: `--base-url URL` (`-BaseUrl`), `--model NAME`,
 `--timeout SECONDS` (`-TimeoutSeconds`), `--insecure` (`-SkipCertificateCheck`) for self-signed TLS.
 It also works against the no-Docker API: `scripts/smoke.sh --base-url http://localhost:8000`.
@@ -348,8 +346,13 @@ It also works against the no-Docker API: `scripts/smoke.sh --base-url http://loc
 ```bash
 docker compose --profile demo ps -a     # seed: Exited (0); everything else Up / healthy
 curl -s http://localhost:3000/healthz   # {"status":"ok"}
-curl -s http://localhost:3000/readyz    # {"status":"ready","components":{"database":…,"mlflow":…}}
+curl -s http://localhost:8000/readyz    # {"status":"ready","components":{"database":…,"mlflow":…}}
 ```
+
+`/readyz` and `/metrics` are operator endpoints: the API port (`:8000`, bound to `127.0.0.1`)
+answers them, the public web port (`:3000`) returns `404` for both. Probe and scrape the API on
+the compose network (`api:8000`) or from the host — see
+[Monitoring and logs](deployment.md#monitoring-and-logs) in the deployment guide.
 
 In the console, **Settings → System** shows the health of the database, MLflow and the worker
 with their latencies. The health dot in the top bar turns amber or red when a component is down.
@@ -361,7 +364,7 @@ with their latencies. The health dot in the top bar turns amber or red when a co
 | **Web console** | <http://localhost:3000> | `admin@driftwise.dev` / `driftwise` |
 | API (Swagger UI) | <http://localhost:8000/api/docs> | Bearer token from `POST /api/v1/auth/login`, or an API key |
 | API (ReDoc) | <http://localhost:8000/api/redoc> | — |
-| Prometheus metrics | <http://localhost:8000/metrics> | none (keep private) |
+| Prometheus metrics | <http://localhost:8000/metrics> (API port only; `404` on :3000) | none (keep private) |
 | MLflow UI | <http://localhost:5000> | none (keep private) |
 | RustFS console (object store) | <http://localhost:9001/rustfs/console/> | access key `driftwise` / secret `driftwise-dev-password` |
 | Console in no-Docker mode | <http://localhost:5173> | same as the web console |
@@ -383,7 +386,7 @@ cp .env.example .env                  # Windows: Copy-Item .env.example .env
 
 | To change | Set in `.env` |
 |---|---|
-| Admin email / password | `DRIFTWISE_ADMIN_EMAIL`, `DRIFTWISE_ADMIN_PASSWORD` (used to create the first admin only; afterwards change it in **Settings → Users**) |
+| Admin email / password | `DRIFTWISE_ADMIN_EMAIL`, `DRIFTWISE_ADMIN_PASSWORD` (used to create the first admin only; afterwards change it in **Settings → Profile → Change password**, have another admin reset it in **Settings → Users**, or run `driftwise reset-password EMAIL`) |
 | JWT signing key | `DRIFTWISE_SECRET_KEY` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) |
 | Database / object-store passwords | `POSTGRES_PASSWORD`, `DRIFTWISE_OBJECT_STORE_SECRET_KEY` |
 | Host ports | `DRIFTWISE_WEB_PORT`, `DRIFTWISE_API_PORT`, `DRIFTWISE_MLFLOW_PORT`, and the object-store port variables |
@@ -415,7 +418,7 @@ make smoke
 
 Read the [changelog](../CHANGELOG.md) first. For servers (backups, pinned versions, rollback), see
 [Upgrading in the deployment guide](deployment.md#upgrading). In no-Docker mode, re-run
-`make setup` (or `pip install -e "backend[dev]"` and `npm ci`) after pulling; migrations run when
+`make setup` (or `pip install -c backend/requirements-dev.lock -e "backend[dev]"` and `npm ci`) after pulling; migrations run when
 `driftwise dev` starts.
 
 ## 11. Troubleshooting
@@ -467,7 +470,7 @@ logs of the failing service: `make logs SERVICE=api`.
 | Blank page or old UI after an upgrade | Hard-refresh (Ctrl+Shift+R / ⌘⇧R). `index.html` is never cached, but a browser extension or proxy may cache it anyway. |
 | Mock data appears while running against a real backend | The mock service worker from `npm run dev:mock` is still registered for `localhost:5173`. Open DevTools → Application → Service Workers → *Unregister*, then reload. |
 | Signed out unexpectedly, "session expired" | Tokens last 12 hours (`DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES`), and restarting a no-Docker server without `DRIFTWISE_SECRET_KEY` set generates a new signing key, which signs everyone out. Sign in again or set a fixed key. |
-| Uploads fail with `413 Request Entity Too Large` | Raise `DRIFTWISE_MAX_UPLOAD_SIZE` (nginx) and `DRIFTWISE_MAX_UPLOAD_MB` (API, default 50). |
+| Uploads fail with `413 Request Entity Too Large` or `file_too_large` | Raise `DRIFTWISE_MAX_UPLOAD_MB` (default 50) in `.env` and restart (`make up`); the API enforces it and nginx accepts that + 1 MB automatically. `DRIFTWISE_MAX_UPLOAD_SIZE` only overrides nginx's limit. |
 | "No champion" when predicting | The model has no promoted version yet. Train one (**Models → model → Train**) and promote it, or let auto-promote do it. |
 
 ### Legacy checkouts (`.env` exports, manual bucket, MinIO)
@@ -494,7 +497,7 @@ Still stuck? Open an issue with the output of `make doctor`, `make ps` and the r
 | Smoke test | `make smoke` | `.\scripts\smoke.ps1` |
 | Stop / delete all data | `make down` / `make clean` | `.\scripts\dev.ps1 down` / `clean` |
 | Logs of one service | `make logs SERVICE=worker` | `.\scripts\dev.ps1 logs worker` |
-| No-Docker setup / run | `make setup` / `make dev` | `.\scripts\dev.ps1 setup` / `dev` |
+| No-Docker setup / run (empty / with demo) | `make setup` / `make dev` / `make dev-demo` | `.\scripts\dev.ps1 setup` / `dev` / `dev-demo` |
 | Console with mock API | `make dev-mock` | `.\scripts\dev.ps1 dev-mock` |
 | Tests / lint | `make test` / `make lint` | `.\scripts\dev.ps1 test` / `lint` |
 

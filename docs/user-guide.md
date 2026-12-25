@@ -5,7 +5,9 @@ equivalents for the things you will want to automate. It starts with a hands-on 
 takes you around the whole closed loop in about ten minutes.
 
 > **Before you start:** run the stack with demo data (`make demo` or `.\scripts\dev.ps1 demo`,
-> see the [setup guide](setup-guide.md)) and open <http://localhost:3000>. Screenshots show the
+> see the [setup guide](setup-guide.md)) and open <http://localhost:3000>. Without Docker,
+> `make dev-demo` (Windows: `.\scripts\dev.ps1 dev-demo`) seeds the same demo story and serves
+> the console on <http://localhost:5173>. Screenshots show the
 > console in both themes; they were captured from the console's built-in demo data, which has a
 > third model (a wine classifier) that the Docker demo seed does not create.
 
@@ -72,14 +74,18 @@ A `drift_check` job starts; when it succeeds, a new report appears on the *Monit
 **Retrain on drift** enabled in the model's policy, the check also queues a
 **`retrain_pipeline`** job with trigger `drift`.
 
-> If no retrain is queued, a drift-triggered retrain already succeeded inside the policy window
-> (a cooldown that stops a persisting shift from retraining on every check). Launch a
+> On a freshly seeded demo the check queues the retrain: the seeded drift retrain is days old and
+> the scheduler waits one interval before its first check. If no retrain is queued — for example
+> when you repeat the tutorial — a drift-triggered retrain already succeeded inside the policy
+> window (a cooldown that stops a persisting shift from retraining on every check). Launch a
 > **Retrain pipeline** job with **Force retrain** instead.
 
 **6. Watch the retrain and the gate (2 min).** Open the retrain job from **Jobs**. Logs stream
 live: the training frame (reference rows plus labelled production rows), the training run, the
 evaluation, and the **promotion decision** card — for example `beats_champion` with accuracy
-0.94 against the champion's 0.73, or `did_not_beat_champion`. The champion is re-scored on the candidate's own
+0.94 against the champion's 0.73, `did_not_beat_champion`, or `guardrail_failed` when the
+candidate wins on accuracy but its log loss or ROC AUC got worse by more than the policy allows
+(the card lists every guardrail check). The champion is re-scored on the candidate's own
 hold-out data, so the comparison is fair.
 
 **7. Check the result (1 min).** Back on the model, the **Versions** tab shows the new version.
@@ -138,14 +144,22 @@ More terms in the [glossary](glossary.md); the maths behind them in [ML core](ml
 Sign in with your email and password. In demo mode the page offers the demo accounts. Sessions
 last 12 hours by default; when a session expires you are returned to the sign-in page with a
 notice and, after signing in, to the page you were on. After five wrong passwords for the same
-email within five minutes, sign-in pauses for that email and address (the message says when to
-try again). Changing a password signs that user out of every existing session.
+email within five minutes, sign-in pauses for that email and address (the form counts down
+until you can try again). Changing a password signs that user out of every existing session.
+
+**Passwords.** Change your own password under **Settings → Profile → Change password**: enter
+the current password and the new one (at least 8 characters, different from the current one)
+twice; a strength meter guides you. Your session continues with a fresh token, and every other
+session of yours is signed out. An admin can set a new password for someone else with
+**Reset password** in [Settings → Users](#settings) (there is a **Generate** button for a random
+one; pass it on securely), and an operator can run `driftwise reset-password EMAIL` on the
+server. Every change is recorded as `user.password_changed` in the activity log.
 
 | Role | Can |
 |---|---|
-| **viewer** | See everything: models, versions, experiments, jobs and logs, drift reports, predictions, datasets, activity. |
+| **viewer** | See everything: models, versions, experiments, jobs and logs, drift reports, predictions, datasets, activity; change their own password. Pages explain why an action is unavailable (for example, the playground says that sending predictions needs the Editor role). |
 | **editor** | Everything a viewer can, plus create and train models, promote and roll back, predict and send feedback, upload datasets and set references, edit policies, launch and cancel jobs, manage their own API keys. |
-| **admin** | Everything, plus manage users and see every API key. |
+| **admin** | Everything, plus manage users (including resetting passwords), delete datasets and see every API key. |
 
 Buttons you are not allowed to use are hidden or disabled with an explanation, and the API
 enforces the same rules (`403 forbidden` with the required role). The bootstrap admin is created
@@ -181,7 +195,11 @@ The landing page answers "is everything healthy?" at a glance.
   7 days, each with a sparkline and the change against the previous period. (Running jobs show
   as a badge next to **Jobs** in the sidebar.)
 * **Closed-loop strip** — Train → Promote → Serve → Monitor → Retrain, with when each step last
-  happened. A quick way to see that automation is alive.
+  happened and how often drift checks run (taken from the models' policies, for example
+  "2 models · every 1h–2h"). A quick way to see that automation is alive.
+* **Autopilot badge** — *Autopilot on* when every model retrains on drift and promotes
+  automatically, *Autopilot · 1 of 2 models* when only some do, *Autopilot off* when none
+  retrains automatically. Hover it for the details.
 * **Traffic** — requests and latency as two synchronised charts.
 * **Model health** — one card per model with its drift status (`healthy`, `warning`, `drifting`,
   `unknown`), champion version and a 14-day live-accuracy sparkline.
@@ -210,7 +228,8 @@ Press **Create model** (editor):
 |---|---|
 | Display name | Human name, e.g. *Fraud scoring*. |
 | Name | URL-safe slug derived from the display name (e.g. `fraud-scoring`); it becomes the MLflow registered-model name and cannot change later. |
-| Dataset | A built-in dataset: **Iris** (4 features, 3 classes), **Wine** (13 features, 3 classes) or **Breast cancer** (30 features, 2 classes). |
+| Dataset | A built-in dataset — **Iris** (4 features, 3 classes), **Wine** (13 features, 3 classes) or **Breast cancer** (30 features, 2 classes) — or one of your CSV uploads (listed under *Your uploads*). |
+| Target column | For an upload only: the column holding the label. Defaults to `target`, or the last column. |
 | Algorithm | Random forest, gradient boosting or logistic regression for the first version. |
 | Description | Optional. |
 
@@ -218,10 +237,15 @@ Driftwise snapshots the dataset as the model's **reference data**, creates a def
 queues a `train` job and takes you to the new model. Because there is no champion yet, the first
 version is promoted automatically (`no_champion`).
 
-**Your own data.** In v1.0 the console creates models from the built-in datasets. To use your own
-CSV, upload it under [Datasets](#datasets) and create the model through the API with
-`"dataset": "dataset:<id>"` and the name of the target column — see
-[Models and versions in the API guide](api.md#4-models-and-versions). Features must be numeric.
+**Your own data.** Upload a CSV under [Datasets](#datasets), then pick it in **Create model** and
+choose the target column. Driftwise trains on numeric features only: other columns (text,
+booleans) are left out, and a notice such as "1 column ignored" names them; the dataset page
+lists them too. Labels may be words or numbers — `1`/`2` or `3`…`8` are class names, not
+positions. The upload must be able to train: at least 20 complete rows, at least two classes with
+two rows each, no empty feature and no values beyond the 32-bit float range; otherwise the
+server answers `422 invalid_reference` with every problem listed. The API equivalent is
+`POST /api/v1/models` with `"dataset": "dataset:<id>"` and `"target"` — see
+[Models and versions in the API guide](api.md#4-models-and-versions).
 
 ### Model detail
 
@@ -230,7 +254,9 @@ CSV, upload it under [Datasets](#datasets) and create the model through the API 
   <img src="assets/screenshots/model-detail-light.png" alt="Model detail with champion and challenger, live accuracy versus offline accuracy and traffic">
 </picture>
 
-The header shows the model's status badges and its actions: **Try it** (opens the playground),
+The header shows the model's status badges, its current **reference** dataset (a link; the
+dataset it was created from shows on hover), how often its drift checks run (or that scheduled
+checks are paused), and its actions: **Try it** (opens the playground),
 **Run drift check**, **Train**, and promote / rollback / compare. When a challenger is waiting
 for review, a banner offers to compare and promote it. The tabs:
 
@@ -272,7 +298,12 @@ Open a version from the Versions tab.
 
 * **Metrics strip** — accuracy, macro F1, precision, recall, log loss and ROC AUC on the
   version's held-out split.
-* **Promotion decision** — what the gate decided and why (see below).
+* **Promotion decision** — the gate's own verdict, taken from the training job (with a link to
+  it): the reason code, the gate's message, candidate against champion — the champion's value is
+  re-scored on this candidate's hold-out, so it can differ from the champion's own offline
+  metric — and a table of the guardrail checks with the allowed regression and *Passed* or
+  *Failed*. A separate **Promotion** card says who promoted the version and when, "after passing
+  the gate" for automatic promotions, and the reason given for a manual one.
 * **Confusion matrix** — rows are true classes, columns predicted classes; the diagonal is what
   the model gets right. Off-diagonal cells show which classes it confuses.
 * **Feature importance** — normalised to sum to 1 (impurity importance for tree models, absolute
@@ -308,7 +339,15 @@ easier test set.
 | `beats_champion` | yes | The candidate improves the policy's metric by at least the minimum delta. |
 | `did_not_beat_champion` | no | It does not improve enough. |
 | `below_floor` | no | It misses an absolute minimum. |
+| `guardrail_failed` | no | It beats the champion on the policy's metric, but a guardrail metric got worse by more than the allowed regression. |
 | `metric_missing` | no | The metric cannot be compared. |
+
+**Guardrails.** Winning on one metric is not enough: by default the candidate's **log loss** may
+not rise and its **ROC AUC** may not drop by more than 0.05 compared with the champion on the same
+rows. This stops, for example, a retrain that gains a few points of accuracy while becoming
+badly overconfident. Choose the guardrail metrics and the allowed regression in the
+[policy](#automation-policies); with no guardrail metrics selected only the primary metric
+counts.
 
 What happens next depends on the policy's **auto-promote** setting:
 
@@ -322,7 +361,9 @@ version and in the activity log. Serving switches to the new champion immediatel
 process (and within `DRIFTWISE_MODEL_CACHE_TTL_SECONDS`, 15 s by default, everywhere else).
 
 **Rollback.** Press **Rollback** on the model to point `champion` back at the version holding the
-`previous` alias (or pick a version). Rolling back twice swaps the two versions back. API:
+`previous` alias (or pick a version). Rollback swaps the champion and `previous`, so rolling back
+twice returns to where you started (v3 → v2 → v3); to go further back, promote or roll back to a
+specific version. API:
 `POST /api/v1/models/{name}/rollback`. From a terminal, promote the version you want back:
 `driftwise promote NAME VERSION --reason "..."`.
 
@@ -340,7 +381,8 @@ with ranges taken from the reference data. Presets: **Random reference row**, **
 and **Reset to medians**. Press **Predict** (editor) to see the predicted class, animated
 probability bars, confidence, latency and the version that answered. A live stream lists recent
 predictions, and the **Call it from code** panel shows the same request as curl, Python and
-JavaScript, built from your current inputs.
+JavaScript, built from your current inputs. Viewers can explore the inputs and the code; a note under the
+form says that sending predictions needs the Editor role.
 
 ### From code: API keys
 
@@ -377,9 +419,13 @@ port 8000, which is also its port in no-Docker mode. Notes:
 * Send up to 1,000 rows per request in `instances`; `"return_probabilities": false` omits
   probabilities.
 * Every prediction is stored with an `id` — keep it to send feedback later.
-* A row that does not match the schema returns `422 schema_error` listing missing, non-numeric
-  or null fields; a model without a champion returns `409 no_champion`.
-* An API key acts with the role of the user who created it (editor or admin to predict).
+* A row that does not match the schema returns `422 schema_error`; its `details` list every
+  problem at once — `missing`, `non_numeric` (text and booleans), `null`, `non_finite` and
+  `out_of_range` (beyond the 32-bit float range). A model without a champion returns
+  `409 no_champion`.
+* An API key acts with the role of the user who created it (editor or admin to predict). Keys
+  cannot manage API keys or users or change passwords — those routes answer
+  `403 session_required` to a key, so a leaked key cannot create its own successor.
 
 The [API guide](api.md#5-predictions-and-feedback) has every endpoint with real responses; the
 interactive Swagger UI is at <http://localhost:8000/api/docs>.
@@ -395,7 +441,9 @@ confirms a defect at the end of the line. Attach it to the stored prediction whe
 * **API, in bulk:** `POST /api/v1/models/{name}/feedback` with
   `{"items": [{"prediction_id": "...", "label": "virginica"}, ...]}`.
 
-Labels may be class names or class indices. Feedback drives two things: **live accuracy** (the
+Labels may be class names or class indices: a label is matched against the class names first,
+and an integer is read as a position only when no class name is a number. Booleans are refused.
+Feedback drives two things: **live accuracy** (the
 daily accuracy series on the model overview and the overview KPI) and **retraining on production
 data** when *Include feedback* / *Learn from production* is on.
 
@@ -465,6 +513,8 @@ Changes are validated, saved with who changed them, and logged as `policy.update
 | **Auto-promote** | on | Promote candidates that pass the gate; off = human review. |
 | **Metric** | accuracy | What the gate compares: accuracy, f1_macro, precision_macro, recall_macro, roc_auc_ovr or log_loss (lower is better). |
 | **Minimum improvement** | 0.005 | How much better a candidate must be. |
+| **Guardrail metrics** | log loss, ROC AUC | Metrics that may not get worse while the primary metric improves (the primary metric itself is not offered). Clear them all to switch guardrails off. |
+| **Allowed regression** | 0.05 | How much each guardrail may regress, in the metric's own units (a rise for log loss, a drop otherwise); beyond it the decision is `guardrail_failed`. |
 | **Learn from production** | on | Include labelled production predictions in training data. |
 
 Two safeguards are built in: only one retrain per model is queued or running at a time, and after
@@ -502,7 +552,10 @@ realistic drift.
 A job page shows progress, **live logs** in a terminal view (follow mode, copy, colour-coded
 levels), the result summary, the promotion-gate decision for training jobs, and the parameters.
 **Cancel** removes a queued job immediately; a running job is asked to stop at its next safe
-point. A failed job keeps its error and traceback and emits a `job.failed` event.
+point. A failed job keeps a one-line error (exception type and message, without server paths;
+the full traceback goes to the server log only) and emits a `job.failed` event. Training
+hyperparameters are checked when the job is launched, so an invalid value such as
+`n_estimators: -5` is refused straight away (`422 invalid_params`) instead of failing later.
 
 ## Experiments and runs
 
@@ -536,8 +589,9 @@ training loss per stage), parameters, tags and the artifact list (model, `confus
 when you choose a model, checks the columns against that model's schema **before** uploading
 (missing and extra columns are listed). The server validates again — a mismatch returns
 `422` with the offending columns — and stores the file under the data directory. Files must be
-CSV text (`.csv`, `.txt` or no extension) with at most 1,000,000 rows and 500 columns; the size
-limit is 50 MB by default (`DRIFTWISE_MAX_UPLOAD_MB`).
+CSV text (`.csv`, `.txt` or no extension) with at most 1,000,000 rows and 500 columns, and no
+repeated column names (`422 duplicate_columns`); the size limit is 50 MB by default
+(`DRIFTWISE_MAX_UPLOAD_MB`, reported by the server so the console checks it before uploading).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dataset-detail-dark.png">
@@ -549,7 +603,13 @@ statistics (mean, standard deviation, quartiles, missing values) — and a 50-ro
 
 **Set as reference** (editor) makes a dataset the model's new reference data, after a
 confirmation. Do this deliberately, for example after you have validated a new data collection
-process: drift is measured against the reference, and retraining starts from it.
+process: drift is measured against the reference, and retraining starts from it. The server
+checks that the dataset can train (see [Your own data](#registering-a-model)), and the switch is
+recorded as `reference.changed`.
+
+**Delete** (admin) removes a dataset and its file after a confirmation, recorded as
+`dataset.deleted`. A dataset that is a model's current reference cannot be deleted
+(`409 dataset_in_use` names the models); set another reference first.
 
 ## Activity log
 
@@ -560,8 +620,8 @@ process: drift is measured against the reference, and retraining starts from it.
 
 **Activity** is the audit trail: a timeline grouped by day of every lifecycle event — models
 created, trained, promoted, rejected, rolled back; drift detected and cleared; retrains
-triggered; jobs failed; datasets uploaded; policies updated; API keys created and revoked; users
-created. Filter by severity, type and model, and load older entries. Each event records the actor
+triggered; jobs failed; datasets uploaded and deleted; references changed; policies updated;
+API keys created and revoked; users created; passwords changed. Filter by severity, type and model, and load older entries. Each event records the actor
 (a user's email, or `system` for automation) and a payload with the details. The same data is
 available from `GET /api/v1/events`.
 
@@ -569,11 +629,11 @@ available from `GET /api/v1/events`.
 
 | Page | What you can do |
 |---|---|
-| **Profile** | See your name, email and role. |
+| **Profile** | See your name, email and role, and **change your password** (see [Passwords](#signing-in-and-roles)). |
 | **Appearance** | Theme (light, dark or system) and table density (comfortable or compact), stored in your browser. |
 | **API keys** | Create a key (editor) — it is shown once in a dialog that cannot be dismissed by accident — see prefix, creation and last-used times, and revoke. Admins see everyone's keys. |
-| **Users** | (admin) Add users, change roles, deactivate. You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
-| **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console, the Swagger UI and Prometheus metrics. |
+| **Users** | (admin) Add users, change roles, deactivate, and **Reset password** for someone else (your own row links to the profile form instead). You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
+| **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console, the Swagger UI and Prometheus metrics. The metrics link works in no-Docker dev mode (the Vite server forwards `/metrics`); behind the bundled web container `/metrics` is deliberately not public and answers `404` — scrape the API port instead (see [Monitoring and logs](deployment.md#monitoring-and-logs)). |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-api-keys-dark.png">

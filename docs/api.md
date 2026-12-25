@@ -162,6 +162,13 @@ A request-validation error lists the offending fields:
 | GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links, upload limit (`max_upload_mb`) |
 | GET | `/api/v1/system/health` | viewer | Database, MLflow and worker status |
 
+`/readyz` and `/metrics` need no credentials on the API port, but the bundled web container
+(port 3000) answers `404` for both: readiness would tell outsiders which dependency is down, and
+the metrics name models and traffic. Probe and scrape the API from the internal network
+(`api:8000` on the compose network, or `127.0.0.1:8000` on the host); through the public URL use
+the authenticated `GET /api/v1/system/health` instead. See
+[Monitoring and logs](deployment.md#monitoring-and-logs).
+
 ```bash
 curl -s http://localhost:8000/readyz
 ```

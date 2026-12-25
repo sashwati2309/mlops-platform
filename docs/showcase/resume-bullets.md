@@ -20,7 +20,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 * Built **Driftwise**, a self-hosted MLOps platform that detects data drift in production,
   retrains models on labelled production data and promotes them only through a fair promotion gate.
 * Turned a collection of ML scripts into a full-stack MLOps product with a FastAPI control plane,
-  MLflow 3 registry, background job system and a React/TypeScript console, backed by 700+ tests.
+  MLflow 3 registry, background job system and a React/TypeScript console, backed by ~1,000 tests.
 
 ## Standard bullets (pick 3–5)
 
@@ -31,21 +31,22 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 2. **Implemented a native drift engine** (per-feature Kolmogorov–Smirnov, Population Stability
    Index and Jensen–Shannon distance, plus prediction drift) with stored history, scheduled checks
    and an explicit decision rule that guards against KS over-sensitivity on large samples.
-3. **Built a FastAPI control plane** with 41 REST paths, JWT sessions, hashed API keys, role-based
+3. **Built a FastAPI control plane** with 42 REST paths, JWT sessions, hashed API keys, role-based
    access control (tested as a matrix over every endpoint), a uniform error envelope, OpenAPI
    docs, health probes and Prometheus metrics.
 4. **Replaced deprecated MLflow stages with aliases** (`champion` / `challenger` / `previous`),
    enabling one-click rollback, and designed a promotion gate that re-scores the champion on the
-   candidate's hold-out set for an apples-to-apples comparison.
+   candidate's hold-out set for an apples-to-apples comparison and rejects candidates that
+   regress guardrail metrics (log loss, ROC AUC).
 5. **Engineered a database-backed job queue** with atomic claiming (race-tested with concurrent
    workers on SQLite and PostgreSQL), live log streaming, cooperative cancellation, heartbeats and
    orphan recovery — no message broker required.
 6. **Delivered a product-grade React 19 + TypeScript console** (~20 screens, light/dark design
    system, command palette, mobile layout) with automated axe accessibility audits and a mock
    mode that runs the full UI without a backend.
-7. **Reached 97 % backend coverage across 500+ pytest tests and ~90 % frontend line coverage
-   across 150 Vitest tests**, plus 74 Playwright end-to-end tests with accessibility checks and a
-   CI smoke test of the full Docker stack.
+7. **Reached 97 % backend coverage across 629 pytest tests and 91 % frontend line coverage
+   across 241 Vitest tests**, plus 118 Playwright end-to-end tests with accessibility and
+   console-error checks, a CI security audit and a CI smoke test of the full Docker stack.
 8. **Packaged the platform for one-command setup on Windows, macOS and Linux** — non-root
    multi-stage Docker images, a health-gated Compose stack (Postgres, S3 storage, MLflow, API,
    worker, nginx), cross-platform scripts and a tag-triggered multi-arch release workflow.
@@ -59,7 +60,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 
 * Self-healing MLOps platform: drift detection → retraining on production data → gated promotion → hot reload.
 * FastAPI + MLflow 3 control plane; React/TypeScript console; Postgres; Docker; GitHub Actions CI.
-* 500+ backend tests (97 % coverage), 150 frontend tests (~90 % lines), 74 Playwright e2e tests.
+* 629 backend tests (97 % coverage), 241 frontend tests (91 % lines), 118 Playwright e2e tests.
 * Native drift engine (KS, PSI, JS); fair promotion gate; DB-backed job queue with atomic claims.
 
 ## Matching the job description

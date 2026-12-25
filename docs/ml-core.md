@@ -257,7 +257,7 @@ optional extra is installed (`pip install "driftwise[evidently]"`); otherwise it
 
 `decide(candidate_metrics, champion_metrics, PromotionPolicy(...))` is a pure function that
 returns a `PromotionDecision(promote, reason, message, metric, candidate_value,
-champion_value, delta)`. `delta` is always signed so that **positive means the candidate
+champion_value, delta, guardrails)`. `delta` is always signed so that **positive means the candidate
 is better**, whatever the metric's direction.
 
 | Policy field | Default | Meaning |
@@ -266,18 +266,31 @@ is better**, whatever the metric's direction.
 | `min_delta` | 0.005 | required improvement over the champion (≥ 0) |
 | `higher_is_better` | `True` | set `False` for losses such as `log_loss` |
 | `min_metric` | `None` | absolute floor (a ceiling when lower is better) every candidate must meet |
+| `guardrails` | `()` | `Guardrail(metric, tolerance, higher_is_better)` entries: secondary metrics the candidate may not regress on by more than `tolerance` (absolute, in the metric's own units) |
 
-`PromotionPolicy.for_metric("log_loss")` infers the direction from `METRIC_DIRECTIONS`.
+`PromotionPolicy.for_metric("log_loss")` and `Guardrail.for_metric("roc_auc_ovr")` infer the
+direction from `METRIC_DIRECTIONS` (`core/metrics.py`, the single source of metric directions).
+The service layer builds the policy from a model's stored automation policy, whose defaults are
+the guardrails `log_loss` and `roc_auc_ovr` with tolerance 0.05.
 
-Checks run in this order and produce one of five stable reason codes:
+Checks run in this order and produce one of six stable reason codes:
 
 | # | Reason | Promote | When |
 |---|---|---|---|
 | 1 | `metric_missing` | no | the candidate lacks the metric, or the champion does (cannot compare safely) |
 | 2 | `below_floor` | no | the candidate misses `min_metric` |
 | 3 | `no_champion` | yes | there is no champion yet |
-| 4 | `beats_champion` | yes | `delta > 0` and `delta ≥ min_delta` |
-| 5 | `did_not_beat_champion` | no | otherwise |
+| 4 | `beats_champion` | yes | `delta > 0`, `delta ≥ min_delta`, and every guardrail passed |
+| 5 | `guardrail_failed` | no | it beat the champion on the primary metric, but a guardrail metric regressed by more than its tolerance |
+| 6 | `did_not_beat_champion` | no | otherwise |
+
+Whenever a champion exists, every guardrail is evaluated and reported in `guardrails` as
+`GuardrailResult(metric, candidate, champion, tolerance, passed)`, even when the primary metric
+already decided, so a reader always sees the secondary metrics. A guardrail whose metric is
+missing on either side (for example ROC AUC on a single-class hold-out) is reported with `None`
+values and passes. Guardrails exist because a single metric can mislead: the review found a
+retrain promoted on +0.0375 accuracy while its log loss went from 0.127 to 2.399 — a badly
+overconfident model that the guardrails now reject.
 
 With `higher_is_better`, $\delta = m_{cand} - m_{champ}$; otherwise
 $\delta = m_{champ} - m_{cand}$. Comparisons use a 1e-9 tolerance so a delta of exactly

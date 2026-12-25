@@ -41,20 +41,21 @@ audit log — driven from a polished web console, a REST API or a CLI.
   as feedback, scheduled drift checks compare live traffic with the reference data, and drift
   queues a retrain *on production data* — no glue scripts, no cron jobs, no shelling out to Docker.
 - **Production is protected by a promotion gate.** Every candidate is compared with the current
-  champion on the *same* held-out data. Only real improvements are promoted (automatically or
-  after human review), and one click rolls back to the previous champion.
+  champion on the *same* held-out data, and guardrail metrics stop a candidate that wins on
+  accuracy but gets worse calibration or ranking. Only real improvements are promoted
+  (automatically or after human review), and one click rolls back to the previous champion.
 - **It is a product, not a notebook.** Role-based access, hashed API keys, an audit trail,
   Prometheus metrics, health probes, a one-command Docker setup on Windows, macOS and Linux,
-  and more than 700 automated tests behind it.
+  and nearly 1,000 automated tests behind it.
 
 ## Features
 
 | | |
 |---|---|
-| **🧪 Training & registry** — three scikit-learn algorithms with tunable hyperparameters, deterministic runs, MLflow 3 tracking, and a registry driven by **aliases** (`champion`, `challenger`, `previous`) instead of deprecated stages. | **🚦 Promotion gate** — configurable metric, minimum improvement and absolute floor; the champion is re-scored on the candidate's hold-out so the comparison is fair; five explicit decision codes; manual promote and one-click rollback. |
+| **🧪 Training & registry** — three scikit-learn algorithms with tunable hyperparameters, deterministic runs, MLflow 3 tracking, and a registry driven by **aliases** (`champion`, `challenger`, `previous`) instead of deprecated stages. | **🚦 Promotion gate** — configurable metric, minimum improvement and absolute floor, plus **guardrail metrics** (log loss and ROC AUC by default) that may not regress beyond a tolerance; the champion is re-scored on the candidate's hold-out so the comparison is fair; six explicit decision codes; manual promote and one-click rollback. |
 | **⚡ Serving** — `POST /models/{name}/predict` with batch input, class probabilities and schema validation; the champion is cached and hot-reloaded after a promotion; one database insert per request. | **🎯 Feedback & live accuracy** — attach ground-truth labels to predictions (single or bulk, by class name or index); daily live accuracy is computed from feedback and shown next to offline metrics. |
 | **📈 Drift monitoring** — a native engine computes **KS, PSI and Jensen–Shannon** per feature plus prediction drift, with stored history, a feature × time heatmap and reference-vs-current histograms. | **🔁 Automation policies** — per-model schedules, windows and thresholds; auto-retrain on drift (with a cooldown), auto-promote or human review, a learn-from-production toggle. |
-| **🧭 Web console** — overview dashboard, models, version detail and side-by-side compare, experiments, jobs with live logs, monitoring, prediction playground, datasets, activity log, settings; dark and light themes, ⌘K palette, mobile layout, axe-checked accessibility. | **🔐 Operable & secure** — JWT sessions revoked on password change, hashed API keys, viewer/editor/admin roles, login rate limiting, models loaded only through a skops allow-list, an audit log of every lifecycle action, `/healthz`, `/readyz`, Prometheus `/metrics`, JSON logs, non-root containers, CI with image builds and a full-stack smoke test. |
+| **🧭 Web console** — overview dashboard, models (also from your own CSV uploads), version detail with the gate's verdict and side-by-side compare, experiments, jobs with live logs, monitoring, prediction playground, datasets, activity log, settings with password management; dark and light themes that follow your system, ⌘K palette, mobile layout, axe-checked accessibility. | **🔐 Operable & secure** — JWT sessions revoked on password change, hashed API keys that cannot mint keys or manage users, viewer/editor/admin roles, login rate limiting by real client IP, models loaded only through a skops allow-list, an audit log of every lifecycle action, `/healthz`, internal-only `/readyz` and Prometheus `/metrics`, JSON logs, non-root containers, locked dependencies, CI with security audits, image builds and a full-stack smoke test. |
 
 ## Architecture
 
@@ -131,20 +132,28 @@ Check the stack with `make smoke` (Windows: `.\scripts\smoke.ps1`); stop it with
 > These are public development defaults. Change them before anyone else can reach the stack —
 > see the [configuration reference](docs/configuration.md) and [SECURITY.md](SECURITY.md).
 
-**No Docker?** Run the backend on SQLite with an in-process worker, and the console with hot reload:
+**No Docker?** The helper scripts run the backend on SQLite with an in-process worker and the
+console with hot reload, seeded with the same demo history:
+
+```bash
+make setup && make dev-demo                                  # macOS / Linux
+```
+
+```powershell
+.\scripts\dev.ps1 setup; .\scripts\dev.ps1 dev-demo           # Windows PowerShell
+```
+
+The API answers on <http://localhost:8000> and the console on <http://localhost:5173> (seeding
+takes about 20 s on the first start and is skipped afterwards); `make dev` starts the same two
+servers with an empty workspace. By hand, the backend part is:
 
 ```bash
 cd backend && python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+pip install -c requirements-dev.lock -e ".[dev]"
 driftwise dev --demo         # API on http://localhost:8000, seeded in ~20 s
 # in a second terminal
 cd frontend && npm ci && npm run dev    # console on http://localhost:5173
 ```
-
-With the helper scripts, `make setup && make dev` (Windows: `.\scripts\dev.ps1 setup`, then
-`dev`) runs the same two servers but starts with an empty workspace; load the demo history with
-`backend/.venv/bin/driftwise seed --demo` from the repository root while it runs (Windows:
-`.\backend\.venv\Scripts\driftwise.exe seed --demo`).
 
 Or try the console with **no backend at all**: `cd frontend && npm ci && npm run dev:mock`.
 
@@ -152,6 +161,10 @@ Next: the [setup guide](docs/setup-guide.md) (per-OS details and troubleshooting
 [10-minute closed-loop tutorial](docs/user-guide.md#your-first-closed-loop-in-10-minutes).
 
 ## Screenshots
+
+The screenshots and the demo tour are generated from the console's built-in demo data (mock
+mode, `npm run dev:mock`): a three-model story with a pinned clock. `make demo` seeds a similar
+but smaller story on the real backend (two models), so names and numbers differ there.
 
 <p align="center">
   <img src="docs/assets/hero-dark.png" alt="Driftwise console overview in the dark theme" width="900">
@@ -168,7 +181,7 @@ Next: the [setup guide](docs/setup-guide.md) (per-OS details and troubleshooting
 | ![Version comparison, dark theme](docs/assets/screenshots/compare-dark.png) | ![Version comparison, light theme](docs/assets/screenshots/compare-light.png) |
 | **Compare** — metric deltas, parameter diff, overlaid feature importance | |
 | ![Playground, dark theme](docs/assets/screenshots/playground-dark.png) | ![Job detail, light theme](docs/assets/screenshots/job-detail-light.png) |
-| **Playground** — schema-driven inputs, probabilities, feedback, code snippets | **Job detail** — live logs and the promotion-gate decision |
+| **Playground** — schema-driven inputs, probabilities, feedback, code snippets | **Job detail** — live logs, the promotion-gate decision and its guardrail checks |
 
 <p align="center">
   <img src="docs/assets/screenshots/overview-mobile-dark.png" alt="Overview on a phone" width="260">
@@ -222,9 +235,10 @@ every pull request.
 
 | Suite | Size | Coverage |
 |---|---|---|
-| Backend — pytest unit + integration, including the full closed loop, an RBAC matrix over every endpoint and security tests for every route | **500+** passing tests | **97 %** (branch) |
-| Frontend — Vitest utilities, components, pages against MSW, axe accessibility audit | **150** passing tests | **~90 %** lines |
-| End-to-end — Playwright, desktop + mobile, mock API; axe checks on 16 pages in both themes | **74** passing tests | — |
+| Backend — pytest unit + integration, including the full closed loop, an RBAC matrix over every endpoint and security tests for every route | **629** passing (2 skipped) | **97 %** (branch) |
+| Frontend — Vitest utilities, components, pages against MSW, axe accessibility audit | **241** passing tests | **91 %** lines |
+| End-to-end — Playwright, desktop + mobile, mock API; axe checks on 16 pages in both themes, a console-clean sweep over 29 routes | **118** passing tests | — |
+| Security — `pip-audit`, `bandit`, `npm audit` | CI job | — |
 | Platform — compose configs, shellcheck, PowerShell parse, workflow lint, compose smoke test | CI jobs | — |
 
 The backend suite also runs against PostgreSQL. Exact, dated numbers and how to run each suite:
