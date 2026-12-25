@@ -78,6 +78,24 @@ test.describe("navigation", () => {
     expect(await page.evaluate(() => localStorage.getItem("driftwise.theme"))).toBe("light");
   });
 
+  test("theme follows the operating system until one is picked", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.goto("/");
+    await expect(pageHeading(page, "Overview")).toBeVisible();
+    await expect(page.locator("html")).not.toHaveClass(/dark/);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveClass(/dark/);
+  });
+
+  test("overview status copy is derived, not hard-coded", async ({ page }) => {
+    await page.goto("/");
+    // The mock build (and only it) says its data resets on reload.
+    await expect(page.getByText("Simulated in your browser, resets on reload.")).toBeVisible();
+    // Story policies: one model fully automatic, one needs review, one doesn't retrain.
+    await expect(page.getByText("Autopilot · 2 of 3 models")).toBeVisible();
+    await expect(page.getByText("3 models · every 6h")).toBeVisible();
+  });
+
   test("collapsing the sidebar is remembered", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("button", { name: /Collapse/ }).click();

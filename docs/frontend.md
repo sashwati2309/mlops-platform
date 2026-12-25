@@ -122,7 +122,10 @@ two. Form and inline errors use `errorMessage(err)`; `ErrorState` shows the titl
 
 All colours are CSS custom properties defined twice in `src/styles/globals.css` — `:root` (light) and
 `.dark` (dark, the hero theme) — and exposed to Tailwind through `@theme inline`, so `bg-card`,
-`text-muted-foreground`, `border-border-strong`, `bg-brand-soft` etc. work in both themes.
+`text-muted-foreground`, `border-border-strong`, `bg-brand-soft` etc. work in both themes. The
+theme preference defaults to **System** (follows `prefers-color-scheme`); Light and Dark are
+explicit choices stored in `localStorage["driftwise.theme"]` and applied before first paint by the
+inline script in `index.html`.
 
 | Group | Tokens |
 |---|---|
@@ -184,6 +187,15 @@ rendering. The same handlers run in Vitest through `msw/node` (`src/mocks/server
   (e.g. `mock.1.revoked`) gets `token_revoked` / `token_expired`, and
   `localStorage["driftwise.mock.fail"] = '{"POST /predict": "untrusted_model"}'` forces a code for
   matching requests (method + path suffix).
+
+Only the mock build may say its data is simulated: copy that is true of mock mode alone (the
+sidebar's "Simulated in your browser, resets on reload.") is gated on `IS_MOCK`, never on the
+API's `demo_mode`, because a real demo stack persists everything. Status copy that depends on
+configuration is derived from the API rather than written in: the drift-check schedule comes from
+each policy's `drift_check_interval_minutes` (`checkSchedule()` / `formatInterval()` in
+`lib/domain.ts` — fleet views show "every 6h", a range or "paused"), and the overview's autopilot
+badge from `enabled` + `auto_retrain` + `auto_promote` (`autopilotStatus()`: on, "n of m models"
+or off).
 
 ## 7. How to…
 

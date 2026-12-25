@@ -32,9 +32,10 @@ import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard, type StatDelta } from "@/components/ui/stat-card";
 import { api } from "@/lib/api/endpoints";
-import { qk, useEvents, useOverview } from "@/lib/api/hooks";
-import type { Event, ModelSummary, PerformancePoint, TrafficPoint } from "@/lib/api/types";
+import { qk, useEvents, useOverview, usePolicies } from "@/lib/api/hooks";
+import type { Event, ModelSummary, PerformancePoint, Policy, TrafficPoint } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
+import { autopilotStatus, checkSchedule } from "@/lib/domain";
 import { formatCompact, formatMs, formatNumber, formatPercent, metricLabel } from "@/lib/format";
 import { cn, completeBuckets, pluralize } from "@/lib/utils";
 
@@ -97,15 +98,26 @@ const LOOP: { key: string; label: string; icon: LucideIcon; types: string[] }[] 
   { key: "retrain", label: "Retrain", icon: RefreshCcw, types: ["retrain.triggered"] },
 ];
 
+const AUTOPILOT_BADGE = {
+  on: { variant: "success", pulse: true },
+  partial: { variant: "info", pulse: false },
+  off: { variant: "neutral", pulse: false },
+} as const;
+
 function LoopStrip({
   events,
   models,
+  policies,
   requestsLastHour,
 }: {
   events: Event[];
   models: ModelSummary[];
+  /** Undefined while the policies load. */
+  policies: Policy[] | undefined;
   requestsLastHour: number;
 }) {
+  const autopilot = policies ? autopilotStatus(policies) : null;
+  const schedule = policies ? checkSchedule(policies) : null;
   const lastOf = (types: string[]) => events.find((e) => types.includes(e.type));
   const lastCheck =
     models
@@ -122,9 +134,19 @@ function LoopStrip({
             When each stage of the lifecycle last ran across the fleet
           </p>
         </div>
-        <Badge variant="success" dot pulse>
-          Autopilot on
-        </Badge>
+        {autopilot ? (
+          <Badge
+            variant={AUTOPILOT_BADGE[autopilot.state].variant}
+            dot
+            pulse={AUTOPILOT_BADGE[autopilot.state].pulse}
+            title={autopilot.detail}
+          >
+            {autopilot.label}
+            <span className="sr-only">. {autopilot.detail}</span>
+          </Badge>
+        ) : (
+          <Skeleton className="h-5 w-28 rounded-full" />
+        )}
       </div>
       <ol className="grid grid-cols-2 divide-border sm:grid-cols-5 sm:divide-x">
         {LOOP.map((stage, i) => {
@@ -136,7 +158,9 @@ function LoopStrip({
             when = null;
           } else if (stage.key === "monitor") {
             when = lastCheck;
-            detail = `${pluralize(models.length, "model")} · every 6h`;
+            detail = schedule
+              ? `${pluralize(models.length, "model")} · ${schedule}`
+              : pluralize(models.length, "model");
           } else if (ev) {
             detail = (
               <span className="line-clamp-1">{ev.model_name ? `${ev.model_name}` : ev.title}</span>
@@ -242,6 +266,7 @@ export default function OverviewPage() {
   const events = useEvents({ limit: 200 });
   const [range, setRange] = useState<"24" | "48">("24");
   const models = useMemo(() => overview.data?.models ?? [], [overview.data]);
+  const policies = usePolicies(models.map((m) => m.name));
   const perf = useQueries({
     queries: models.map((m) => ({
       queryKey: qk.performance(m.name, 14),
@@ -336,29 +361,31 @@ export default function OverviewPage() {
         >
           {k && (
             <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Drift status by model">
-              {models.map((m) => (
-                <li key={m.name}>
-                  <Link
-                    to={`/models/${m.name}/monitoring`}
-                    title={`${m.display_name}: ${m.drift_status}`}
-                  >
-                    <Badge
-                      dot
-                      variant={
-                        m.drift_status === "healthy"
-                          ? "success"
-                          : m.drift_status === "warning"
-                            ? "warning"
-                            : m.drift_status === "drifting"
-                              ? "danger"
-                              : "neutral"
-                      }
+              {models
+                .filter((m) => m.last_drift_check_at !== null && m.drift_status !== "unknown")
+                .map((m) => (
+                  <li key={m.name}>
+                    <Link
+                      to={`/models/${m.name}/monitoring`}
+                      title={`${m.display_name}: ${m.drift_status}`}
                     >
-                      {m.display_name.split(" ")[0]}
-                    </Badge>
-                  </Link>
-                </li>
-              ))}
+                      <Badge
+                        dot
+                        variant={
+                          m.drift_status === "healthy"
+                            ? "success"
+                            : m.drift_status === "warning"
+                              ? "warning"
+                              : m.drift_status === "drifting"
+                                ? "danger"
+                                : "neutral"
+                        }
+                      >
+                        {m.display_name.split(" ")[0]}
+                      </Badge>
+                    </Link>
+                  </li>
+                ))}
             </ul>
           )}
         </StatCard>
@@ -369,6 +396,7 @@ export default function OverviewPage() {
           <LoopStrip
             events={events.data?.items ?? data.recent_events}
             models={models}
+            policies={policies.data}
             requestsLastHour={last.at(-1)?.count ?? 0}
           />
         ) : (
