@@ -194,6 +194,16 @@ services:
     <<: *backend
     restart: unless-stopped
     command: ["api", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *backend-env
+      # Peers whose X-Forwarded-For / X-Forwarded-Proto uvicorn trusts. In this
+      # stack that is the web container's nginx, which overwrites the header
+      # with the real client address; the login rate limiter keys on it. The
+      # default covers the private ranges Docker assigns bridge networks from
+      # (the web container's address is not fixed). Public clients that reach
+      # the API port directly are never trusted; see docs/deployment.md before
+      # publishing the API port beyond 127.0.0.1.
+      FORWARDED_ALLOW_IPS: ${DRIFTWISE_FORWARDED_ALLOW_IPS:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
     ports:
       - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_API_PORT:-8000}:8000"
     healthcheck:
@@ -224,6 +234,10 @@ services:
       # DRIFTWISE_MAX_UPLOAD_SIZE (nginx syntax, e.g. 200m) overrides it.
       DRIFTWISE_MAX_UPLOAD_MB: ${DRIFTWISE_MAX_UPLOAD_MB:-50}
       DRIFTWISE_MAX_UPLOAD_SIZE: ${DRIFTWISE_MAX_UPLOAD_SIZE:-}
+      # Proxies in front of nginx whose X-Forwarded-For names the client
+      # (comma-separated IPs/CIDRs). Empty: nginx is the edge. The Caddy
+      # overlay sets it.
+      DRIFTWISE_TRUSTED_PROXIES: ${DRIFTWISE_TRUSTED_PROXIES:-}
     ports:
       - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_WEB_PORT:-3000}:8080"
     depends_on:

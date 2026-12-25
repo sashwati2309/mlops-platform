@@ -8,6 +8,7 @@ server with HTTPS, backups and upgrades. Every setting mentioned here is describ
 * [Sizing](#sizing)
 * [Single VM with Docker Compose](#single-vm-with-docker-compose)
 * [TLS with Caddy](#tls-with-caddy)
+* [Client IP addresses behind proxies](#client-ip-addresses-behind-proxies)
 * [Using published images](#using-published-images)
 * [Backups and restore](#backups-and-restore)
 * [Upgrading](#upgrading)
@@ -167,7 +168,43 @@ The Caddyfile also contains a commented-out block to publish the MLflow UI behin
 
 **Other proxies.** Anything that forwards to `127.0.0.1:3000` works (nginx, Traefik, a cloud
 load balancer). Forward `X-Forwarded-For` and `X-Forwarded-Proto`, allow request bodies of at
-least `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (51 MB by default), and set read timeouts of 300 s.
+least `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (51 MB by default), and set read timeouts of 300 s. Make
+it *replace* `X-Forwarded-For` with the client address (most do by default) and list its address
+in `DRIFTWISE_TRUSTED_PROXIES` (next section).
+
+## Client IP addresses behind proxies
+
+The login rate limiter (`LOGIN_MAX_ATTEMPTS` failures per e-mail **and client IP** within
+`LOGIN_WINDOW_SECONDS`) needs the real client address, not the address of the proxy in front of
+the API. The chain is configured so that each hop trusts only the hop in front of it:
+
+| Hop | Trusts `X-Forwarded-For` from | Setting (default) |
+|---|---|---|
+| Caddy (overlay) | nobody: it *replaces* the header with the TCP peer | Caddy's default `trusted_proxies` (none) |
+| `web` (nginx) | proxies in front of it only | `DRIFTWISE_TRUSTED_PROXIES` (empty; the Caddy overlay sets `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8`) |
+| `api` (uvicorn `--proxy-headers`) | the `web` container | `DRIFTWISE_FORWARDED_ALLOW_IPS` → uvicorn `FORWARDED_ALLOW_IPS` (`172.16.0.0/12,192.168.0.0/16,10.0.0.0/8`) |
+
+nginx determines the client (the TCP peer, or with trusted proxies the right-most untrusted
+`X-Forwarded-For` entry via `real_ip`) and sends the API **exactly that one address** in
+`X-Forwarded-For` and `X-Real-IP` — it overwrites whatever the client sent, so a client cannot
+pick its own rate-limit key. uvicorn then uses that address for `request.client`.
+
+**Why private ranges and not `*`.** Docker assigns compose networks from `172.17–31.x`,
+`192.168.x` (and `10.x` on some setups), and the `web` container's address changes between runs,
+so the API cannot name it exactly. Trusting the private ranges covers it while a **public**
+client that reaches the API port directly is never trusted. `*` would let anyone who can reach
+`:8000` choose their address. Two caveats, both only relevant when you widen exposure:
+
+* With the default `DRIFTWISE_BIND_ADDRESS=127.0.0.1`, only processes on the host reach `:8000`
+  (they arrive from the Docker gateway, a private address, and could set the header). Fine for a
+  single server.
+* If you publish the API port to a LAN (`0.0.0.0`), narrow `DRIFTWISE_FORWARDED_ALLOW_IPS` to the
+  compose network's subnet: `docker network inspect <project>_default -f '{{(index .IPAM.Config 0).Subnet}}'`
+  (pin it with a fixed `ipam` subnet in `docker-compose.override.yml` if it must stay stable).
+  The same applies to `DRIFTWISE_TRUSTED_PROXIES` when `:3000` is reachable from a LAN.
+
+Running the API without nginx (`driftwise api`) trusts only `127.0.0.1`
+(`--forwarded-allow-ips`, env `FORWARDED_ALLOW_IPS`).
 
 ## Using published images
 
