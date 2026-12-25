@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { useModel, useRunDriftCheck, useVersions } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { MODEL_TABS } from "@/lib/constants";
@@ -83,7 +83,7 @@ export default function ModelDetailPage() {
         action: { label: "View job", onClick: () => navigate(`/jobs/${job.id}`) },
       });
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't start the drift check" });
     }
   };
 

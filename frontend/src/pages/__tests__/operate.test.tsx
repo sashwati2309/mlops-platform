@@ -148,6 +148,19 @@ describe("Playground", () => {
     expect(await screen.findByText(/import os, requests/)).toBeInTheDocument();
   });
 
+  it("explains a refused model artifact (untrusted_model) in a toast", async () => {
+    localStorage.setItem(
+      "driftwise.mock.fail",
+      JSON.stringify({ "POST /models/iris-classifier/predict": "untrusted_model" }),
+    );
+    const { user } = renderApp("/playground?model=iris-classifier", { as: "editor" });
+    await findHeading("Playground");
+    await screen.findByRole("spinbutton", { name: /petal_length/ });
+    await user.click(screen.getByRole("button", { name: /Predict/ }));
+    expect(await screen.findByText("Prediction failed")).toBeInTheDocument();
+    expect(screen.getByText(/didn't pass Driftwise's integrity checks/)).toBeInTheDocument();
+  });
+
   it("explains why viewers cannot predict", async () => {
     renderApp("/playground", { as: "viewer" });
     await findHeading("Playground");

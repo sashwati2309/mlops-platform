@@ -14,7 +14,8 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
-import { errorMessage } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/errors";
+import { toastError } from "@/lib/notify";
 import { usePromote, useRollback } from "@/lib/api/hooks";
 import type { ModelVersion, VersionRef } from "@/lib/api/types";
 import { formatMetric, metricLabel } from "@/lib/format";
@@ -221,7 +222,7 @@ function RollbackBody({
       });
       onDone();
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Rollback failed" });
     }
   };
   return (

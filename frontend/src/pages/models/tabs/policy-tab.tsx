@@ -20,7 +20,7 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { useUpdatePolicy } from "@/lib/api/hooks";
 import type { ModelDetail, PolicyUpdate } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
@@ -170,7 +170,7 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
         description: "The scheduler picks up the new settings on its next tick.",
       });
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't save the policy" });
     }
   });
 

@@ -39,7 +39,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { errorMessage } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/errors";
+import { toastError } from "@/lib/notify";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/lib/api/hooks";
 import type { ApiKey, ApiKeyCreated } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
@@ -284,7 +285,7 @@ export default function ApiKeysSettings() {
                   await revoke.mutateAsync(toRevoke.id);
                   toast.success(`Revoked ${toRevoke.name}`);
                 } catch (err) {
-                  toast.error(errorMessage(err));
+                  toastError(err, { title: "Couldn't revoke the key" });
                 }
               }}
             >

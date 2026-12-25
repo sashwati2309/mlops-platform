@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { useCreateJob, useModel, useModels } from "@/lib/api/hooks";
 import type { Algorithm, JobParams, JobType } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
@@ -312,7 +312,7 @@ function LaunchJobForm({
       });
       onDone();
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't launch the job" });
     }
   };
 

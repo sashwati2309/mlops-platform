@@ -11,7 +11,9 @@ import {
   type PathParams,
 } from "msw";
 import type * as T from "@/lib/api/types";
+import { UPLOAD_LIMITS } from "@/lib/constants";
 import { APP_VERSION, getDb, type MockDb } from "./db";
+import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
 import { rngFor } from "./prng";
 
 const API = "*/api/v1";
@@ -31,6 +33,19 @@ const notFound = (what: string) => error(404, "not_found", `${what} not found.`)
 
 function tokenFor(userId: number) {
   return `mock.${userId}.${rngFor("tok", userId).hex(24)}`;
+}
+
+/**
+ * Test hook mirroring the API's 401 codes: a mock token whose last part is `expired` or `revoked`
+ * (e.g. `mock.1.revoked`) is answered like an expired JWT or one issued before a password change.
+ */
+function tokenProblem(request: Request): Response | null {
+  const auth = request.headers.get("authorization") ?? "";
+  if (!auth.startsWith("Bearer mock.")) return null;
+  const last = auth.split(".").at(-1);
+  if (last === "revoked") return mockErrorResponse("token_revoked");
+  if (last === "expired") return mockErrorResponse("token_expired");
+  return null;
 }
 
 function currentUser(db: MockDb, request: Request): T.User | null {
@@ -61,6 +76,10 @@ function stripPassword(u: T.User & { password?: string }): T.User {
 
 const ROLE_RANK: Record<T.Role, number> = { viewer: 0, editor: 1, admin: 2 };
 
+/** Login throttling, same defaults as the API (`LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`). */
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_WINDOW_S = 300;
+
 /** Realistic latency in the browser; instant in tests. */
 async function networkDelay() {
   if (import.meta.env.MODE === "test") return;
@@ -77,10 +96,14 @@ function route<P extends PathParams = PathParams, B extends DefaultBodyType = De
 ): HttpResponseResolver<P, B> {
   return async ({ request, params }) => {
     await networkDelay();
+    const forced = forcedFailure(request);
+    if (forced) return mockErrorResponse(forced);
     const db = getDb();
     db.tick();
     let user: T.User | null = null;
     if (role !== null) {
+      const problem = tokenProblem(request);
+      if (problem) return problem;
       user = currentUser(db, request);
       if (!user) return error(401, "unauthorized", "Authentication required. Sign in again.");
       if (ROLE_RANK[user.role] < ROLE_RANK[role]) {
@@ -187,11 +210,29 @@ export const handlers = [
   http.post(
     `${API}/auth/login`,
     route<PathParams, T.LoginRequest>(null, ({ db, body }) => {
-      const user = db.users.find(
-        (u) => u.email.toLowerCase() === String(body?.email ?? "").toLowerCase(),
+      // Like the API: after LOGIN_MAX_ATTEMPTS (5) failures for an email within the 300 s
+      // window, answer 429 rate_limited with Retry-After until the oldest failure expires.
+      const email = String(body?.email ?? "").toLowerCase();
+      const now = Date.now();
+      const failures = (db.loginFailures[email] ?? []).filter(
+        (t) => now - t < LOGIN_WINDOW_S * 1000,
       );
-      if (!user || body.password !== user.password)
+      if (failures.length >= LOGIN_MAX_ATTEMPTS) {
+        const retryAfter = Math.min(
+          MOCK_RETRY_AFTER_S,
+          Math.ceil((failures[0]! + LOGIN_WINDOW_S * 1000 - now) / 1000),
+        );
+        return mockErrorResponse("rate_limited", {
+          details: { retry_after: retryAfter },
+          headers: { "Retry-After": String(retryAfter) },
+        });
+      }
+      const user = db.users.find((u) => u.email.toLowerCase() === email);
+      if (!user || body.password !== user.password) {
+        db.loginFailures[email] = [...failures, now];
         return error(401, "invalid_credentials", "Incorrect email or password.");
+      }
+      delete db.loginFailures[email];
       if (!user.is_active)
         return error(403, "inactive_user", "This account has been deactivated. Contact an admin.");
       user.last_login_at = new Date().toISOString();
@@ -783,7 +824,20 @@ export const handlers = [
         return error(422, "validation_error", "A CSV file is required.", { field: "file" });
       }
       if (!name) return error(422, "validation_error", "Name is required.", { field: "name" });
+      // Same limits as the API (services/datasets.py): extension allow-list, size, row count.
+      const fileName = (file as File).name ?? "upload.csv";
+      const ext = /\.[^./\\]+$/.exec(fileName)?.[0].toLowerCase() ?? "";
+      if (!UPLOAD_LIMITS.extensions.includes(ext) && ext !== "")
+        return mockErrorResponse("unsupported_file_type", {
+          message: `Only CSV files can be uploaded (got '${ext}')`,
+        });
+      if ((file as Blob).size > UPLOAD_LIMITS.maxMb * 1024 * 1024)
+        return mockErrorResponse("file_too_large", {
+          message: `File is larger than ${UPLOAD_LIMITS.maxMb} MB`,
+        });
       const csv = await (file as Blob).text();
+      if (csv.split(/\r?\n/).filter((l) => l.trim()).length - 1 > UPLOAD_LIMITS.maxRows)
+        return mockErrorResponse("too_many_rows");
       const header = (csv.split(/\r?\n/)[0] ?? "")
         .split(",")
         .map((c) => c.trim().replace(/^"|"$/g, ""));

@@ -26,7 +26,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { invalidateAfterJob, isJobActive, useCancelJob, useJob } from "@/lib/api/hooks";
 import type { Job, PromotionDecision } from "@/lib/api/types";
 import {
@@ -381,7 +381,7 @@ export default function JobDetailPage() {
                       },
                     );
                   } catch (err) {
-                    toast.error(errorMessage(err));
+                    toastError(err, { title: "Couldn't cancel the job" });
                   }
                 }}
               >

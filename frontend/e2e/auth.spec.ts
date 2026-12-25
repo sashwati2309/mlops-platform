@@ -46,4 +46,35 @@ test.describe("authentication", () => {
     await page.goto("/");
     await expect(page).toHaveURL(/\/login/);
   });
+
+  test("pauses sign-in with a Retry-After countdown after repeated failures", async ({ page }) => {
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(USERS.viewer.email);
+    await page.getByLabel("Password", { exact: true }).fill("not-the-password");
+    const submit = page.getByRole("button", { name: "Sign in" });
+    // Like the API, the mock answers 429 rate_limited + Retry-After after five failures.
+    for (let i = 0; i < 5; i++) {
+      await submit.click();
+      await expect(page.getByRole("alert")).toContainText("Incorrect email or password");
+    }
+    await submit.click();
+    await expect(page.getByRole("alert")).toContainText("Too many failed sign-in attempts");
+    const locked = page.getByRole("button", { name: /Try again in 4:5\d/ });
+    await expect(locked).toBeDisabled();
+    const first = await locked.textContent();
+    await expect(locked).not.toHaveText(first ?? "", { timeout: 3_000 });
+  });
+
+  test("explains a session revoked by a password change", async ({ page }) => {
+    // Mock tokens ending in ".revoked" get the API's 401 token_revoked.
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem("e2e.seeded")) {
+        localStorage.setItem("driftwise.token", "mock.1.revoked");
+        sessionStorage.setItem("e2e.seeded", "1");
+      }
+    });
+    await page.goto("/models");
+    await expect(page).toHaveURL(/\/login\?next=%2Fmodels&expired=revoked/);
+    await expect(page.getByRole("status")).toContainText("Your password was changed");
+  });
 });
