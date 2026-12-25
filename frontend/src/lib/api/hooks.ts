@@ -405,6 +405,18 @@ export function useUploadDataset() {
   });
 }
 
+export function useDeleteDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.deleteDataset(id),
+    onSuccess: (_void, id) => {
+      qc.removeQueries({ queryKey: qk.dataset(id) });
+      void qc.invalidateQueries({ queryKey: ["datasets"] });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
+  });
+}
+
 export function useSetReference() {
   const qc = useQueryClient();
   return useMutation({

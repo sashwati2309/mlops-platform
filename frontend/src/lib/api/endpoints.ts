@@ -104,6 +104,8 @@ export const api = {
     return http.post<T.Dataset>("/datasets", form);
   },
   getDataset: (id: number) => http.get<T.DatasetDetail>(`/datasets/${id}`),
+  /** Admin only; 409 `dataset_in_use` while it is a model's reference. */
+  deleteDataset: (id: number) => http.delete(`/datasets/${id}`),
   setReference: (name: string, datasetId: number) =>
     http.post<T.ModelDetail>(`/models/${enc(name)}/reference`, { dataset_id: datasetId }),
 

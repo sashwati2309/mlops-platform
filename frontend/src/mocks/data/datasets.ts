@@ -15,7 +15,8 @@ export interface FeatureDef extends FeatureSchema {
 }
 
 export interface DatasetDef {
-  key: "iris" | "breast_cancer" | "wine";
+  /** `iris`, `breast_cancer`, `wine`, or `dataset:<id>` for a model built from an upload. */
+  key: string;
   title: string;
   target: string;
   classNames: string[];

@@ -196,6 +196,20 @@ automatic promotions is stripped for display (`displayReason()`). The policy for
 settings (metrics + allowed regression) only when the policy has `guardrail_metrics`, so older
 APIs keep working.
 
+### Datasets and references
+
+* **Create model** offers builtin datasets and CSV uploads (`dataset:<id>`, with a target-column
+  picker defaulting like the API: `target`, else the last column). When the `POST /models`
+  response lists `ignored_columns` (non-numeric or unused, W4 contract §5) a warning toast names
+  them; the dataset page repeats the note when the API exposes `ignored_columns` there.
+* The model header links the **current** reference dataset (`reference_dataset_id` → name from
+  `GET /datasets?model=…`), not the dataset the model was created from (shown on hover). The
+  dataset page decides "is this the reference" from the model's `reference_dataset_id` (an upload
+  switched in keeps `kind: "upload"`), falling back to `kind` on older APIs.
+* Admins can delete a dataset (`DELETE /datasets/{id}`, capability `delete_datasets`) after a
+  confirm dialog; `409 dataset_in_use` (still a model's reference) is explained by the error map.
+* The upload dialog's size check uses `/system/info.max_upload_mb` (contract §4), else 50 MB.
+
 ## 6. Mock mode
 
 `VITE_API_MOCK=true` (or `--mode mock` / `--mode demo`) makes `main.tsx` start the MSW worker before

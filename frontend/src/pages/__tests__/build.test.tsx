@@ -129,6 +129,67 @@ describe("Datasets", () => {
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Set as reference" }));
     await waitFor(() => expect(getDb().model("iris-classifier")!.referenceDatasetId).toBe(ds.id));
+    // Once it is the reference, the page says so (from the model, not the dataset's kind).
+    expect(
+      await screen.findByText(/Drift reference for Iris Species Classifier/),
+    ).toBeInTheDocument();
+  });
+
+  it("lets admins delete an unused dataset after confirming", async () => {
+    const db = getDb();
+    const ds = db.uploadDataset({
+      name: "scratch",
+      model_name: null,
+      kind: "upload",
+      csv: "a,b\n1,2\n",
+      createdBy: "t",
+    });
+    const { user, router } = renderApp(`/datasets/${ds.id}`, { as: "admin" });
+    await findHeading("scratch");
+    await user.click(screen.getByRole("button", { name: /Delete/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete dataset" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/datasets"));
+    expect(db.datasets.some((d) => d.id === ds.id)).toBe(false);
+    expect(await screen.findByText("Deleted scratch")).toBeInTheDocument();
+  });
+
+  it("explains that a dataset in use as a reference can't be deleted", async () => {
+    const ref = getDb().model("wine-cultivar-classifier")!.referenceDatasetId!;
+    const name = getDb().datasets.find((d) => d.id === ref)!.name;
+    const { user } = renderApp(`/datasets/${ref}`, { as: "admin" });
+    await findHeading(name);
+    await user.click(screen.getByRole("button", { name: /Delete/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/server will refuse/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Delete dataset" }));
+    expect(await screen.findByText("Couldn't delete the dataset")).toBeInTheDocument();
+    expect(
+      screen.getByText(/is the reference dataset of wine-cultivar-classifier/),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps dataset deletion for admins", async () => {
+    const ds = getDb().datasets.find((d) => d.kind === "training")!;
+    renderApp(`/datasets/${ds.id}`, { as: "editor" });
+    await findHeading(ds.name);
+    const del = screen.getByRole("button", { name: /Delete/ });
+    expect(del.closest("[data-permission-denied]")).not.toBeNull();
+  });
+
+  it("warns about columns ignored for training", async () => {
+    const db = getDb();
+    const ds = db.uploadDataset({
+      name: "with-text",
+      model_name: null,
+      kind: "upload",
+      csv: "x,colour,label\n1,red,a\n2,blue,b\n3,red,a\n",
+      createdBy: "t",
+    });
+    ds.ignored_columns = ["colour"];
+    renderApp(`/datasets/${ds.id}`);
+    await findHeading("with-text");
+    expect(screen.getByRole("note")).toHaveTextContent("1 column is ignored for training: colour.");
   });
 });
 

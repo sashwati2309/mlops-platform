@@ -94,8 +94,8 @@ export interface SystemInfo {
   mlflow_ui_url: string;
   object_store_console_url: string;
   /**
-   * Largest accepted upload in MB. Not sent by the API yet (it is `DRIFTWISE_MAX_UPLOAD_MB`, default
-   * 50); the upload dialog uses it when present and falls back to `UPLOAD_LIMITS.maxMb`.
+   * Largest accepted upload in MB (`DRIFTWISE_MAX_UPLOAD_MB`, W4 contract §4). The upload dialog
+   * checks files against it and falls back to `UPLOAD_LIMITS.maxMb` (50) on older APIs.
    */
   max_upload_mb?: number;
 }
@@ -208,15 +208,25 @@ export interface ModelSchema {
 export interface ModelDetail extends ModelSummary {
   schema: ModelSchema;
   policy: Policy;
+  /** Dataset drift checks compare against (changes with POST /models/{name}/reference). */
+  reference_dataset_id?: number | null;
   /** Present on the POST /models response when train_now was requested. */
   initial_job_id?: number | null;
+  /**
+   * POST /models response for a `dataset:<id>` model: columns dropped because they are non-numeric
+   * or unused (W4 contract §5).
+   */
+  ignored_columns?: string[];
 }
 
 export interface CreateModelRequest {
   name: string;
   display_name: string;
   description?: string;
+  /** A builtin dataset (`iris`, `wine`, `breast_cancer`) or an upload as `dataset:<id>`. */
   dataset: string;
+  /** Target column of an uploaded dataset (API default: `target`, else the last column). */
+  target?: string;
   train_now?: boolean;
   algorithm?: Algorithm;
 }
@@ -577,6 +587,8 @@ export interface Dataset {
   columns: string[];
   created_by: string | null;
   created_at: ISODateString;
+  /** Columns a model built from this dataset ignored (non-numeric/unused), when the API says. */
+  ignored_columns?: string[];
 }
 
 export interface FeatureProfile {
@@ -646,6 +658,8 @@ export type EventType =
   | "retrain.triggered"
   | "job.failed"
   | "dataset.uploaded"
+  | "dataset.deleted"
+  | "reference.changed"
   | "policy.updated"
   | "api_key.created"
   | "api_key.revoked"
