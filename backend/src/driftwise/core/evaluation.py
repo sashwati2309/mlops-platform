@@ -23,6 +23,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
+from driftwise.core.metrics import METRIC_DIRECTIONS  # re-exported: direction of each metric
 from driftwise.core.schema import DatasetSchema
 
 __all__ = [
@@ -34,16 +35,6 @@ __all__ = [
     "predict_proba_full",
     "score_encoded",
 ]
-
-#: ``True`` when a larger value is better. Used by the promotion gate and the UI.
-METRIC_DIRECTIONS: dict[str, bool] = {
-    "accuracy": True,
-    "f1_macro": True,
-    "precision_macro": True,
-    "recall_macro": True,
-    "roc_auc_ovr": True,
-    "log_loss": False,
-}
 
 
 def _final_estimator(model: Any) -> Any:
