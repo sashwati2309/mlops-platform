@@ -26,10 +26,10 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from driftwise.db.base import utcnow
-from driftwise.db.models import Dataset, Event, Job, MLModel, Policy
+from driftwise.db.models import Dataset, Event, Job, MLModel, Policy, User
 from driftwise.services import datasets as dataset_service
 from driftwise.services import events, monitoring, policies, training, users
 from driftwise.services import models as model_service
@@ -44,6 +44,11 @@ logger = logging.getLogger(__name__)
 
 DEMO_ACTOR = "seed"
 HISTORY_DAYS = 14
+#: Offsets inside a seeded training job: ``model.trained`` and then the gate's decision.
+TRAINED_AFTER_S = 30
+DECIDED_AFTER_S = 40
+#: The labelled sample dataset is "uploaded" this many minutes before seeding time.
+SAMPLE_UPLOAD_MINUTES = 2
 
 
 @dataclass(frozen=True)
@@ -153,7 +158,7 @@ def _record_job(
         result=result,
         logs=logs,
         progress=1.0 if status == "succeeded" else 0.0,
-        created_by="scheduler" if trigger in ("schedule", "drift") else DEMO_ACTOR,
+        created_by=DEMO_ACTOR,  # one actor for everything the seed writes
         created_at=started - timedelta(seconds=2),
         started_at=started,
         finished_at=started + timedelta(seconds=duration_s),
@@ -198,6 +203,9 @@ def _train(
     extra_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
+    # A plausible job timeline: started at `when`, trained 30 s later, gate decision at 40 s.
+    trained_at = when + timedelta(seconds=TRAINED_AFTER_S)
+    decided_at = when + timedelta(seconds=DECIDED_AFTER_S)
     result = training.run_training(
         ctx,
         session,
@@ -205,12 +213,13 @@ def _train(
         algorithm=algorithm,
         hyperparams=hyperparams,
         trigger=trigger,
-        actor=DEMO_ACTOR if trigger == "seed" else "system",
-        event_time=when,
+        actor=DEMO_ACTOR,
+        event_time=trained_at,
+        decision_time=decided_at,
     )
     if result["promoted"]:
-        _backdate_promotion(ctx, model.name, result["version"], when + timedelta(seconds=40))
-    duration = max(time.perf_counter() - started, 1.0) + 25.0
+        _backdate_promotion(ctx, model.name, result["version"], decided_at)
+    duration = DECIDED_AFTER_S + max(time.perf_counter() - started, 1.0)
     decision = result["decision"]
     logs = (
         f"Training {model.name} with {algorithm}\n"
@@ -245,6 +254,7 @@ def _serve(
     *,
     label_fraction: float,
     rng: np.random.Generator,
+    label_cutoff: datetime,
 ) -> tuple[int, int]:
     """Serve ``frame`` (features + true target) with the current champion at ``stamps``."""
     from driftwise.core.simulate import label_with_noise
@@ -277,7 +287,9 @@ def _serve(
         picked = [row for row, keep in zip(outcome.rows, mask, strict=True) if keep]
         for row, label in zip(picked, truth, strict=True):
             row.label = label
-            row.label_at = row.created_at + timedelta(minutes=float(rng.uniform(5, 240)))
+            delay = timedelta(minutes=float(rng.uniform(5, 240)))
+            # Ground truth arrives later, but never after "now" (or the sample upload below).
+            row.label_at = max(row.created_at, min(row.created_at + delay, label_cutoff))
         labeled = len(picked)
     session.commit()
     return len(frame), labeled
@@ -389,6 +401,7 @@ def _seed_model(
                         stamps[cursor:cut],
                         label_fraction=spec.label_fraction,
                         rng=rng,
+                        label_cutoff=now - timedelta(minutes=SAMPLE_UPLOAD_MINUTES + 1),
                     )
                     day_count += served
                     stats["predictions"] += served
@@ -425,7 +438,7 @@ def _seed_model(
                 model,
                 window_start=day_start,
                 now=check_at,
-                actor="scheduler",
+                actor=DEMO_ACTOR,
                 allow_auto_retrain=False,
             )
             if outcome.report is None:
@@ -456,7 +469,7 @@ def _seed_model(
                     message=f"Drift share {report.drift_share:.0%} crossed the policy threshold",
                     model_name=spec.name,
                     payload={"report_id": report.id},
-                    actor="system",
+                    actor=DEMO_ACTOR,
                     created_at=retrain_at,
                 )
                 result = _train(
@@ -476,7 +489,55 @@ def _seed_model(
                     f"{spec.name}: drift on day -{day} → retrained v{result['version']} → "
                     f"{result['decision']['reason']}"
                 )
+        if _final_scheduled_check(ctx, session, model, spec, now=now):
+            stats["reports"] += 1
     return stats
+
+
+def _final_scheduled_check(
+    ctx: AppContext, session: Session, model: MLModel, spec: DemoModel, *, now: datetime
+) -> bool:
+    """End the history with a scheduled drift check at seeding time (review R-16).
+
+    The scheduler queues a check when the latest ``drift_check`` job is older than the policy's
+    interval. Without this, a seed run early in the day (too little traffic for that day's
+    check) left yesterday's check as the latest, so the first tick after start-up ran a check
+    at once, found the drift and retrained within seconds — spending the auto-retrain cooldown
+    the tutorial's "Run drift check" step relies on. Now the first scheduled check waits one full
+    interval, while a manual check still queues a retrain (the last drift retrain is days old).
+    Returns whether a drift report was stored.
+    """
+    check_at = now - timedelta(minutes=1)
+    latest = session.scalar(
+        select(func.max(Job.created_at)).where(
+            Job.model_name == spec.name, Job.type == "drift_check"
+        )
+    )
+    if latest is not None and latest >= check_at - timedelta(minutes=10):
+        return False  # today's end-of-day check is already recent
+    outcome = monitoring.run_drift_check(
+        ctx, session, model, now=check_at, actor=DEMO_ACTOR, allow_auto_retrain=False
+    )
+    report = outcome.report
+    job = _record_job(
+        session,
+        type="drift_check",
+        model_name=spec.name,
+        trigger="schedule",
+        started=check_at,
+        duration_s=1.4,
+        result=outcome.as_result(),
+        logs=(
+            f"Compared {report.n_reference} reference rows with {report.n_current} production "
+            f"rows: drift_share={report.drift_share:.2f}\n"
+            if report is not None
+            else f"Skipped: {outcome.n_current} predictions in the window\n"
+        ),
+    )
+    if report is not None:
+        report.job_id = job.id
+    session.commit()
+    return report is not None
 
 
 def _ensure_demo_users(ctx: AppContext) -> list[str]:
@@ -499,8 +560,11 @@ def _ensure_demo_users(ctx: AppContext) -> list[str]:
     return created
 
 
-def _sample_upload(ctx: AppContext, model_name: str) -> None:
-    """A labelled production sample as an uploaded dataset (populates the Datasets page)."""
+def _sample_upload(ctx: AppContext, model_name: str, *, now: datetime) -> None:
+    """A labelled production sample as an uploaded dataset (populates the Datasets page).
+
+    Stamped a couple of minutes before seeding time, after the newest label it contains.
+    """
     with ctx.db.session() as session:
         model = model_service.get_model(session, model_name)
         schema = model_service.schema_of(model)
@@ -508,7 +572,7 @@ def _sample_upload(ctx: AppContext, model_name: str) -> None:
         if frame.empty:
             return
         sample = frame.tail(200).drop(columns=["created_at"])
-        dataset_service.create_from_upload(
+        dataset = dataset_service.create_from_upload(
             ctx,
             session,
             filename=f"{model_name}-labelled-sample.csv",
@@ -518,6 +582,14 @@ def _sample_upload(ctx: AppContext, model_name: str) -> None:
             kind="training",
             actor=DEMO_ACTOR,
         )
+        stamp = now - timedelta(minutes=SAMPLE_UPLOAD_MINUTES)
+        dataset.created_at = stamp
+        for event in session.scalars(
+            select(Event).where(Event.type == "dataset.uploaded", Event.model_name == model_name)
+        ):
+            if event.payload.get("dataset_id") == dataset.id:
+                event.created_at = stamp
+        session.commit()
 
 
 def _resume_schedule(ctx: AppContext, spec: DemoModel) -> None:
@@ -559,10 +631,32 @@ def seed_demo(
             stats = _seed_model(ctx, spec, now=now, log=say, seed=1000 + index)
         finally:
             _resume_schedule(ctx, spec)
-        _sample_upload(ctx, spec.name)
+        _sample_upload(ctx, spec.name, now=now)
         summary["models"].append(stats)
         if progress is not None:
             progress((index + 1) / len(models) * 0.95)
+    if summary["models"]:
+        _backdate_new_users(
+            ctx, story_start=_midnight(now) - timedelta(days=HISTORY_DAYS, hours=-7)
+        )
     ctx.serving.invalidate()
     summary["duration_s"] = round(time.perf_counter() - started, 1)
     return summary
+
+
+def _backdate_new_users(ctx: AppContext, *, story_start: datetime) -> None:
+    """Move accounts created for this demo (and their ``user.created`` events) to the story's
+    first morning, so the activity feed does not show them appearing after two weeks of history.
+    Only users created after that moment are touched; the bootstrap admin comes first."""
+    with ctx.db.session() as session:
+        fresh = session.scalars(
+            select(User).where(User.created_at > story_start).order_by(User.id)
+        ).all()
+        stamps = {user.id: story_start + timedelta(minutes=5 * i) for i, user in enumerate(fresh)}
+        for user in fresh:
+            user.created_at = stamps[user.id]
+        for event in session.scalars(select(Event).where(Event.type == "user.created")):
+            user_id = event.payload.get("user_id")
+            if user_id in stamps:
+                event.created_at = stamps[user_id]
+        session.commit()

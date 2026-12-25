@@ -48,6 +48,15 @@ With `--demo` the seed also creates `editor@driftwise.dev` and `viewer@driftwise
 password) and two models with versions, traffic, labels, a drift episode and the retrain it
 triggered. Delete `./.driftwise/` to start from scratch.
 
+The demo history is a replayed two-week timeline: every event, job, version and label is
+backdated onto it (users and the reference datasets on its first morning, the labelled sample
+upload a couple of minutes before seeding), all written by the actor `seed`. It ends with a
+scheduled drift check per model at seeding time, so the scheduler's first check comes one full
+interval after start-up (60 min for the iris model, 120 min for breast cancer) instead of
+retraining within seconds. A manual **Run drift check** on the iris model right after seeding
+still finds the drift and queues the auto-retrain: the drift-triggered retrain cooldown is one
+policy window (24 h), and the seeded retrain is days old.
+
 ## CLI reference
 
 Every command reads the same settings as the API and has `--help`.

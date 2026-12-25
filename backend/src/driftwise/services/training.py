@@ -56,9 +56,15 @@ def run_training(
     seed: int = 42,
     progress: ProgressFn = _noop,
     event_time: datetime | None = None,
+    decision_time: datetime | None = None,
     extra_tags: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Train, register and gate a new version. Returns the ``train`` job result (SPEC §7.6)."""
+    """Train, register and gate a new version. Returns the ``train`` job result (SPEC §7.6).
+
+    ``event_time`` / ``decision_time`` backdate the ``model.trained`` event (and the version's
+    creation tag) and the promotion or rejection that follows; the demo seed uses them to replay
+    history. Both default to "now"; ``decision_time`` defaults to ``event_time``.
+    """
     from driftwise.core.datasets import build_training_frame
     from driftwise.core.promotion import decide
     from driftwise.core.registry import CHAMPION
@@ -178,7 +184,7 @@ def run_training(
             candidate.version,
             actor=actor,
             reason=f"auto: {decision.message}",
-            created_at=event_time,
+            created_at=decision_time or event_time,
         )
         promoted = True
     elif not decision.promote:
@@ -192,7 +198,7 @@ def run_training(
             model_name=model.name,
             payload={"version": candidate.version, "decision": decision.to_dict()},
             actor=actor,
-            created_at=event_time,
+            created_at=decision_time or event_time,
         )
     else:
         logger.info(

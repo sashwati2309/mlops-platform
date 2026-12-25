@@ -232,3 +232,31 @@ event payload, reference → 409 with the model listed), `test_reference_change_
 new route.
 Full run: ruff/format/mypy clean; `pytest --cov` → 627 passed, 2 skipped, 97 %.
 **Docs:** `docs/api.md` §2/§3/§8/§10, `docs/design/SPEC.md` §7.10, OpenAPI regenerated.
+
+### R-16, R-35 — A fresh demo does not retrain at once; one consistent seed timeline  (2026-12-25)
+**What:**
+- R-16: `_final_scheduled_check` ends each seeded model's history with a real drift check (policy
+  window) recorded as a `schedule` job one minute before seeding time, unless that day's
+  end-of-day check is already that recent. Seeding early in the day used to leave yesterday's
+  check as the latest, so the first scheduler tick after start-up checked at once, found the
+  drift and retrained within seconds (a rejected v4, and the 24 h auto-retrain cooldown spent).
+  Now the first scheduled check waits one interval; the tutorial's manual "Run drift check" still
+  queues the auto-retrain (the seeded drift retrain is days old).
+- R-35: one actor (`seed`) for every seeded event and job; `model.trained` 30 s and the gate
+  decision (`model.promoted`/`model.rejected`) 40 s after a training job starts, and the
+  version's `promoted_at` tag equals the `model.promoted` event (`run_training(decision_time=)`);
+  demo users (and a fresh bootstrap admin) plus their `user.created` events move to the story's
+  first morning; the labelled sample upload and its `dataset.uploaded` event are stamped two
+  minutes before seeding time, after the newest label it contains; `label_at` never lies in the
+  future (or before its prediction). `policy.updated` titles use the display name (R-09 commit).
+**Why:** review R-16 and R-35.
+**Tests:** written first and seen failing against the previous seed:
+`test_seeding_early_in_the_day_does_not_trigger_an_immediate_check` (seed at 02:00: latest check
+within the last minutes and a real report; tick at +30 min queues nothing, at +61 min one check),
+and in `test_seed_demo_is_rich_and_idempotent`: `_assert_timeline_is_consistent` (nothing in the
+future, actors == {seed}, users backdated, sample upload just before now, display-name titles,
+retrain.triggered < model.trained < model.promoted, promoted_at == event time, labels between
+prediction and now), no check queued 5 min after seeding, iris due after 61 min, and a manual
+drift check right after seeding reports drift and queues a retrain.
+Full run: ruff/format/mypy clean; `pytest --cov` → 628 passed, 2 skipped, 97 %.
+**Docs:** `backend/README.md` (demo timeline and scheduler behaviour).
