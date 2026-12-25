@@ -309,6 +309,9 @@ def reference_from_upload(
             code="schema_mismatch",
             details=exc.to_dict(),
         ) from exc
+    # Store labels as class names: with numeric class names (1/2, 3..8) the encoded positions
+    # would be read back as names and shift every label by one.
+    validated[schema.target] = schema.decode_labels(validated[schema.target].tolist())
     path = _write_frame(ctx, validated, "reference", model_name)
     dataset = Dataset(
         name=f"{model_name} reference (from {source.name})",

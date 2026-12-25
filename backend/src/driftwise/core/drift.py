@@ -321,8 +321,8 @@ def _prediction_drift(
     the chi-square test of homogeneity.
     """
     n_classes = schema.n_classes
-    ref_idx = schema.encode_labels(list(reference))
-    cur_idx = schema.encode_labels(list(current))
+    ref_idx = schema.indices_of(reference)
+    cur_idx = schema.indices_of(current)
     if ref_idx.size == 0 or cur_idx.size == 0:
         raise ValueError("prediction drift needs predictions in both samples")
     ref_counts = np.bincount(ref_idx, minlength=n_classes).astype(np.float64)
