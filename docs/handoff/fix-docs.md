@@ -106,3 +106,23 @@ branch composition checked with `git log polish/04-platform..duet/04-platform` (
 **Docs updated:** `docs/HANDOFF.md`.
 **Next / caveats:** `docs/RESUME.md` exists only on `wip/resume` (not part of the product
 branches), so `HANDOFF.md` does not link it.
+
+### FD-05 — Roadmap statuses and the real PR plan  (2026-12-25)
+**What:** `docs/ROADMAP.md`: every task table gained a *Status* column naming the branch/PR the
+task lives in (✅ for Phases 0–6, ⬜ for Phase 7); phase headings carry branch, PR, workstream
+and status. Cross-phase placements: P5-02 (smoke scripts) and P5-10 (configuration/deployment)
+live in PR 4, P5-09 (API reference + OpenAPI) in PR #2. P5-02 notes honestly that the smoke
+scripts check health, readiness, login, models and predict, while drift checks are covered by the
+closed-loop and e2e tests. New *Wave 3* table (W3-01..W3-10, 🟦 for the fix workstreams and
+review, ⬜ for the coordinator's re-verify/push step). The PR plan uses the real branches:
+#1–#3 `polish/01-foundation`, `polish/02-backend`, `polish/03-frontend` (open as drafts),
+4 `duet/04-platform`, 5 `duet/05-docs-demo`, 6 `duet/06-commercial`, with a *State* column and a
+note that `polish/04-platform` is superseded. P5-03/P5-04 and P0-07 wording updated (demo tour
+is WebP; ADR 0005 storage).
+**Why:** Statuses still showed only Phase 0 as done and the PR plan named branches that no
+longer match the integration.
+**Tests / dry run:** table structure checked with `/tmp/fix-docs-tools/check_tables.py` (GFM splits cells on every unescaped `|`, even inside code spans): it found the P2-16 row, whose CLI list `api|worker|…` split into 14 cells — now escaped as `\|`;
+`git log polish/04-platform..duet/04-platform` confirms PR 4 contains wave-1 infra + platform;
+link check → 0 broken (the `use-cases.md` link to `ROADMAP.md#post-v10-backlog-` still resolves).
+**Docs updated:** `docs/ROADMAP.md`.
+**Next / caveats:** flip W3 rows to ✅ as the wave-3 branches are integrated.
