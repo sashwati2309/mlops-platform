@@ -1,17 +1,33 @@
-# ADR 0005: Postgres for state, MinIO for artifacts, SQLite for dev
+# ADR 0005: Postgres for state, S3-compatible object storage, SQLite for dev
 
-* Status: Accepted (amended 2026-12-20: RustFS replaces MinIO as the default object store)
+* Status: Accepted (amended 2026-12-20: the bundled object store is RustFS instead of MinIO)
 * Date: 2026-12-20
 
+<!-- The file name keeps its original slug so existing links stay valid. -->
+
 ## Context
-The legacy stack stored MLflow metadata in SQLite inside a bind mount with a Windows-only path.
+The legacy stack stored MLflow metadata in SQLite inside a bind mount with a Windows-only path and
+kept artifacts on the local filesystem. That does not survive concurrent writers (API, worker,
+MLflow server), does not move between machines, and looks nothing like a production deployment,
+where state lives in a managed database and artifacts in object storage.
 
 ## Decision
-Compose runs Postgres (databases `driftwise` and `mlflow`) and MinIO (bucket created automatically).
-Without Docker, everything falls back to SQLite files and a local artifact directory under `.driftwise/`.
+* **State:** the compose stack runs **Postgres 16** with two databases — `driftwise` (the
+  application) and `mlflow` (tracking and registry metadata).
+* **Artifacts:** MLflow stores model artifacts in an **S3-compatible object store**, reached only
+  through the plain S3 API (`MLFLOW_S3_ENDPOINT_URL`, boto3). Compose bundles one as the
+  `objectstore` service and a one-shot `objectstore-init` that creates the bucket. The bundled
+  server was MinIO when this ADR was written and is **RustFS** since the update below; any S3
+  service (AWS S3, Cloudflare R2, MinIO, …) is a configuration change.
+* **Dev mode:** without Docker everything falls back to **SQLite** files and a local artifact
+  directory under `.driftwise/` (`driftwise dev`), so the product runs with zero services.
 
 ## Consequences
-Portable named volumes, concurrent access, and a zero-dependency dev mode.
+* Portable named volumes, safe concurrent access, and the same database and storage model as a
+  production deployment.
+* A zero-dependency dev mode; the test suite runs on both SQLite and Postgres (CI covers both).
+* Coupling to a storage vendor is limited to the compose service definition: Driftwise and MLflow
+  speak S3, which is what made the switch below a small, contained change.
 
 ## Update (2026-12-20): RustFS replaces MinIO
 
