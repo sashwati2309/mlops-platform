@@ -75,6 +75,7 @@ directly (CORS must allow the console origin).
 
 - **iris-classifier** — petal features drifted ~4 days ago, live accuracy dipped, the scheduled drift
   check fired, autopilot retrained on labelled production data and promoted v4; drift has since cleared.
+  A later v5 beat v4's accuracy but was badly calibrated, so the log-loss guardrail rejected it.
 - **breast-cancer-screening** — stable; challenger v4 waits for human review (auto-promote is off).
 - **wine-cultivar-classifier** — mild drift on colour intensity and hue (warning) and a training job
   running right now; it finishes a couple of minutes after load and promotes v3.
@@ -103,7 +104,7 @@ The suite in `e2e/` drives the real console in a real browser against mock mode:
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `auth.spec.ts`       | sign in, wrong password, validation, demo tiles, `?next=` redirect, sign out, `Retry-After` lockout countdown, revoked-session notice                                                                                                                 |
 | `navigation.spec.ts` | every sidebar link, ⌘K palette, breadcrumbs, 404, theme persistence and System default, derived autopilot/schedule copy, collapsed sidebar, phone drawer, no horizontal overflow at 412 and 390 px (14 routes), model tabs scrolling inside their bar |
-| `models.spec.ts`     | overview KPIs, models list → detail → tabs, promote with reason (toast, badge, audit trail), rejected-override needs a reason, rollback, compare, version detail                                                                                      |
+| `models.spec.ts`     | overview KPIs, models list → detail → tabs, promote with reason (toast, badge, audit trail), rejected-override needs a reason, rollback, compare, version detail with the gate decision, guardrail rejection on version and job pages                 |
 | `jobs.spec.ts`       | launch a training job and follow its live log to success, status filter, deep-linked launch dialog                                                                                                                                                    |
 | `playground.spec.ts` | predict + "correct" feedback, "incorrect" with the actual class, code snippets                                                                                                                                                                        |
 | `monitoring.spec.ts` | fleet view, drift report statistics + histograms + drifted filter, on-demand drift check                                                                                                                                                              |

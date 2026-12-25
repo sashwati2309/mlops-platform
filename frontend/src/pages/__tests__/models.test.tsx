@@ -119,6 +119,36 @@ describe("Model detail", () => {
     expect(getDb().events.at(-1)!.type).toBe("policy.updated");
   });
 
+  it("edits the guardrails of the promotion gate", async () => {
+    const { user } = renderApp("/models/iris-classifier/policy", { as: "editor" });
+    expect(await screen.findByText("Guardrail metrics")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Log loss" })).toBeChecked();
+    // The primary metric can't also be a guardrail.
+    expect(screen.queryByRole("checkbox", { name: "Accuracy" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "F1 (macro)" }));
+    await user.click(screen.getByRole("checkbox", { name: "ROC AUC" }));
+    await user.click(screen.getByRole("button", { name: /Save policy/ }));
+    await waitFor(() =>
+      expect(getDb().model("iris-classifier")!.policy.guardrail_metrics).toEqual([
+        "f1_macro",
+        "log_loss",
+      ]),
+    );
+    expect(getDb().events.at(-1)!.message).toBe("Changed: guardrail_metrics.");
+  });
+
+  it("hides guardrail settings when the API has none", async () => {
+    const m = getDb().model("iris-classifier")!;
+    delete m.policy.guardrail_metrics;
+    delete m.policy.guardrail_tolerance;
+    renderApp("/models/iris-classifier/policy", { as: "editor" });
+    await screen.findByText("Monitoring schedule");
+    expect(screen.queryByText("Guardrail metrics")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("A candidate must beat the champion by this margin"),
+    ).toBeInTheDocument();
+  });
+
   it("makes the policy read-only for viewers", async () => {
     renderApp("/models/iris-classifier/policy", { as: "viewer" });
     expect(await screen.findByText(/read-only access/)).toBeInTheDocument();
@@ -138,8 +168,35 @@ describe("Versions", () => {
     expect(screen.getByRole("table", { name: /Confusion matrix/ })).toBeInTheDocument();
     expect(screen.getByText("Feature importance")).toBeInTheDocument();
     expect(screen.getByText("Lineage")).toBeInTheDocument();
+    // The gate's verdict comes from the retrain job; the auto-promotion adds no separate reason.
+    expect(await screen.findByText("Promotion gate · Beat the champion")).toBeInTheDocument();
     expect(screen.getByText(/beats champion 0.887/)).toBeInTheDocument();
+    expect(screen.getByText("re-scored on this candidate's hold-out")).toBeInTheDocument();
+    expect(screen.getByText(/after passing the gate\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Reason given/)).not.toBeInTheDocument();
     expect(await screen.findByText("Promotion trail")).toBeInTheDocument();
+  });
+
+  it("shows a failed guardrail on a rejected version", async () => {
+    renderApp("/models/iris-classifier/versions/5");
+    await findHeading("Version 5");
+    expect(await screen.findByText("Promotion gate · Failed a guardrail")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Guardrail checks" });
+    const logLoss = within(table).getByRole("row", { name: /Log loss/ });
+    expect(within(logLoss).getByText("Failed")).toBeInTheDocument();
+    expect(within(logLoss).getByText("≤ 0.050 higher")).toBeInTheDocument();
+    expect(within(table).getByRole("row", { name: /ROC AUC/ })).toHaveTextContent("Passed");
+    expect(screen.getAllByText("Rejected").length).toBeGreaterThanOrEqual(2); // badge + outcome
+  });
+
+  it("keeps the gate's decision apart from a manual promotion reason", async () => {
+    renderApp("/models/breast-cancer-screening/versions/2");
+    await findHeading("Version 2");
+    expect(await screen.findByText(/^Promotion gate · /)).toBeInTheDocument();
+    expect(screen.getByText("Reason given:")).toBeInTheDocument();
+    expect(
+      screen.getByText("Higher recall on malignant cases in validation review."),
+    ).toBeInTheDocument();
   });
 
   it("compares versions with deltas and parameter diffs", async () => {

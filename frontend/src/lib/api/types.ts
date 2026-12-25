@@ -312,15 +312,37 @@ export type JobType =
   "train" | "drift_check" | "retrain_pipeline" | "simulate_traffic" | "seed_demo";
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
+export type PromotionReason =
+  | "no_champion"
+  | "beats_champion"
+  | "below_floor"
+  | "did_not_beat_champion"
+  | "metric_missing"
+  | "guardrail_failed";
+
+/**
+ * One secondary metric the candidate must not regress on (W4 contract §7). `tolerance` is the
+ * largest allowed regression in the metric's own units (a rise for losses, a drop otherwise).
+ */
+export interface GuardrailCheck {
+  metric: string;
+  candidate: number | null;
+  champion: number | null;
+  tolerance: number;
+  passed: boolean;
+}
+
 export interface PromotionDecision {
   promote: boolean;
-  reason:
-    "no_champion" | "beats_champion" | "below_floor" | "did_not_beat_champion" | "metric_missing";
+  reason: PromotionReason | string;
   message: string;
   metric: string;
+  /** Champion value re-scored on the candidate's hold-out split, not its own offline metric. */
   candidate_value: number | null;
   champion_value: number | null;
   delta: number | null;
+  /** Present when the policy has guardrail metrics and there was a champion to compare with. */
+  guardrails?: GuardrailCheck[];
 }
 
 export interface TrainJobParams {
@@ -597,6 +619,12 @@ export interface Policy {
   auto_promote: boolean;
   promotion_metric: string;
   promotion_min_delta: number;
+  /**
+   * Secondary metrics a candidate must not regress on beyond `guardrail_tolerance` (assumed field
+   * names for W4 contract §7; the console hides the guardrail settings when the API omits them).
+   */
+  guardrail_metrics?: string[];
+  guardrail_tolerance?: number;
   include_feedback: boolean;
   updated_at: ISODateString | null;
   updated_by: string | null;

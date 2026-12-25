@@ -5,7 +5,8 @@
  *  - iris-classifier: a supplier recalibrated its petal scanner ~4 days ago. Petal features
  *    drifted, live accuracy dipped, the scheduled drift check fired, autopilot retrained on
  *    labelled production data and promoted v4. The scanner was fixed ~2 days ago and drift
- *    cleared. Healthy now.
+ *    cleared. Healthy now. A later manual v5 beat v4's accuracy but was badly calibrated, so the
+ *    log-loss guardrail rejected it.
  *  - breast-cancer-screening: stable. A better challenger (v4) is waiting for human review
  *    because auto-promote is off for this clinical model.
  *  - wine-cultivar-classifier: mild ongoing drift on colour intensity and hue (warning), and a
@@ -25,7 +26,13 @@ export interface VersionSpec {
   status: "candidate" | "champion" | "archived" | "rejected";
   promotedHoursAgo?: number;
   promotedBy?: string;
+  /**
+   * A person's reason for a manual promotion, or the note on a candidate. Versions the gate rejected
+   * or promoted automatically get the gate's own message instead (see `MockDb.buildVersion`).
+   */
   reason?: string;
+  /** Metrics that differ from what `metricsFor(accuracy)` would give (e.g. a poorly calibrated model). */
+  metricOverrides?: Record<string, number>;
   trigger: "seed" | "manual" | "drift" | "schedule" | "api";
   createdBy: string;
   nTrain: number;
@@ -106,7 +113,6 @@ export const STORIES: ModelStory[] = [
         status: "archived",
         promotedHoursAgo: 41 * 24 - 0.1,
         promotedBy: AUTOPILOT,
-        reason: "First version — no champion to beat.",
         trigger: "seed",
         createdBy: ADMIN,
         nTrain: 120,
@@ -119,7 +125,6 @@ export const STORIES: ModelStory[] = [
         accuracy: 0.9,
         createdHoursAgo: 30 * 24,
         status: "rejected",
-        reason: "Candidate accuracy 0.900 did not beat champion 0.933 (Δ −3.3 pp, min +0.5 pp).",
         trigger: "manual",
         createdBy: EDITOR,
         nTrain: 120,
@@ -135,7 +140,6 @@ export const STORIES: ModelStory[] = [
         status: "archived",
         promotedHoursAgo: 21 * 24 - 0.05,
         promotedBy: AUTOPILOT,
-        reason: "Candidate accuracy 0.967 beats champion 0.933 by +3.3 pp (min +0.5 pp).",
         trigger: "manual",
         createdBy: EDITOR,
         nTrain: 186,
@@ -161,10 +165,11 @@ export const STORIES: ModelStory[] = [
         version: 5,
         algorithm: "gradient_boosting",
         hyperparams: { n_estimators: 150, learning_rate: 0.1, max_depth: 3 },
-        accuracy: 0.9654,
+        // Higher accuracy, but badly calibrated: the log-loss guardrail stops it (review R-09).
+        accuracy: 0.9781,
+        metricOverrides: { log_loss: 0.4127 },
         createdHoursAgo: 19,
         status: "rejected",
-        reason: "Candidate accuracy 0.965 did not beat champion 0.971 (Δ −0.6 pp, min +0.5 pp).",
         trigger: "manual",
         createdBy: EDITOR,
         nTrain: 548,
@@ -241,7 +246,6 @@ export const STORIES: ModelStory[] = [
         status: "archived",
         promotedHoursAgo: 34 * 24 - 0.1,
         promotedBy: AUTOPILOT,
-        reason: "First version — no champion to beat.",
         trigger: "seed",
         createdBy: ADMIN,
         nTrain: 455,
@@ -344,7 +348,6 @@ export const STORIES: ModelStory[] = [
         status: "archived",
         promotedHoursAgo: 12 * 24 - 0.1,
         promotedBy: AUTOPILOT,
-        reason: "First version — no champion to beat.",
         trigger: "seed",
         createdBy: ADMIN,
         nTrain: 142,
@@ -359,7 +362,6 @@ export const STORIES: ModelStory[] = [
         status: "champion",
         promotedHoursAgo: 6 * 24 - 0.05,
         promotedBy: AUTOPILOT,
-        reason: "Candidate accuracy 0.972 beats champion 0.944 by +2.8 pp (min +0.5 pp).",
         trigger: "manual",
         createdBy: ADMIN,
         nTrain: 198,

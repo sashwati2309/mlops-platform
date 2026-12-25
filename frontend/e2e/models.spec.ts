@@ -101,8 +101,21 @@ test.describe("overview and models", () => {
   test("version detail shows the gate decision and confusion matrix", async ({ page }) => {
     await page.goto("/models/iris-classifier/versions/4");
     await settle(page);
-    await expect(page.getByText("Promotion decision")).toBeVisible();
+    await expect(page.getByText("Promotion gate · Beat the champion")).toBeVisible();
     await expect(page.getByText("Confusion matrix")).toBeVisible();
     await expect(page.getByText("Feature importance")).toBeVisible();
+  });
+
+  test("a candidate that regresses a guardrail is rejected and says why", async ({ page }) => {
+    await page.goto("/models/iris-classifier/versions/5");
+    await expect(page.getByText("Promotion gate · Failed a guardrail")).toBeVisible();
+    const row = page
+      .getByRole("table", { name: "Guardrail checks" })
+      .getByRole("row", { name: /Log loss/ });
+    await expect(row.getByText("Failed")).toBeVisible();
+    // The job that trained it shows the same verdict.
+    await page.getByRole("link", { name: /Train #\d+/ }).click();
+    await expect(page.getByText("Promotion gate · Failed a guardrail")).toBeVisible();
+    await expect(page.getByRole("log").getByText(/guardrail log_loss: .* FAIL/)).toBeVisible();
   });
 });

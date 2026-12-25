@@ -47,6 +47,7 @@ describe("Jobs", () => {
     renderApp(`/jobs/${retrain.id}`);
     await findHeading(/Retrain pipeline/);
     expect(await screen.findByText(/Promotion gate · Beat the champion/)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Guardrail checks" })).toBeInTheDocument();
     const log = screen.getByRole("log");
     expect(within(log).getByText(/dataset drift: true/)).toBeInTheDocument();
     expect(screen.getByText("Parameters")).toBeInTheDocument();
