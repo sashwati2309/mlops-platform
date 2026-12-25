@@ -96,3 +96,61 @@ container (that + 1 MB)"; `docs/setup-guide.md` troubleshooting row for 413 → 
 proxies `/readyz` and `/metrics` (404 on the public port; scrape `api:8000`). nginx's body limit
 now follows `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (was a fixed 100m). `smoke.sh`/`smoke.ps1` check
 readiness via `/api/v1/system/health`."
+
+### FP-02 — Real client IPs behind nginx for the login rate limiter  (2026-12-25)
+**What:**
+- `driftwise api` gains `--forwarded-allow-ips` (env `FORWARDED_ALLOW_IPS`, default
+  `127.0.0.1`) passed to `uvicorn.run(..., proxy_headers=True, forwarded_allow_ips=...)`
+  (`--proxy-headers` was already on; it trusted only loopback, so behind nginx every login came
+  from the web container's address and one attacker could lock everyone out — or rather, all
+  clients shared one budget).
+- Compose `api`: `FORWARDED_ALLOW_IPS: ${DRIFTWISE_FORWARDED_ALLOW_IPS:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}`.
+  Justification (also in `docs/deployment.md`): the web container's address is assigned by
+  Docker from those private pools and changes between runs; public clients reaching the API port
+  directly are never trusted; `*` would let anyone who reaches `:8000` choose their address. With
+  the default `127.0.0.1` bind only host processes could spoof; narrowing to the network subnet is
+  documented for LAN exposure.
+- nginx now **overwrites** `X-Forwarded-For` (and `X-Real-IP`) with `$remote_addr` instead of
+  appending (`$proxy_add_x_forwarded_for`), so clients cannot inject entries the API would
+  trust. For proxies in front of nginx, new `DRIFTWISE_TRUSTED_PROXIES` (comma-separated
+  IPs/CIDRs, default empty) is rendered by the entrypoint hook into `set_real_ip_from …;
+  real_ip_header X-Forwarded-For; real_ip_recursive on;` (invalid entries ignored with a
+  warning). The Caddy overlay sets it to the private ranges for `web` (Caddy replaces XFF with
+  its TCP peer by default). `X-Forwarded-Proto` handling unchanged.
+- `.env.example`: `DRIFTWISE_FORWARDED_ALLOW_IPS`, `DRIFTWISE_TRUSTED_PROXIES`.
+- Tests share a new helper `tests/live_server.py` (uvicorn in a thread); the FP-03 test uses it.
+**Tests:**
+- `tests/integration/test_security_proxy.py` (real uvicorn, test client plays the proxy from
+  127.0.0.1): trusted proxy → limiter keys on the forwarded client (attacker locked out after 5,
+  neighbour still 200, prepending a fake hop `192.0.2.1, <attacker>` still 429); untrusted
+  peer → header ignored, changing XFF does not reset the budget.
+- `test_cli.py::test_api_and_dev_launch_uvicorn`: `proxy_headers=True`, default
+  `forwarded_allow_ips == "127.0.0.1"`, env `FORWARDED_ALLOW_IPS` and the flag are passed through.
+- `ruff`, `ruff format --check`, `mypy` clean; `pytest --cov` → **531 passed, 2 skipped, 97 %**.
+- Live stack (`-p fixplat`, images rebuilt, demo profile healthy in 53 s, smoke 6/6), with a
+  fresh viewer user per check (`/tmp` scripts outside the repo):
+  - default: 5 wrong logins from the host via :13000 with forged XFF `1.1.1.1–5` → 401×5; right
+    password with forged XFF `2.2.2.2` → **429** (forging does not reset the budget); right
+    password from another container on the compose network via `web:8080` → **200** (own budget).
+  - same with the API recreated with `DRIFTWISE_FORWARDED_ALLOW_IPS=127.0.0.1` (old behaviour):
+    the other container gets **429** — every client shared the web container's key.
+  - `DRIFTWISE_TRUSTED_PROXIES` set on `web`: rendered `set_real_ip_from` ×3; client `3.3.3.3`
+    locked out after 5, `4.4.4.4` → 200, `9.9.9.9, 3.3.3.3` → 429.
+  - Caddy overlay (`DRIFTWISE_DOMAIN=localhost`, ports 18080/18443): `/healthz` 200, `/readyz`
+    404, `/metrics` 404 over HTTPS; forged XFF through Caddy → still keyed on the real peer (429).
+  - `docker compose -p fixplat --profile demo down -v` (incl. Caddy volumes) → nothing left.
+- Compose `config -q` (default, demo, dev override, Caddy) + `.env.example` diff OK;
+  shellcheck of the hook OK.
+**Docs updated:** `docs/deployment.md` (new "Client IP addresses behind proxies" section with the
+trust chain table and the private-range justification; "Other proxies" paragraph),
+`docs/configuration.md` (`DRIFTWISE_FORWARDED_ALLOW_IPS`, `DRIFTWISE_TRUSTED_PROXIES`),
+`backend/README.md` (CLI table, login security note).
+**For fix-docs:** SECURITY.md — replace "Behind a reverse proxy set `FORWARDED_ALLOW_IPS` to the
+proxy's address…" (hardening proposal) with: "The bundled nginx overwrites `X-Forwarded-For`
+with the client address and the API trusts it only from private-network peers
+(`DRIFTWISE_FORWARDED_ALLOW_IPS`); proxies in front of nginx must be listed in
+`DRIFTWISE_TRUSTED_PROXIES`. Do not set either to `*` when those ports are reachable by
+others." CHANGELOG: "Fixed: login rate limiting behind the bundled nginx keyed every client on
+the web container's address; it now sees the real client IP (`DRIFTWISE_FORWARDED_ALLOW_IPS`,
+`DRIFTWISE_TRUSTED_PROXIES`, `driftwise api --forwarded-allow-ips`). nginx no longer forwards
+client-supplied `X-Forwarded-For` entries."

@@ -160,6 +160,15 @@ def test_api_and_dev_launch_uvicorn(cli_env: Path, monkeypatch: pytest.MonkeyPat
     assert calls[-1]["port"] == 8123
     assert calls[-1]["host"] == "127.0.0.1"  # private by default; containers pass 0.0.0.0
     assert calls[-1]["factory"] is True
+    # Proxy headers are honoured only from trusted peers: loopback unless configured.
+    assert calls[-1]["proxy_headers"] is True
+    assert calls[-1]["forwarded_allow_ips"] == "127.0.0.1"
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "172.16.0.0/12,10.0.0.0/8")
+    assert invoke("api").exit_code == 0
+    assert calls[-1]["forwarded_allow_ips"] == "172.16.0.0/12,10.0.0.0/8"
+    assert invoke("api", "--forwarded-allow-ips", "10.1.2.3").exit_code == 0
+    assert calls[-1]["forwarded_allow_ips"] == "10.1.2.3"
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS")
     result = invoke("dev", "--port", "8124")
     assert result.exit_code == 0, result.output
     assert "Swagger UI   http://localhost:8124/api/docs" in result.output

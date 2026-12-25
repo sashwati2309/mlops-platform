@@ -55,7 +55,7 @@ Every command reads the same settings as the API and has `--help`.
 | Command | What it does |
 |---|---|
 | `driftwise dev [--host] [--port] [--demo]` | Zero-config local mode (API + in-process worker, SQLite, local MLflow) |
-| `driftwise api [--host] [--port] [--reload] [--workers]` | Run the HTTP API with uvicorn (binds `127.0.0.1` unless `--host` is given; containers pass `--host 0.0.0.0`) |
+| `driftwise api [--host] [--port] [--reload] [--workers] [--forwarded-allow-ips]` | Run the HTTP API with uvicorn (binds `127.0.0.1` unless `--host` is given; containers pass `--host 0.0.0.0`). Proxy headers are honoured only from `--forwarded-allow-ips` (env `FORWARDED_ALLOW_IPS`, default `127.0.0.1`) |
 | `driftwise worker [--no-scheduler] [--once]` | Run the job worker; `--once` drains the queue and exits. Run the scheduler in one worker only |
 | `driftwise migrate` | Apply database migrations (also automatic on start-up while `AUTO_MIGRATE=true`) |
 | `driftwise seed [--demo]` | Create the bootstrap admin; `--demo` adds demo users, models and history (idempotent, ~15 s) |
@@ -143,8 +143,11 @@ implementation details are:
 * **Login** — unknown e-mails cost the same bcrypt work as wrong passwords, so accounts cannot be
   enumerated through timing. After `LOGIN_MAX_ATTEMPTS` failures for the same e-mail and client IP
   within `LOGIN_WINDOW_SECONDS`, `POST /auth/login` answers `429 rate_limited` with `Retry-After`
-  (a success resets the count). The limiter is in-memory and per process; behind a reverse proxy
-  set uvicorn's `FORWARDED_ALLOW_IPS` to the proxy address so the real client IP is used.
+  (a success resets the count). The limiter is in-memory and per process. `driftwise api` runs
+  uvicorn with `--proxy-headers` and trusts `X-Forwarded-For` only from
+  `--forwarded-allow-ips` (env `FORWARDED_ALLOW_IPS`, default `127.0.0.1`); compose sets it to the
+  private ranges the web container's nginx lives in, and nginx overwrites the header with the
+  real client address (`docs/deployment.md#client-ip-addresses-behind-proxies`).
 
 * **HTTP layer** — request bodies are limited while they stream (`MAX_REQUEST_MB`, uploads
   `MAX_UPLOAD_MB` + 1 MB of multipart framing) and refused with `413 payload_too_large` before
