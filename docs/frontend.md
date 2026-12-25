@@ -255,6 +255,17 @@ each policy's `drift_check_interval_minutes` (`checkSchedule()` / `formatInterva
 badge from `enabled` + `auto_retrain` + `auto_promote` (`autopilotStatus()`: on, "n of m models"
 or off).
 
+
+**Production builds carry no mock code.** `main.tsx` and the router check
+`import.meta.env.VITE_API_MOCK` / `import.meta.env.DEV` inline, so Vite replaces them with literals
+and drops the MSW chunk, the mock database and the `/__ui` gallery from `npm run build`; a small
+Vite plugin removes `public/mockServiceWorker.js` from non-mock output, and source maps are only
+emitted for the demo build. `scripts/check-dist.mjs` (run by both build scripts) fails the build
+if any of that leaks into production, if the demo build lacks the worker, or if a JavaScript chunk
+exceeds Vite's default 500 kB warning limit (the override was removed; the largest chunk is the
+lazily loaded `charts` vendor chunk at ≈ 474 kB / 131 kB gzip). Production `dist/` went from 13 MB
+to 2.6 MB.
+
 ## 7. How to…
 
 ### Add an endpoint

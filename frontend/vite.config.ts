@@ -1,8 +1,27 @@
 /// <reference types="vitest/config" />
+import { rmSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
+
+/**
+ * `public/mockServiceWorker.js` (MSW's worker, kept in `public/` so `msw init` can update it) is
+ * only needed by mock builds; drop it from the production bundle.
+ */
+function dropMockWorker(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "driftwise:drop-mock-worker",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      rmSync(path.join(outDir, "mockServiceWorker.js"), { force: true });
+    },
+  };
+}
 
 // Modes:
 //   development (default) — talks to the real API through the dev proxy
@@ -15,7 +34,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: env.VITE_BASE ?? "/",
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), ...(mockMode ? [] : [dropMockWorker()])],
     resolve: {
       alias: { "@": path.resolve(import.meta.dirname, "src") },
     },
@@ -35,11 +54,13 @@ export default defineConfig(({ mode }) => {
     preview: { port: 4173, strictPort: true },
     build: {
       target: "es2022",
-      sourcemap: true,
-      chunkSizeWarningLimit: 900,
+      // Production ships no source maps (nothing to serve); the static demo build keeps them.
+      sourcemap: mockMode,
+      // Vite's default 500 kB chunk warning stays on: routes are lazy and vendors are split below,
+      // so the largest chunk (charts, ≈ 470 kB / 130 kB gzip, only on chart pages) fits under it.
       rolldownOptions: {
         output: {
-          advancedChunks: {
+          codeSplitting: {
             groups: [
               {
                 name: "react",
