@@ -227,3 +227,32 @@ the fix removes the window rather than retrying.
 files, **185 passed** (statements 88.85 %, branches 79.65 %, functions 83.94 %, lines 90.55 %) ·
 `build` / `build:demo` OK · Playwright `playground.spec.ts --repeat-each=25` 75/75 · full suite
 **78 passed, 0 failed** (50 skipped).
+
+---
+
+## Final verification (HEAD)
+
+- Playwright full suite twice in a row (Docker, mock mode, :5491, `--retries=0`): **78 passed,
+  0 failed, 50 skipped** both times. (Skipped = opt-in screenshot/tour/real-stack specs and
+  desktop-only tests on the mobile project.) e2e went from 74 to 78 tests: lockout countdown,
+  revoked session, 390 px no-sideways-scroll (split per width), scrolling tab bar.
+- Unit suite under CPU stress at HEAD (`stress-tests.sh 3`, 4 busy loops, load 4.7–9.2):
+  185/185 in all 3 runs.
+- Real stack (`E2E_REAL_STACK=1`, `driftwise dev --demo`): 2 passed (see §6).
+- All servers and containers started by this workstream were stopped.
+
+## Spec deviations
+
+- `SystemInfo.max_upload_mb?: number` (optional; the API doesn't send it yet). If `/system/info`
+  gains it, the upload dialog follows a changed `DRIFTWISE_MAX_UPLOAD_MB` automatically.
+
+## Known gaps / next
+
+- **Backend (fix-platform):** expose `max_upload_mb` in `GET /system/info` so the client size check
+  follows the server setting (today the UI assumes the 50 MB default; the server still enforces its
+  own limit and the UI explains a refusal). The mock uses `schema_error` for missing columns where
+  the API says `schema_mismatch`; both are mapped.
+- **Docs (fix-docs):** `docs/testing.md` suite numbers are now frontend unit **185 tests / 21
+  files** (statements 88.85 %, branches 79.65 %, functions 83.94 %, lines 90.55 %) and e2e **78**.
+- `docs/assets/demo.webp` shows the old "Everything + us…" admin hint on the sign-in page for about
+  a second; re-record with `npm run demo:record` if it matters.
