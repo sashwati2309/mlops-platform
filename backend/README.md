@@ -160,8 +160,10 @@ implementation details are:
 * **Untrusted input** — uploads: extension allow-list (`.csv`, `.txt`, none), binary content
   refused, at most 1,000,000 rows / 500 columns, client paths reduced to the bare file name and
   stored under a generated name in `DATA_DIR/uploads`. Predictions: unknown keys are dropped
-  before the frame is built, non-finite numbers (`1e999`, `Infinity`) are a `422 schema_error`,
-  at most 1,000 instances per request. Filters use bound parameters (`LIKE` prefixes escape
+  before the frame is built; nulls, non-numbers (booleans too), non-finite numbers (`1e999`,
+  `Infinity`, `NaN`) and magnitudes beyond float32 (`1e39`) are one `422 schema_error` with a
+  fixed details shape; at most 1,000 instances per request. Duplicate CSV headers are refused
+  (`422 duplicate_columns`) and a failed upload never leaves a file behind. Filters use bound parameters (`LIKE` prefixes escape
   `%`/`_`); there is no string-built SQL.
 * **Model artifacts** — MLflow is an unauthenticated trust boundary, so `load_model` never
   unpickles: only skops artifacts without bundled code are loaded, with Driftwise's own skops

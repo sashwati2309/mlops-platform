@@ -201,3 +201,122 @@ def test_model_from_integer_labels_trains_serves_and_takes_feedback(env: Env) ->
     env.run_jobs()
     done = env.client.get(f"{API}/jobs/{retrain['id']}", headers=env.auth.viewer).json()
     assert done["status"] == "succeeded", done["logs"]
+
+
+def _create_from(env: Env, frame: pd.DataFrame, **extra: Any) -> Any:
+    import uuid
+
+    ds = upload(env, frame, name="src")
+    assert ds.status_code == 201, ds.text
+    return env.client.post(
+        f"{API}/models",
+        json={
+            "name": f"m-{uuid.uuid4().hex[:8]}",
+            "display_name": "M",
+            "dataset": f"dataset:{ds.json()['id']}",
+            "train_now": False,
+            **extra,
+        },
+        headers=env.auth.editor,
+    )
+
+
+def _reference_problems(response: Any) -> list[str]:
+    assert response.status_code == 422, response.text
+    error = response.json()["error"]
+    assert error["code"] == "invalid_reference"
+    return list(error["details"]["problems"])
+
+
+def test_references_that_cannot_train_are_rejected(env: Env) -> None:
+    """R-05: tiny, constant-target, all-NaN and float32-overflowing references are refused."""
+    good = iris_frame().sample(40, random_state=3)
+    # one row
+    assert _reference_problems(_create_from(env, good.head(1))) == [
+        "too_few_rows",
+        "single_class",
+    ]
+    # constant target
+    constant = good.assign(species=0)
+    assert _reference_problems(_create_from(env, constant)) == ["single_class"]
+    # a feature column that is entirely missing
+    empty = good.assign(petal_width=float("nan"))
+    r = _create_from(env, empty)
+    problems = _reference_problems(r)
+    assert problems[0] == "empty_features"
+    assert r.json()["error"]["details"]["empty_features"] == ["petal_width"]
+    # a class with a single row
+    rare = pd.concat([good[good["species"] != 2], good[good["species"] == 2].head(1)])
+    r = _create_from(env, rare)
+    assert _reference_problems(r) == ["rare_classes"]
+    assert r.json()["error"]["details"]["rare_classes"] == ["2"]
+    # values a model cannot score
+    huge = good.copy()
+    huge.iloc[0, 0] = 1e39
+    r = _create_from(env, huge)
+    assert _reference_problems(r) == ["out_of_range_values"]
+    assert r.json()["error"]["details"]["out_of_range_features"] == ["sepal_length"]
+    # the same checks guard POST /models/{name}/reference
+    five = pd.concat([good[good["species"] == 0].head(3), good[good["species"] == 1].head(2)])
+    small = upload(env, five, model_name=env.model, kind="reference").json()
+    r = env.client.post(
+        f"{API}/models/{env.model}/reference",
+        json={"dataset_id": small["id"]},
+        headers=env.auth.editor,
+    )
+    assert _reference_problems(r) == ["too_few_rows"]
+    details = r.json()["error"]["details"]
+    assert details["n_complete_rows"] == 5
+    assert details["min_rows"] == 20
+
+
+def test_model_lists_the_columns_it_ignores(env: Env) -> None:
+    """R-20: non-numeric columns of the source upload are reported, not silently dropped."""
+    frame = iris_frame().assign(color="red", ok=True)
+    r = _create_from(env, frame, target="species")
+    assert r.status_code == 201, r.text
+    assert r.json()["ignored_columns"] == ["color", "ok"]
+    assert r.json()["n_features"] == 4
+    detail = env.client.get(f"{API}/models/{r.json()['name']}", headers=env.auth.viewer).json()
+    assert detail["ignored_columns"] == ["color", "ok"]
+    builtin = env.client.get(f"{API}/models/{env.model}", headers=env.auth.viewer).json()
+    assert builtin["ignored_columns"] == []
+
+
+def test_duplicate_headers_are_rejected_before_parsing(env: Env) -> None:
+    """R-21: pandas would rename a repeated column to ``x.1`` and training would use one copy."""
+    r = upload(env, b"x,y,x\n1,2,3\n4,5,6\n")
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "duplicate_columns"
+    assert r.json()["error"]["details"]["columns"] == ["x"]
+    # names that only differ by surrounding spaces collide too (they are stripped on upload)
+    r = upload(env, b"a, a\n1,2\n")
+    assert r.json()["error"]["code"] == "duplicate_columns"
+
+
+def test_extreme_values_upload_without_a_500_or_orphans(env: Env) -> None:
+    """R-06: ±1e308 used to crash the histogram; a failed upload must not leave its file."""
+    data_dir = env.ctx.settings.data_dir / "uploads"
+    before = set(data_dir.glob("*")) if data_dir.exists() else set()
+    r = upload(env, b"a,b\n1e308,1\n-1e308,2\n0,3\n", name="huge")
+    assert r.status_code == 201, r.text
+    profile = env.client.get(f"{API}/datasets/{r.json()['id']}", headers=env.auth.viewer).json()
+    stats = profile["profile"]["features"]["a"]
+    assert stats["histogram"] == {"bin_edges": [], "counts": []}
+    assert stats["max"] == 1e308
+    assert len(set(data_dir.glob("*")) - before) == 1
+
+
+def test_failed_upload_leaves_no_file(env: Env, monkeypatch: Any) -> None:
+    from driftwise.services import events
+
+    data_dir = env.ctx.settings.data_dir / "uploads"
+    before = set(data_dir.glob("*")) if data_dir.exists() else set()
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(events, "emit", boom)
+    with __import__("pytest").raises(RuntimeError):
+        upload(env, b"a,b\n1,2\n3,4\n", name="doomed")
+    assert set(data_dir.glob("*")) - before == set()
