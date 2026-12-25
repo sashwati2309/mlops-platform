@@ -26,7 +26,7 @@ export function renderApp(path: string, { as = "admin" }: { as?: TestRole } = {}
 
 /** Wait for a page heading (h1) to appear. */
 export async function findHeading(name: string | RegExp) {
-  return screen.findByRole("heading", { level: 1, name }, { timeout: 8000 });
+  return screen.findByRole("heading", { level: 1, name });
 }
 
 export function renderWithProviders(ui: React.ReactElement) {

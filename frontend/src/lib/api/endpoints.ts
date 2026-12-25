@@ -12,6 +12,9 @@ export const api = {
   login: (body: T.LoginRequest) =>
     http.post<T.LoginResponse>("/auth/login", body, { skipAuthRedirect: true }),
   me: () => http.get<T.User>("/auth/me"),
+  /** Returns a fresh token; tokens issued before the change are revoked. */
+  changePassword: (body: T.ChangePasswordRequest) =>
+    http.post<T.LoginResponse>("/auth/password", body),
   listUsers: () => http.get<T.User[]>("/users"),
   createUser: (body: T.CreateUserRequest) => http.post<T.User>("/users", body),
   updateUser: (id: number, body: T.UpdateUserRequest) => http.patch<T.User>(`/users/${id}`, body),
@@ -101,6 +104,8 @@ export const api = {
     return http.post<T.Dataset>("/datasets", form);
   },
   getDataset: (id: number) => http.get<T.DatasetDetail>(`/datasets/${id}`),
+  /** Admin only; 409 `dataset_in_use` while it is a model's reference. */
+  deleteDataset: (id: number) => http.delete(`/datasets/${id}`),
   setReference: (name: string, datasetId: number) =>
     http.post<T.ModelDetail>(`/models/${enc(name)}/reference`, { dataset_id: datasetId }),
 

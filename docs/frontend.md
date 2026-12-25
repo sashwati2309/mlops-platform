@@ -74,9 +74,39 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
 * **Polling**: `useJobs` polls every 2 s while any job is queued/running (30 s otherwise); `useJob`
   polls every 1.5 s until the job finishes; system health every 30 s; overview every 60 s.
 * **Errors**: 4xx are not retried; network/5xx retry twice. A global `MutationCache.onError` toasts
-  the API message for mutations without their own handler.
+  mutations without their own handler; see [Error messages](#error-messages) for the wording.
 * **Placeholder data**: paginated tables keep the previous page visible (`keepPreviousData`) and dim
   it while the next page loads.
+
+### Error messages
+
+The API answers every failure with `{ error: { code, message, details } }`. `lib/api/errors.ts`
+maps each known `code` to a short **title** and a friendly **message** (`describeError()`,
+`errorMessage()`); unknown codes fall back to the HTTP status. Where the server's wording carries
+the useful detail (a schema mismatch lists the columns, a 403 names the required role) it is kept;
+developer-facing messages are replaced, for example:
+
+| Code | Shown as |
+|---|---|
+| `rate_limited` (429) | "Too many attempts" — "Try again in 4 min 59 s" (from `Retry-After`); the login page counts down |
+| `payload_too_large` (413), `file_too_large` | "Too large to send" / "File too large", with the server's MB limit |
+| `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `empty_file` | Upload problems, with what to do (export as CSV, split the file) |
+| `token_revoked`, `token_expired`, `invalid_token` | No toast; the sign-in page explains (password changed / session expired) |
+| `untrusted_model` (500) | "Model failed integrity checks" — the artifact was refused; ask an admin to check the API log |
+| `registry_unavailable`, `network_error`, `internal_error` | What is down and where to look |
+
+Use `toastError(err, { title })` (`lib/notify.ts`) for toasts: it uses the map, stays quiet on 401
+and gives each error object one toast, so the global handler and a caller's own `catch` don't stack
+two. Form and inline errors use `errorMessage(err)`; `ErrorState` shows the title and message.
+
+
+Error states lead somewhere: `ErrorState` adds a primary "Back to …" link on detail pages,
+derived from the path (`backLinkFor()`: model → all models, version → versions, job → all jobs,
+report → monitoring, dataset → datasets, run → experiments); tabs pass `back={null}`. Viewers
+never trigger requests they can't make (the API-keys list isn't fetched for them), and the
+playground says inline why Predict is disabled. The root routes have a `hydrateFallbackElement`,
+and selects start controlled; `e2e/console.spec.ts` fails on any console error or warning on
+every route (admin and viewer), with an explicit allow-list for tooling noise.
 
 ## 4. Auth and roles
 
@@ -84,10 +114,24 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
    under `qk.me`.
 2. `RequireAuth` guards the shell; unauthenticated users go to `/login?next=<path>`. `next` is
    validated to be an app-relative path (no open redirects).
-3. Any 401 calls the handler registered by `AuthProvider`, which marks the session as expired and
-   clears it. `RequireAuth` then routes to `/login?next=<path>&expired=1` inside the SPA (no full page
-   reload), and the login page shows a "session expired" notice.
-4. Role-aware UI: `useAuth().can("promote")`, or wrap a control in
+3. Any 401 calls the handler registered by `AuthProvider` with the `ApiError`, which records why the
+   session ended and clears it. `RequireAuth` then routes to `/login?next=<path>&expired=1` inside
+   the SPA (no full page reload) — or `expired=revoked` when the API said `token_revoked` (the
+   password was changed) — and the login page shows the matching notice.
+4. `429 rate_limited` on sign-in (after `LOGIN_MAX_ATTEMPTS` failures) pauses the form: the login
+   page counts down `Retry-After` (`ApiError.retryAfter`) on the disabled submit button and in the
+   alert, then re-enables itself.
+5. Passwords: Settings → Profile → **Change password** (`useAuth().changePassword()` →
+   `POST /auth/password` with the current and new password). The API answers with a fresh token
+   and revokes every older one, so the console stores the new token straight away and stays
+   signed in; a wrong current password (`400 invalid_password`) is shown on its field. The request
+   client ignores a 401 whose token has since been replaced, so a request still in flight with
+   the old token can't sign the user out. Admins reset other users' passwords from Settings →
+   Users (`PATCH /users/{id}` with `password`, confirm dialog with a generator); that revokes the
+   user's sessions. Strength hints come from `lib/password.ts` (guidance only — the API enforces
+   ≥ 8 characters). `/api-keys`, `/users` and `/auth/password` only accept a signed-in session:
+   an API key gets `403 session_required`, which the error map explains.
+6. Role-aware UI: `useAuth().can("promote")`, or wrap a control in
    `<PermissionGate capability="promote">`. Denied controls stay visible and focusable, are marked
    `aria-disabled`, swallow activation and explain the missing role in a tooltip.
 
@@ -97,7 +141,10 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
 
 All colours are CSS custom properties defined twice in `src/styles/globals.css` — `:root` (light) and
 `.dark` (dark, the hero theme) — and exposed to Tailwind through `@theme inline`, so `bg-card`,
-`text-muted-foreground`, `border-border-strong`, `bg-brand-soft` etc. work in both themes.
+`text-muted-foreground`, `border-border-strong`, `bg-brand-soft` etc. work in both themes. The
+theme preference defaults to **System** (follows `prefers-color-scheme`); Light and Dark are
+explicit choices stored in `localStorage["driftwise.theme"]` and applied before first paint by the
+inline script in `index.html`.
 
 | Group | Tokens |
 |---|---|
@@ -120,7 +167,9 @@ disabled under `prefers-reduced-motion` (CSS media query + `useReducedMotion()` 
 
 `src/components/ui` contains Button (variants `primary · secondary · outline · ghost · danger ·
 danger-ghost · link`, sizes, `loading`), Card, Badge, Input/Textarea, Label/Field, Select, Switch,
-Slider, Checkbox, Tabs (underline and pill), Dialog/AlertDialog, Sheet, DropdownMenu, Tooltip,
+Slider, Checkbox, Tabs (underline and pill; underline tabs that don't fit scroll inside their bar
+with faded edges and keep the active tab in view, so phones never scroll the page sideways),
+Dialog/AlertDialog, Sheet, DropdownMenu, Tooltip,
 Popover, ScrollArea, Separator, Skeleton, Progress, Kbd, Avatar, Table (+ `SortableHead` with
 `aria-sort`), DataTable (filter, sort, paginate), Pagination, Segmented, EmptyState, StatCard
 (with sparkline and direction-aware delta), PageHeader/SectionHeader, Breadcrumbs, CodeBlock/CopyButton
@@ -133,6 +182,42 @@ and Toaster. The `/__ui` route renders all of them in both themes.
 * Never two y-axes: traffic shows requests and latency as two stacked charts with a synced crosshair.
 * Sequential data (drift heatmap, confusion matrix) uses one hue from `seq-low` to `seq-high`.
 * Every chart has an `aria-label`, a hover tooltip (`TooltipCard`) and a legend when it has ≥ 2 series.
+* Time is a time scale: x values are epoch ms with `type="number" scale="time"` and day ticks from
+  `dayTicks()` (local midnights, thinned to ≤ 7–8), so spacing follows time rather than the number
+  of data points (drift-share charts on Monitoring and the model's Monitoring tab).
+* Missing is not zero: an hour without requests has `null` latency (W4 contract §3); latency lines
+  don't connect nulls, so they show a gap, and the tooltip says "No traffic". A fleet row with no
+  drift check shows `—`, a single check is a lone dot (no fake flat trend), and drift-alert chips
+  only list checked models.
+* Charts keep ≥ 8 px top margin so the highest tick label is never clipped.
+
+### Promotion gate decisions
+
+`components/models/gate-decision.tsx` renders the gate's verdict everywhere it appears (job
+detail, version detail): headline per reason code (`DECISION_COPY`, incl. `guardrail_failed`), the
+gate's own message, the primary metric — the champion value is labelled "re-scored on this
+candidate's hold-out", because the gate re-evaluates the champion on the candidate's split — and,
+when the API sends them, the guardrail checks (metric, candidate, champion, change, allowed
+regression, passed). The version page reads the verdict from the training job's `result.decision`
+(`GET /jobs?model=…&status=succeeded`), so a later manual promotion reason (`version.reason`) is
+shown separately as "Reason given: …" instead of replacing it; the API's `auto: ` prefix on
+automatic promotions is stripped for display (`displayReason()`). The policy form shows guardrail
+settings (metrics + allowed regression) only when the policy has `guardrail_metrics`, so older
+APIs keep working.
+
+### Datasets and references
+
+* **Create model** offers builtin datasets and CSV uploads (`dataset:<id>`, with a target-column
+  picker defaulting like the API: `target`, else the last column). When the `POST /models`
+  response lists `ignored_columns` (non-numeric or unused, W4 contract §5) a warning toast names
+  them; the dataset page repeats the note when the API exposes `ignored_columns` there.
+* The model header links the **current** reference dataset (`reference_dataset_id` → name from
+  `GET /datasets?model=…`), not the dataset the model was created from (shown on hover). The
+  dataset page decides "is this the reference" from the model's `reference_dataset_id` (an upload
+  switched in keeps `kind: "upload"`), falling back to `kind` on older APIs.
+* Admins can delete a dataset (`DELETE /datasets/{id}`, capability `delete_datasets`) after a
+  confirm dialog; `409 dataset_in_use` (still a model's reference) is explained by the error map.
+* The upload dialog's size check uses `/system/info.max_upload_mb` (contract §4), else 50 MB.
 
 ## 6. Mock mode
 
@@ -144,13 +229,42 @@ rendering. The same handlers run in Vitest through `msw/node` (`src/mocks/server
 * `mocks/data/drift.ts` — analytic KS/PSI/JS, quantiles and histograms for a given shift
   (memoised), matching the shape of `core/drift.py`'s output.
 * `mocks/data/story.ts` — the scripted 14-day narrative (drift episode → retrain → recovery, a
-  challenger awaiting review, a job running now).
+  candidate rejected by the log-loss guardrail, a challenger awaiting review, a job running now).
+  Events follow the backend's semantics: `drift.detected` (warning) only on a transition into
+  dataset drift, `drift.cleared` on the way out, nothing for sub-threshold feature drift, and one
+  `model.trained` event per version.
 * `mocks/db.ts` — `MockDb`: users, API keys, models, versions, runs, jobs, drift reports, datasets,
   events, traffic buckets. Generated predictions are derived lazily from hashes, so 14 days of
   traffic cost almost nothing. A job engine advances queued/running jobs on every request using
   wall-clock time and applies their effects (new versions, promotions, reports, traffic).
 * `mocks/handlers.ts` — auth (role checks, `X-API-Key`), validation errors with the SPEC error
-  envelope, pagination, filters.
+  envelope, pagination, filters, and the API's limits: login throttling (5 failures in 300 s →
+  `429 rate_limited` + `Retry-After`) and upload checks (extension, size, rows).
+* `mocks/errors.ts` — the API's error responses for any code (`mockErrorResponse(code)`, used with
+  `server.use(...)` in tests). Mock-mode test hooks: a token ending in `.revoked` / `.expired`
+  (e.g. `mock.1.revoked`) gets `token_revoked` / `token_expired`, and
+  `localStorage["driftwise.mock.fail"] = '{"POST /predict": "untrusted_model"}'` forces a code for
+  matching requests (method + path suffix).
+
+Only the mock build may say its data is simulated: copy that is true of mock mode alone (the
+sidebar's "Simulated in your browser, resets on reload.") is gated on `IS_MOCK`, never on the
+API's `demo_mode`, because a real demo stack persists everything. Status copy that depends on
+configuration is derived from the API rather than written in: the drift-check schedule comes from
+each policy's `drift_check_interval_minutes` (`checkSchedule()` / `formatInterval()` in
+`lib/domain.ts` — fleet views show "every 6h", a range or "paused"), and the overview's autopilot
+badge from `enabled` + `auto_retrain` + `auto_promote` (`autopilotStatus()`: on, "n of m models"
+or off).
+
+
+**Production builds carry no mock code.** `main.tsx` and the router check
+`import.meta.env.VITE_API_MOCK` / `import.meta.env.DEV` inline, so Vite replaces them with literals
+and drops the MSW chunk, the mock database and the `/__ui` gallery from `npm run build`; a small
+Vite plugin removes `public/mockServiceWorker.js` from non-mock output, and source maps are only
+emitted for the demo build. `scripts/check-dist.mjs` (run by both build scripts) fails the build
+if any of that leaks into production, if the demo build lacks the worker, or if a JavaScript chunk
+exceeds Vite's default 500 kB warning limit (the override was removed; the largest chunk is the
+lazily loaded `charts` vendor chunk at ≈ 474 kB / 131 kB gzip). Production `dist/` went from 13 MB
+to 2.6 MB.
 
 ## 7. How to…
 
@@ -196,7 +310,7 @@ story stays coherent.
 | Component | `components/__tests__` | primitives, DataTable, charts, app shell, palette |
 | Page | `pages/__tests__` | full app at a route against MSW: login flow, promote, launch job, predict, API keys, policy… |
 | Accessibility | `pages/__tests__/a11y.test.tsx`, `styles/contrast.test.ts` | axe-core on every main page (colour contrast excluded in jsdom); token contrast ≥ 4.5:1 computed from the OKLCH values in both themes |
-| E2E | `e2e/` (Playwright) | `smoke.spec.ts` against the mock-mode dev server (desktop + mobile projects); opt-in `screenshots.spec.ts` captures every page in both themes |
+| E2E | `e2e/` (Playwright) | 10 specs (auth, navigation, models, jobs, playground, monitoring, datasets, settings, roles, axe a11y) against the mock-mode dev server; `@mobile` tests also run on a Pixel 7 project; opt-in `screenshots.spec.ts` (docs screenshots) — see `frontend/README.md` |
 
 `npm run test:coverage` enforces global thresholds (lines/statements 70 %, functions 65 %,
 branches 60 %).

@@ -47,6 +47,12 @@ export interface LoginResponse {
   user: User;
 }
 
+/** POST /auth/password — the signed-in user changes their own password (session only). */
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
 export interface CreateUserRequest {
   email: string;
   name: string;
@@ -87,6 +93,11 @@ export interface SystemInfo {
   demo_mode: boolean;
   mlflow_ui_url: string;
   object_store_console_url: string;
+  /**
+   * Largest accepted upload in MB (`DRIFTWISE_MAX_UPLOAD_MB`, W4 contract §4). The upload dialog
+   * checks files against it and falls back to `UPLOAD_LIMITS.maxMb` (50) on older APIs.
+   */
+  max_upload_mb?: number;
 }
 
 export type ComponentStatus = "up" | "down";
@@ -127,8 +138,9 @@ export interface OverviewKpis {
 export interface TrafficPoint {
   ts: ISODateString;
   count: number;
-  avg_latency_ms: number;
-  p95_latency_ms: number;
+  /** Null for a bucket without traffic (W4 contract §3) — charts draw a gap, not 0 ms. */
+  avg_latency_ms: number | null;
+  p95_latency_ms: number | null;
 }
 
 export interface ModelTrafficPoint extends TrafficPoint {
@@ -196,15 +208,25 @@ export interface ModelSchema {
 export interface ModelDetail extends ModelSummary {
   schema: ModelSchema;
   policy: Policy;
+  /** Dataset drift checks compare against (changes with POST /models/{name}/reference). */
+  reference_dataset_id?: number | null;
   /** Present on the POST /models response when train_now was requested. */
   initial_job_id?: number | null;
+  /**
+   * POST /models response for a `dataset:<id>` model: columns dropped because they are non-numeric
+   * or unused (W4 contract §5).
+   */
+  ignored_columns?: string[];
 }
 
 export interface CreateModelRequest {
   name: string;
   display_name: string;
   description?: string;
+  /** A builtin dataset (`iris`, `wine`, `breast_cancer`) or an upload as `dataset:<id>`. */
   dataset: string;
+  /** Target column of an uploaded dataset (API default: `target`, else the last column). */
+  target?: string;
   train_now?: boolean;
   algorithm?: Algorithm;
 }
@@ -301,15 +323,37 @@ export type JobType =
   "train" | "drift_check" | "retrain_pipeline" | "simulate_traffic" | "seed_demo";
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
+export type PromotionReason =
+  | "no_champion"
+  | "beats_champion"
+  | "below_floor"
+  | "did_not_beat_champion"
+  | "metric_missing"
+  | "guardrail_failed";
+
+/**
+ * One secondary metric the candidate must not regress on (W4 contract §7). `tolerance` is the
+ * largest allowed regression in the metric's own units (a rise for losses, a drop otherwise).
+ */
+export interface GuardrailCheck {
+  metric: string;
+  candidate: number | null;
+  champion: number | null;
+  tolerance: number;
+  passed: boolean;
+}
+
 export interface PromotionDecision {
   promote: boolean;
-  reason:
-    "no_champion" | "beats_champion" | "below_floor" | "did_not_beat_champion" | "metric_missing";
+  reason: PromotionReason | string;
   message: string;
   metric: string;
+  /** Champion value re-scored on the candidate's hold-out split, not its own offline metric. */
   candidate_value: number | null;
   champion_value: number | null;
   delta: number | null;
+  /** Present when the policy has guardrail metrics and there was a champion to compare with. */
+  guardrails?: GuardrailCheck[];
 }
 
 export interface TrainJobParams {
@@ -471,10 +515,15 @@ export interface FeatureDrift {
   psi: number;
   js_distance: number;
   drifted: boolean;
-  reference_stats: DriftStats;
-  current_stats: DriftStats;
-  histogram: { bin_edges: number[]; reference: number[]; current: number[] };
+  /** Numeric features: summary statistics. Categorical (the prediction): class → proportion. */
+  reference_stats: DriftStats | CategoricalStats;
+  current_stats: DriftStats | CategoricalStats;
+  /** `labels` is present for categorical distributions (one per bin). */
+  histogram: { bin_edges: number[]; reference: number[]; current: number[]; labels?: string[] };
 }
+
+/** Class proportions of a categorical distribution, e.g. `{setosa: 0.33, …}`. */
+export type CategoricalStats = Record<string, number>;
 
 export interface DriftThresholds {
   ks_pvalue: number;
@@ -538,6 +587,8 @@ export interface Dataset {
   columns: string[];
   created_by: string | null;
   created_at: ISODateString;
+  /** Columns a model built from this dataset ignored (non-numeric/unused), when the API says. */
+  ignored_columns?: string[];
 }
 
 export interface FeatureProfile {
@@ -581,6 +632,12 @@ export interface Policy {
   auto_promote: boolean;
   promotion_metric: string;
   promotion_min_delta: number;
+  /**
+   * Secondary metrics a candidate must not regress on beyond `guardrail_tolerance` (assumed field
+   * names for W4 contract §7; the console hides the guardrail settings when the API omits them).
+   */
+  guardrail_metrics?: string[];
+  guardrail_tolerance?: number;
   include_feedback: boolean;
   updated_at: ISODateString | null;
   updated_by: string | null;
@@ -601,6 +658,8 @@ export type EventType =
   | "retrain.triggered"
   | "job.failed"
   | "dataset.uploaded"
+  | "dataset.deleted"
+  | "reference.changed"
   | "policy.updated"
   | "api_key.created"
   | "api_key.revoked"

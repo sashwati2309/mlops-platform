@@ -16,14 +16,15 @@ export function FullPageLoader({ label = "Loading Driftwise…" }: { label?: str
 }
 
 export function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { user, isLoading, sessionExpired } = useAuth();
+  const { user, isLoading, sessionEndReason } = useAuth();
   const location = useLocation();
   if (isLoading) return <FullPageLoader />;
   if (!user) {
     const next = location.pathname + location.search;
     const query = new URLSearchParams();
     if (next !== "/") query.set("next", next);
-    if (sessionExpired) query.set("expired", "1");
+    // expired=1 → "your session expired"; expired=revoked → "your password was changed".
+    if (sessionEndReason) query.set("expired", sessionEndReason === "revoked" ? "revoked" : "1");
     const search = query.toString();
     return <Navigate to={`/login${search ? `?${search}` : ""}`} replace />;
   }

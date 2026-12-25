@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, request, tokenStore } from "@/lib/api/client";
 import { api } from "@/lib/api/endpoints";
 import { getDb } from "./db";
+import { MOCK_ERRORS, mockErrorResponse } from "./errors";
 
 const asAdmin = () => tokenStore.set("mock.1.test");
 const asEditor = () => tokenStore.set("mock.2.test");
@@ -85,8 +86,69 @@ describe("auth & users (§7.1)", () => {
   });
 });
 
+describe("passwords and session-only routes (W4 contract §1–2)", () => {
+  it("changes the own password, returns a fresh token and revokes older ones", async () => {
+    asEditor();
+    await expect(
+      api.changePassword({ current_password: "wrong", new_password: "new-password-1" }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_password" });
+    await expect(
+      api.changePassword({ current_password: "driftwise", new_password: "short" }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      api.changePassword({ current_password: "driftwise", new_password: "driftwise" }),
+    ).rejects.toMatchObject({ status: 422 });
+    const res = await api.changePassword({
+      current_password: "driftwise",
+      new_password: "new-password-1",
+    });
+    expect(res.user.email).toBe("editor@driftwise.dev");
+    // The old token is revoked; the fresh one works.
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: "token_revoked" });
+    tokenStore.set(res.access_token);
+    expect((await api.me()).email).toBe("editor@driftwise.dev");
+    await expect(
+      api.login({ email: "editor@driftwise.dev", password: "driftwise" }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+    const login = await api.login({ email: "editor@driftwise.dev", password: "new-password-1" });
+    tokenStore.set(login.access_token);
+    expect((await api.me()).role).toBe("editor");
+  });
+
+  it("revokes a user's sessions when an admin resets their password", async () => {
+    const viewer = await api.login({ email: "viewer@driftwise.dev", password: "driftwise" });
+    asAdmin();
+    await api.updateUser(3, { password: "reset-by-admin" });
+    tokenStore.set(viewer.access_token);
+    await expect(api.me()).rejects.toMatchObject({ code: "token_revoked" });
+    const again = await api.login({ email: "viewer@driftwise.dev", password: "reset-by-admin" });
+    tokenStore.set(again.access_token);
+    expect((await api.me()).role).toBe("viewer");
+  });
+
+  it("refuses API keys on key, user and password routes with session_required", async () => {
+    tokenStore.clear();
+    const key = getDb().apiKeys.find((k) => !k.revoked_at && k.userId === 1)!.key;
+    for (const [method, path] of [
+      ["GET", "/api/v1/api-keys"],
+      ["POST", "/api/v1/api-keys"],
+      ["GET", "/api/v1/users"],
+      ["POST", "/api/v1/auth/password"],
+    ] as const) {
+      const res = await fetch(path, { method, headers: { "X-API-Key": key } });
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        "session_required",
+      );
+    }
+    const ok = await fetch("/api/v1/models", { headers: { "X-API-Key": key } });
+    expect(ok.status).toBe(200);
+  });
+});
+
 describe("system & overview (§7.2–7.3)", () => {
   it("serves public info, health, liveness and metrics", async () => {
+    expect((await api.systemInfo()).max_upload_mb).toBe(50);
     expect((await api.systemInfo()).demo_mode).toBe(true);
     asViewer();
     const health = await api.systemHealth();
@@ -309,6 +371,17 @@ describe("serving & feedback (§7.7)", () => {
     });
     expect(labeled.items.every((x) => x.label)).toBe(true);
   });
+
+  it("reports null latency for buckets without traffic (W4 contract §3)", async () => {
+    asEditor();
+    await api.createModel({ name: "quiet-model", display_name: "Quiet", dataset: "iris" });
+    const t = await api.traffic("quiet-model", 6, 60);
+    expect(t.length).toBeGreaterThan(0);
+    expect(t.every((p) => p.count === 0)).toBe(true);
+    expect(t.every((p) => p.avg_latency_ms === null && p.p95_latency_ms === null)).toBe(true);
+    const busy = await api.traffic("iris-classifier", 6, 60);
+    expect(busy.filter((p) => p.count > 0).every((p) => p.p95_latency_ms !== null)).toBe(true);
+  });
 });
 
 describe("monitoring (§7.8)", () => {
@@ -365,6 +438,76 @@ describe("datasets, policy & events (§7.9–7.10)", () => {
     });
   });
 
+  it("switches references with a reference.changed event and exposes the reference id", async () => {
+    asEditor();
+    const before = await api.getModel("iris-classifier");
+    expect(before.reference_dataset_id).toEqual(expect.any(Number));
+    const file = new File(
+      ["sepal_length,sepal_width,petal_length,petal_width,species\n5.1,3.5,1.4,0.2,setosa\n"],
+      "ref.csv",
+      { type: "text/csv" },
+    );
+    const ds = await api.uploadDataset({ file, name: "ref-2", model_name: "iris-classifier" });
+    const after = await api.setReference("iris-classifier", ds.id);
+    expect(after.reference_dataset_id).toBe(ds.id);
+    const events = await api.listEvents({ model: "iris-classifier", limit: 1 });
+    expect(events.items[0]).toMatchObject({ type: "reference.changed", severity: "info" });
+  });
+
+  it("creates a model from an uploaded CSV and reports ignored columns (contract §5)", async () => {
+    asEditor();
+    const csv = [
+      "size,weight,color,label",
+      ...Array.from({ length: 20 }, (_, i) =>
+        [i, (i % 2 ? 2 : 1) * 10 + i / 10, i % 3 ? "red" : "blue", i % 2 ? "big" : "small"].join(
+          ",",
+        ),
+      ),
+    ].join("\n");
+    const ds = await api.uploadDataset({
+      file: new File([csv], "things.csv", { type: "text/csv" }),
+      name: "things",
+    });
+    const m = await api.createModel({
+      name: "things-model",
+      display_name: "Things",
+      dataset: `dataset:${ds.id}`,
+      target: "label",
+      train_now: false,
+    });
+    expect(m.ignored_columns).toEqual(["color"]);
+    expect(m.n_features).toBe(2);
+    expect(m.class_names).toEqual(["big", "small"]);
+    expect(m.reference_dataset_id).toBe(ds.id);
+    expect((await api.getDataset(ds.id)).ignored_columns).toEqual(["color"]);
+    await expect(
+      api.createModel({ name: "nope-model", display_name: "Nope", dataset: "dataset:9999" }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      api.createModel({ name: "nope-model", display_name: "Nope", dataset: "mnist" }),
+    ).rejects.toMatchObject({ status: 422, code: "invalid_dataset" });
+  });
+
+  it("lets admins delete datasets that no model uses as its reference (contract §8)", async () => {
+    asAdmin();
+    const ds = await api.uploadDataset({
+      file: new File(["a,b\n1,2\n"], "junk.csv", { type: "text/csv" }),
+      name: "junk",
+    });
+    const reference = (await api.getModel("iris-classifier")).reference_dataset_id!;
+    await expect(api.deleteDataset(reference)).rejects.toMatchObject({
+      status: 409,
+      code: "dataset_in_use",
+    });
+    asEditor();
+    await expect(api.deleteDataset(ds.id)).rejects.toMatchObject({ status: 403 });
+    asAdmin();
+    await api.deleteDataset(ds.id);
+    await expect(api.getDataset(ds.id)).rejects.toMatchObject({ status: 404 });
+    const events = await api.listEvents({ limit: 1 });
+    expect(events.items[0]!.type).toBe("dataset.deleted");
+  });
+
   it("reads and validates policies", async () => {
     asEditor();
     const p = await api.getPolicy("iris-classifier");
@@ -385,5 +528,75 @@ describe("datasets, policy & events (§7.9–7.10)", () => {
     expect(
       warn.items.every((e) => e.severity === "warning" && e.model_name === "iris-classifier"),
     ).toBe(true);
+  });
+});
+
+describe("backend error codes", () => {
+  it("throttles sign-in like the API: 429 rate_limited with Retry-After after 5 failures", async () => {
+    for (let i = 0; i < 5; i++)
+      await expect(
+        api.login({ email: "editor@driftwise.dev", password: "nope" }),
+      ).rejects.toMatchObject({ code: "invalid_credentials" });
+    const err = (await api
+      .login({ email: "editor@driftwise.dev", password: "driftwise" })
+      .catch((e: unknown) => e)) as ApiError;
+    expect(err).toMatchObject({ status: 429, code: "rate_limited" });
+    expect(err.retryAfter).toBeGreaterThan(290);
+    expect(err.retryAfter).toBeLessThanOrEqual(299);
+    // Other accounts are unaffected, and a success resets the count.
+    await expect(
+      api.login({ email: "admin@driftwise.dev", password: "driftwise" }),
+    ).resolves.toBeTruthy();
+  });
+
+  it("answers revoked and expired mock tokens with the API's 401 codes", async () => {
+    tokenStore.set("mock.1.revoked");
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: "token_revoked" });
+    tokenStore.set("mock.1.expired");
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: "token_expired" });
+  });
+
+  it("applies the API's upload limits", async () => {
+    asEditor();
+    const xlsx = new File(["a,b\n1,2\n"], "data.xlsx");
+    await expect(api.uploadDataset({ file: xlsx, name: "x" })).rejects.toMatchObject({
+      status: 422,
+      code: "unsupported_file_type",
+      message: "Only CSV files can be uploaded (got '.xlsx')",
+    });
+    for (const name of ["data.txt", "data.CSV", "data"]) {
+      const ok = new File(["a,b\n1,2\n"], name);
+      await expect(api.uploadDataset({ file: ok, name })).resolves.toMatchObject({ n_rows: 1 });
+    }
+  });
+
+  it("forces any error code through localStorage['driftwise.mock.fail']", async () => {
+    asEditor();
+    localStorage.setItem(
+      "driftwise.mock.fail",
+      JSON.stringify({ "POST /predict": "untrusted_model", "GET /models": "payload_too_large" }),
+    );
+    await expect(
+      api.predict("iris-classifier", { instances: [{}], return_probabilities: true }),
+    ).rejects.toMatchObject({ status: 500, code: "untrusted_model" });
+    await expect(api.listModels()).rejects.toMatchObject({
+      status: 413,
+      code: "payload_too_large",
+    });
+    // Only matching method + path suffix fail; malformed rules are ignored.
+    await expect(api.listJobs()).resolves.toBeTruthy();
+    localStorage.setItem("driftwise.mock.fail", "{not json");
+    await expect(api.listModels()).resolves.toBeTruthy();
+  });
+
+  it("builds envelopes for every canned code", async () => {
+    for (const code of Object.keys(MOCK_ERRORS)) {
+      const res = mockErrorResponse(code);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe(code);
+      expect(res.status).toBe(MOCK_ERRORS[code]!.status);
+    }
+    expect(mockErrorResponse("rate_limited").headers.get("Retry-After")).toBe("299");
+    expect(mockErrorResponse("nope").status).toBe(500);
   });
 });

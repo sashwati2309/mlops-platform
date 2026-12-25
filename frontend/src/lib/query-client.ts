@@ -1,11 +1,12 @@
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { ApiError, errorMessage } from "./api/client";
+import { ApiError } from "./api/client";
+import { toastError } from "./notify";
 
 /**
  * Shared QueryClient factory.
  * - Never retry 4xx (they won't fix themselves); retry network/5xx twice.
- * - Mutations without their own onError show a toast with the API's error message.
+ * - Mutations without their own onError show a toast with the friendly message for the error code
+ *   (lib/api/errors.ts).
  */
 export function createQueryClient(opts: { test?: boolean } = {}) {
   return new QueryClient({
@@ -13,8 +14,7 @@ export function createQueryClient(opts: { test?: boolean } = {}) {
     mutationCache: new MutationCache({
       onError: (error, _vars, _ctx, mutation) => {
         if (mutation.options.onError) return;
-        if (error instanceof ApiError && error.isUnauthorized) return;
-        toast.error(errorMessage(error));
+        toastError(error);
       },
     }),
     defaultOptions: {

@@ -83,6 +83,11 @@ def get_principal(
         raise AuthenticationError("Invalid access token", code="invalid_token")
     if not user.is_active:
         raise PermissionDeniedError("This account is disabled", code="account_disabled")
+    if security.token_predates(token.issued_at, user.password_changed_at):
+        raise AuthenticationError(
+            "Your password was changed; please sign in again", code="token_revoked"
+        )
+    # The role always comes from the database (``Principal.role``), never from the token.
     return Principal(user, "jwt")
 
 
@@ -102,6 +107,34 @@ def require_role(minimum: Role) -> Callable[..., Principal]:
     return dependency
 
 
+def require_session(minimum: Role) -> Callable[..., Principal]:
+    """Like :func:`require_role`, but only for a signed-in console session (a bearer token).
+
+    API keys are machine credentials: they may predict, send feedback and automate the model
+    lifecycle, but never mint more keys, manage users or change a password — otherwise a leaked
+    key could create its own successor before it is revoked. The session check comes first, so
+    an API key always gets ``403 session_required`` here, whatever its owner's role.
+    """
+    check_role = require_role(minimum)
+
+    def dependency(principal: Annotated[Principal, Depends(get_principal)]) -> Principal:
+        if principal.via != "jwt":
+            raise PermissionDeniedError(
+                "This action needs a signed-in console session; API keys cannot manage API "
+                "keys, users or passwords",
+                code="session_required",
+                details={"auth": principal.via},
+            )
+        return check_role(principal)
+
+    dependency.__name__ = f"require_{minimum}_session"
+    return dependency
+
+
 Viewer = Annotated[Principal, Depends(require_role("viewer"))]
 Editor = Annotated[Principal, Depends(require_role("editor"))]
 Admin = Annotated[Principal, Depends(require_role("admin"))]
+#: Session-only variants (W4 contract item 2): ``/api-keys``, ``/users``, ``/auth/password``.
+ViewerSession = Annotated[Principal, Depends(require_session("viewer"))]
+EditorSession = Annotated[Principal, Depends(require_session("editor"))]
+AdminSession = Annotated[Principal, Depends(require_session("admin"))]

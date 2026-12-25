@@ -101,10 +101,24 @@ def _apply_dev_defaults() -> None:
 # ----------------------------------------------------------------------------- servers
 @app.command()
 def api(
-    host: Annotated[str, typer.Option(help="Interface to bind.")] = "0.0.0.0",  # noqa: S104
+    host: Annotated[
+        str, typer.Option(help="Interface to bind (containers pass --host 0.0.0.0).")
+    ] = "127.0.0.1",
     port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
     reload: Annotated[bool, typer.Option(help="Auto-reload on code changes (dev).")] = False,
     workers: Annotated[int, typer.Option(help="Uvicorn worker processes.")] = 1,
+    forwarded_allow_ips: Annotated[
+        str,
+        typer.Option(
+            envvar="FORWARDED_ALLOW_IPS",
+            help=(
+                "Comma-separated proxy addresses or CIDR networks whose X-Forwarded-For / "
+                "X-Forwarded-Proto headers are trusted (the client IP then comes from the "
+                "header, e.g. for login rate limiting). '*' trusts everyone; only use it when "
+                "nothing but the proxy can reach the API."
+            ),
+        ),
+    ] = "127.0.0.1",
 ) -> None:
     """Run the HTTP API (FastAPI + uvicorn)."""
     import uvicorn
@@ -118,6 +132,7 @@ def api(
         workers=workers,
         log_config=None,
         proxy_headers=True,
+        forwarded_allow_ips=forwarded_allow_ips,
     )
 
 
@@ -168,7 +183,9 @@ def dev(
         ctx = _context()
         seed_service.seed_demo(ctx, log=lambda msg: typer.echo(f"  {msg}", err=True))
         ctx.close()
-    base = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}"  # noqa: S104
+    # Only builds the URL printed for humans; nothing binds here.
+    local = host in ("127.0.0.1", "0.0.0.0")  # noqa: S104  # nosec B104
+    base = f"http://{'localhost' if local else host}:{port}"
     typer.secho(f"\n  {settings.app_name} dev server", bold=True, err=True)
     typer.echo(f"  API          {base}/api/v1", err=True)
     typer.echo(f"  Swagger UI   {base}/api/docs", err=True)
@@ -356,7 +373,8 @@ def create_user(
             confirmation_prompt=True,
             help="Password (prompted when omitted).",
         ),
-    ] = "",
+        # The empty default is a placeholder: typer prompts whenever the option is omitted.
+    ] = "",  # nosec B107
 ) -> None:
     """Create a console user."""
     from driftwise.errors import DriftwiseError
@@ -373,6 +391,36 @@ def create_user(
     typer.echo(f"Created {user.role} {user.email} (id {user.id})")
 
 
+@app.command("reset-password")
+def reset_password(
+    email: Annotated[str, typer.Argument(help="Login email of the account.")],
+    password: Annotated[
+        str,
+        typer.Option(
+            prompt="New password",
+            hide_input=True,
+            confirmation_prompt=True,
+            help="New password, at least 8 characters (prompted when omitted).",
+        ),
+        # The empty default is a placeholder: typer prompts whenever the option is omitted.
+    ] = "",  # nosec B107
+) -> None:
+    """Set a new password for a user (for example a forgotten admin password).
+
+    Signs that user out of every existing session; their API keys keep working.
+    """
+    from driftwise.errors import DriftwiseError
+    from driftwise.services import users
+
+    ctx = _context()
+    with ctx.db.session() as session:
+        try:
+            user = users.reset_password(session, email, password, actor="cli")
+        except DriftwiseError as exc:
+            _fail(exc.message)
+    typer.echo(f"Password reset for {user.email}; existing sessions were signed out")
+
+
 @app.command("export-openapi")
 def export_openapi(
     path: Annotated[Path, typer.Argument(help="Output file, e.g. docs/api/openapi.json.")],
@@ -381,12 +429,12 @@ def export_openapi(
     import tempfile
 
     from driftwise.api.app import create_app
-    from driftwise.config import Settings
+    from driftwise.config import Settings, sqlite_url
 
     with tempfile.TemporaryDirectory() as tmp:
         settings = Settings(
             database_url="sqlite://",
-            mlflow_tracking_uri=f"sqlite:///{Path(tmp, 'mlflow.db').as_posix()}",
+            mlflow_tracking_uri=sqlite_url(Path(tmp, "mlflow.db")),
             mlflow_artifact_root=str(Path(tmp, "artifacts")),
             data_dir=Path(tmp, "data"),
             auto_migrate=False,
@@ -394,7 +442,10 @@ def export_openapi(
         )
         schema = create_app(settings).openapi()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(schema, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    # Explicit LF: the committed document must not change when exported on Windows.
+    path.write_text(
+        json.dumps(schema, indent=2, sort_keys=False) + "\n", encoding="utf-8", newline="\n"
+    )
     typer.echo(f"Wrote OpenAPI {schema['openapi']} with {len(schema['paths'])} paths to {path}")
 
 

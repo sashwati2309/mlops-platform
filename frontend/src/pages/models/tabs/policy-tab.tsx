@@ -7,6 +7,7 @@ import { z } from "zod";
 import { formatActor } from "@/components/common/event-item";
 import { TimeAgo } from "@/components/common/time-ago";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Field, Label } from "@/components/ui/label";
@@ -20,7 +21,7 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { useUpdatePolicy } from "@/lib/api/hooks";
 import type { ModelDetail, PolicyUpdate } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
@@ -42,8 +43,85 @@ const policySchema = z.object({
   auto_promote: z.boolean(),
   promotion_metric: z.string().min(1),
   promotion_min_delta: z.number().min(0).max(0.2),
+  // Optional: only present when the API exposes guardrails (W4 contract §7).
+  guardrail_metrics: z.array(z.string()).optional(),
+  guardrail_tolerance: z.number().min(0).max(1).optional(),
   include_feedback: z.boolean(),
 });
+
+const GATE_METRICS = [
+  "accuracy",
+  "f1_macro",
+  "precision_macro",
+  "recall_macro",
+  "roc_auc_ovr",
+  "log_loss",
+] as const;
+
+/** Checkboxes for the secondary metrics a candidate must not regress on. */
+function GuardrailFields({
+  control,
+  primary,
+  disabled,
+}: {
+  control: Control<PolicyUpdate>;
+  primary: string;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="space-y-5 border-t border-border pt-5">
+      <Controller
+        control={control}
+        name="guardrail_metrics"
+        render={({ field }) => {
+          const selected = new Set(field.value ?? []);
+          return (
+            <fieldset>
+              <legend className="text-[13px] font-medium">Guardrail metrics</legend>
+              <p className="mt-0.5 text-[13px] text-muted-foreground">
+                Even when it beats the champion, a candidate is rejected if it gets worse on any of
+                these by more than the allowed regression.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
+                {GATE_METRICS.filter((m) => m !== primary).map((m) => (
+                  <label
+                    key={m}
+                    htmlFor={`guardrail-${m}`}
+                    className="flex items-center gap-2 text-[13px]"
+                  >
+                    <Checkbox
+                      id={`guardrail-${m}`}
+                      checked={selected.has(m)}
+                      disabled={disabled}
+                      onCheckedChange={(on) => {
+                        const next = new Set(selected);
+                        if (on) next.add(m);
+                        else next.delete(m);
+                        field.onChange(GATE_METRICS.filter((x) => next.has(x)));
+                      }}
+                    />
+                    {metricLabel(m)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          );
+        }}
+      />
+      <SliderControl
+        control={control}
+        name="guardrail_tolerance"
+        label="Allowed regression"
+        min={0}
+        max={0.2}
+        step={0.005}
+        format={(v) => v.toFixed(3)}
+        tooltip="Largest allowed worsening of each guardrail metric, in its own units: a rise in log loss, or a drop in a ratio such as ROC AUC (0.01 = 1 pp)."
+        disabled={disabled}
+      />
+    </div>
+  );
+}
 
 const INTERVALS = [
   { value: 15, label: "Every 15 minutes" },
@@ -170,14 +248,16 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
         description: "The scheduler picks up the new settings on its next tick.",
       });
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't save the policy" });
     }
   });
 
-  const [enabled, autoRetrain, autoPromote] = useWatch({
+  const [enabled, autoRetrain, autoPromote, primaryMetric] = useWatch({
     control: form.control,
-    name: ["enabled", "auto_retrain", "auto_promote"],
+    name: ["enabled", "auto_retrain", "auto_promote", "promotion_metric"],
   });
+  // Older APIs have no guardrail fields; then the settings are hidden and never sent.
+  const hasGuardrails = model.policy.guardrail_metrics !== undefined;
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-4">
@@ -381,7 +461,10 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
               </span>
               <div>
                 <CardTitle>Promotion gate</CardTitle>
-                <CardDescription>A candidate must beat the champion by this margin</CardDescription>
+                <CardDescription>
+                  A candidate must beat the champion by this margin
+                  {hasGuardrails ? " without regressing on its guardrails" : ""}
+                </CardDescription>
               </div>
             </div>
           </CardHeader>
@@ -423,6 +506,13 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
               tooltip="The candidate's metric minus the champion's (both measured on the same held-out data) must be at least this."
               disabled={!editable}
             />
+            {hasGuardrails && (
+              <GuardrailFields
+                control={form.control}
+                primary={primaryMetric}
+                disabled={!editable}
+              />
+            )}
           </CardContent>
         </Card>
       </fieldset>

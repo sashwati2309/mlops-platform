@@ -32,11 +32,12 @@ import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatCard, type StatDelta } from "@/components/ui/stat-card";
 import { api } from "@/lib/api/endpoints";
-import { qk, useEvents, useOverview } from "@/lib/api/hooks";
-import type { Event, ModelSummary, PerformancePoint, TrafficPoint } from "@/lib/api/types";
+import { qk, useEvents, useOverview, usePolicies } from "@/lib/api/hooks";
+import type { Event, ModelSummary, PerformancePoint, Policy, TrafficPoint } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
+import { autopilotStatus, checkSchedule } from "@/lib/domain";
 import { formatCompact, formatMs, formatNumber, formatPercent, metricLabel } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { cn, completeBuckets, pluralize } from "@/lib/utils";
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -61,8 +62,10 @@ function pctDelta(current: number, previous: number): StatDelta | undefined {
 }
 
 function splitDays(traffic: TrafficPoint[]) {
+  // The in-progress hour is already dropped, so the earlier window may be a little shorter;
+  // deltas therefore compare hourly means, not sums.
   const last = traffic.slice(-24);
-  const prev = traffic.length >= 48 ? traffic.slice(-48, -24) : [];
+  const prev = traffic.length > 24 ? traffic.slice(Math.max(0, traffic.length - 48), -24) : [];
   return { last, prev };
 }
 
@@ -95,15 +98,26 @@ const LOOP: { key: string; label: string; icon: LucideIcon; types: string[] }[] 
   { key: "retrain", label: "Retrain", icon: RefreshCcw, types: ["retrain.triggered"] },
 ];
 
+const AUTOPILOT_BADGE = {
+  on: { variant: "success", pulse: true },
+  partial: { variant: "info", pulse: false },
+  off: { variant: "neutral", pulse: false },
+} as const;
+
 function LoopStrip({
   events,
   models,
+  policies,
   requestsLastHour,
 }: {
   events: Event[];
   models: ModelSummary[];
+  /** Undefined while the policies load. */
+  policies: Policy[] | undefined;
   requestsLastHour: number;
 }) {
+  const autopilot = policies ? autopilotStatus(policies) : null;
+  const schedule = policies ? checkSchedule(policies) : null;
   const lastOf = (types: string[]) => events.find((e) => types.includes(e.type));
   const lastCheck =
     models
@@ -120,9 +134,19 @@ function LoopStrip({
             When each stage of the lifecycle last ran across the fleet
           </p>
         </div>
-        <Badge variant="success" dot pulse>
-          Autopilot on
-        </Badge>
+        {autopilot ? (
+          <Badge
+            variant={AUTOPILOT_BADGE[autopilot.state].variant}
+            dot
+            pulse={AUTOPILOT_BADGE[autopilot.state].pulse}
+            title={autopilot.detail}
+          >
+            {autopilot.label}
+            <span className="sr-only">. {autopilot.detail}</span>
+          </Badge>
+        ) : (
+          <Skeleton className="h-5 w-28 rounded-full" />
+        )}
       </div>
       <ol className="grid grid-cols-2 divide-border sm:grid-cols-5 sm:divide-x">
         {LOOP.map((stage, i) => {
@@ -134,7 +158,9 @@ function LoopStrip({
             when = null;
           } else if (stage.key === "monitor") {
             when = lastCheck;
-            detail = `${models.length} models checked every 6h`;
+            detail = schedule
+              ? `${pluralize(models.length, "model")} · ${schedule}`
+              : pluralize(models.length, "model");
           } else if (ev) {
             detail = (
               <span className="line-clamp-1">{ev.model_name ? `${ev.model_name}` : ev.title}</span>
@@ -166,7 +192,7 @@ function LoopStrip({
                     <TimeAgo value={when} />
                   )}
                 </p>
-                <p className="mt-0.5 truncate text-[11px] text-muted-foreground/80">{detail}</p>
+                <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{detail}</p>
               </div>
             </li>
           );
@@ -240,6 +266,7 @@ export default function OverviewPage() {
   const events = useEvents({ limit: 200 });
   const [range, setRange] = useState<"24" | "48">("24");
   const models = useMemo(() => overview.data?.models ?? [], [overview.data]);
+  const policies = usePolicies(models.map((m) => m.name));
   const perf = useQueries({
     queries: models.map((m) => ({
       queryKey: qk.performance(m.name, 14),
@@ -252,14 +279,17 @@ export default function OverviewPage() {
     return <ErrorState error={overview.error} onRetry={() => overview.refetch()} />;
 
   const data = overview.data;
-  const { last, prev } = splitDays(data?.traffic ?? []);
-  const sum = (pts: TrafficPoint[]) => pts.reduce((a, p) => a + p.count, 0);
+  const series = completeBuckets(data?.traffic ?? []);
+  const { last, prev } = splitDays(series);
+  const mean = (pts: TrafficPoint[]) =>
+    pts.length ? pts.reduce((a, p) => a + p.count, 0) / pts.length : 0;
   const perfSeries = perf.map((q) => q.data ?? []);
   const fleet = fleetAccuracy(perfSeries);
-  const prevP95 = prev.length ? Math.max(...prev.map((p) => p.p95_latency_ms)) : 0;
+  const prevP95s = prev.map((p) => p.p95_latency_ms).filter((v): v is number => v !== null);
+  const prevP95 = prevP95s.length ? Math.max(...prevP95s) : 0;
   const k = data?.kpis;
   const loading = overview.isPending;
-  const traffic = range === "24" ? last : (data?.traffic ?? []);
+  const traffic = range === "24" ? last : series;
 
   return (
     <>
@@ -291,7 +321,7 @@ export default function OverviewPage() {
           label="Predictions · 24h"
           icon={Target}
           value={formatNumber(k?.predictions_24h)}
-          delta={pctDelta(sum(last), sum(prev))}
+          delta={pctDelta(mean(last), mean(prev))}
           spark={last.map((p) => p.count)}
           footnote={k ? `${formatNumber(k.labeled_24h)} labelled with ground truth` : undefined}
         />
@@ -310,7 +340,7 @@ export default function OverviewPage() {
                 }
               : undefined
           }
-          spark={last.map((p) => p.p95_latency_ms)}
+          spark={last.map((p) => p.p95_latency_ms).filter((v): v is number => v !== null)}
           sparkColor="var(--chart-2)"
           footnote={k ? `Average ${formatMs(k.avg_latency_ms_24h)}` : undefined}
         />
@@ -328,32 +358,38 @@ export default function OverviewPage() {
           label="Drift alerts · 7d"
           icon={Radar}
           value={formatNumber(k?.drift_alerts_7d)}
-          spark={undefined}
-          footnote={
-            k ? (
-              <span className="flex flex-wrap gap-1.5">
-                {models.map((m) => (
-                  <Badge
-                    key={m.name}
-                    variant={
-                      m.drift_status === "healthy"
-                        ? "success"
-                        : m.drift_status === "warning"
-                          ? "warning"
-                          : m.drift_status === "drifting"
-                            ? "danger"
-                            : "neutral"
-                    }
-                    className="max-w-full"
-                  >
-                    <span className="truncate">{m.name.split("-")[0]}</span>
-                  </Badge>
+          footnote="Latest check per model"
+        >
+          {k && (
+            <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Drift status by model">
+              {models
+                .filter((m) => m.last_drift_check_at !== null && m.drift_status !== "unknown")
+                .map((m) => (
+                  <li key={m.name}>
+                    <Link
+                      to={`/models/${m.name}/monitoring`}
+                      title={`${m.display_name}: ${m.drift_status}`}
+                    >
+                      <Badge
+                        dot
+                        variant={
+                          m.drift_status === "healthy"
+                            ? "success"
+                            : m.drift_status === "warning"
+                              ? "warning"
+                              : m.drift_status === "drifting"
+                                ? "danger"
+                                : "neutral"
+                        }
+                      >
+                        {m.display_name.split(" ")[0]}
+                      </Badge>
+                    </Link>
+                  </li>
                 ))}
-                {k.jobs_running > 0 && <Badge variant="info">{k.jobs_running} job running</Badge>}
-              </span>
-            ) : undefined
-          }
-        />
+            </ul>
+          )}
+        </StatCard>
       </div>
 
       <div className="mt-4">
@@ -361,6 +397,7 @@ export default function OverviewPage() {
           <LoopStrip
             events={events.data?.items ?? data.recent_events}
             models={models}
+            policies={policies.data}
             requestsLastHour={last.at(-1)?.count ?? 0}
           />
         ) : (

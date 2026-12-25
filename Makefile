@@ -14,7 +14,7 @@ SERVICE ?=
 YES ?=
 SMOKE_ARGS ?=
 
-.PHONY: help up demo down clean logs ps build smoke setup dev dev-mock \
+.PHONY: help up demo down clean logs ps build smoke setup dev dev-demo dev-mock \
         test test-backend test-frontend test-infra lint format doctor
 
 help: ## Show this help
@@ -56,6 +56,9 @@ setup: ## Create backend/.venv and install backend + frontend dependencies
 
 dev: ## API with in-process worker (SQLite) + Vite dev server
 	@$(DEV) dev
+
+dev-demo: ## Same as dev, with demo models, history and drift seeded
+	@$(DEV) dev-demo
 
 dev-mock: ## Frontend only, with the mock API (no backend needed)
 	@$(DEV) dev-mock

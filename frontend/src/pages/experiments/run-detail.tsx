@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { useRun } from "@/lib/api/hooks";
 import { formatDateTime, formatDuration, formatMetric, metricLabel } from "@/lib/format";
+import { niceScale } from "@/lib/utils";
 
 const HISTORY_LABELS: Record<string, string> = {
   train_loss: "Training loss",
@@ -31,15 +32,17 @@ function KeyValueTable({ entries }: { entries: [string, string][] }) {
   if (!entries.length)
     return <p className="px-5 pb-5 text-[13px] text-muted-foreground">None recorded.</p>;
   return (
-    <Table>
+    <Table className="table-fixed">
       <TableBody>
         {entries.map(([k, v]) => (
           <TableRow key={k}>
-            <TableCell className="h-9 font-mono text-xs text-muted-foreground">{k}</TableCell>
             <TableCell
-              className="h-9 max-w-[260px] truncate text-right font-mono text-xs"
-              title={v}
+              className="h-9 w-[55%] truncate font-mono text-xs text-muted-foreground"
+              title={k}
             >
+              {k}
+            </TableCell>
+            <TableCell className="h-9 truncate text-right font-mono text-xs" title={v}>
               {v}
             </TableCell>
           </TableRow>
@@ -47,6 +50,12 @@ function KeyValueTable({ entries }: { entries: [string, string][] }) {
       </TableBody>
     </Table>
   );
+}
+
+/** Nice y-axis domain + ticks for one metric curve. */
+function scaleFor(pts: { value: number }[]) {
+  const { domain, ticks } = niceScale(pts.map((p) => p.value));
+  return { domain, ticks };
 }
 
 export default function RunDetailPage() {
@@ -133,12 +142,18 @@ export default function RunDetailPage() {
                   </p>
                   <ChartFrame height={200} label={`${key} by step`}>
                     <ResponsiveContainer>
-                      <LineChart data={pts} margin={{ top: 4, right: 8, left: -8, bottom: 0 }}>
+                      <LineChart data={pts} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                         <CartesianGrid {...gridProps} />
-                        <XAxis dataKey="step" {...axisProps} />
+                        <XAxis
+                          type="number"
+                          dataKey="step"
+                          domain={["dataMin", "dataMax"]}
+                          allowDecimals={false}
+                          {...axisProps}
+                        />
                         <YAxis
-                          domain={["auto", "auto"]}
-                          width={52}
+                          {...scaleFor(pts)}
+                          width={44}
                           tickFormatter={(v: number) => v.toFixed(2)}
                           {...axisProps}
                         />

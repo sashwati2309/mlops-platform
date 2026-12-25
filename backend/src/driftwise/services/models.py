@@ -219,11 +219,13 @@ def latest_reports(session: Session, names: Iterable[str] | None = None) -> dict
 
 
 def _prediction_stats(session: Session, now: datetime) -> tuple[dict[str, int], dict[str, float]]:
-    day_ago = now - timedelta(hours=24)
+    from driftwise.services.predictions import rolling_window
+
+    day_ago, now = rolling_window(now, 24)  # the window /models/{name}/traffic sums up to
     counts = dict(
         session.execute(
             select(Prediction.model_name, func.count())
-            .where(Prediction.created_at >= day_ago)
+            .where(Prediction.created_at >= day_ago, Prediction.created_at <= now)
             .group_by(Prediction.model_name)
         ).all()
     )
@@ -321,6 +323,7 @@ def detail(ctx: AppContext, session: Session, model: MLModel) -> dict[str, Any]:
     }
     data["policy"] = policy_dict(policies.get_policy(session, model.name))
     data["reference_dataset_id"] = model.reference_dataset_id
+    data["ignored_columns"] = dataset_service.ignored_columns(session, model)
     return data
 
 
@@ -376,31 +379,37 @@ def create_model(
             details={"allowed": [*BUILTIN_DATASETS, "dataset:<id>"]},
         )
 
-    model = MLModel(
-        name=name,
-        display_name=display_name or name,
-        description=description or "",
-        task="classification",
-        dataset=dataset,
-        schema=schema.to_dict(),
-        reference_dataset_id=reference.id,
-    )
-    session.add(model)
-    session.add(policies.default_policy(name, actor))
-    session.flush()
-    events.emit(
-        session,
-        "model.created",
-        f"Model {display_name or name} created",
-        message=f"Dataset {dataset}, {len(schema.features)} features, "
-        f"{len(schema.class_names)} classes",
-        severity="info",
-        model_name=name,
-        payload={"dataset": dataset, "reference_dataset_id": reference.id},
-        actor=actor,
-        commit=False,
-    )
-    session.commit()
+    reference_path = dataset_service.dataset_path(ctx, reference)
+    try:
+        model = MLModel(
+            name=name,
+            display_name=display_name or name,
+            description=description or "",
+            task="classification",
+            dataset=dataset,
+            schema=schema.to_dict(),
+            reference_dataset_id=reference.id,
+        )
+        session.add(model)
+        session.add(policies.default_policy(name, actor))
+        session.flush()
+        events.emit(
+            session,
+            "model.created",
+            f"Model {display_name or name} created",
+            message=f"Dataset {dataset}, {len(schema.features)} features, "
+            f"{len(schema.class_names)} classes",
+            severity="info",
+            model_name=name,
+            payload={"dataset": dataset, "reference_dataset_id": reference.id},
+            actor=actor,
+            commit=False,
+        )
+        session.commit()
+    except BaseException:
+        session.rollback()
+        dataset_service.remove_file(reference_path)  # the snapshot written above
+        raise
 
     initial_job_id: int | None = None
     if train_now:
@@ -442,21 +451,24 @@ def promote(
     """Point ``champion`` at ``version``; the serving cache picks it up immediately."""
     from driftwise.core.registry import CHAMPION
 
-    current = get_registry_version(ctx, model.name, version)
-    if current.status == "rejected" and event_type == "model.promoted" and not reason:
-        reason = "manual override of a rejected candidate"
-    previous = ctx.registry.get_alias(model.name, CHAMPION)
-    info = ctx.registry.promote(
-        model.name, version, actor=actor, reason=reason or "manual promotion"
-    )
-    ctx.serving.invalidate(model.name)
-    if previous is None or previous.version != version:
+    # The registry lock spans reading the old champion, moving the alias and recording the event,
+    # so racing promotions in this process produce one consistent "v2 -> v3" story each.
+    with ctx.registry.model_lock(model.name):
+        current = get_registry_version(ctx, model.name, version)
+        if current.status == "rejected" and event_type == "model.promoted" and not reason:
+            reason = "manual override of a rejected candidate"
+        previous = ctx.registry.get_alias(model.name, CHAMPION)
+        info = ctx.registry.promote(
+            model.name, version, actor=actor, reason=reason or "manual promotion"
+        )
+        ctx.serving.invalidate(model.name)
+        if previous is not None and previous.version == version:
+            return version_dict(info)
         verb = "rolled back to" if event_type == "model.rolled_back" else "promoted"
-        title = f"{model.display_name} {verb} v{version}"
         events.emit(
             session,
             event_type,
-            title,
+            f"{model.display_name} {verb} v{version}",
             message=reason or "",
             severity="success" if event_type == "model.promoted" else "warning",
             model_name=model.name,
@@ -481,22 +493,23 @@ def rollback(
     reason: str | None,
 ) -> dict[str, Any]:
     """Return production to ``version`` (default: the version holding the ``previous`` alias)."""
-    if version is None:
-        previous = ctx.registry.get_alias(model.name, "previous")
-        if previous is None:
-            raise ConflictError(
-                "There is no previous champion to roll back to", code="no_previous_version"
-            )
-        version = previous.version
-    return promote(
-        ctx,
-        session,
-        model,
-        version,
-        actor=actor,
-        reason=reason or "rollback",
-        event_type="model.rolled_back",
-    )
+    with ctx.registry.model_lock(model.name):
+        if version is None:
+            previous = ctx.registry.get_alias(model.name, "previous")
+            if previous is None:
+                raise ConflictError(
+                    "There is no previous champion to roll back to", code="no_previous_version"
+                )
+            version = previous.version
+        return promote(
+            ctx,
+            session,
+            model,
+            version,
+            actor=actor,
+            reason=reason or "rollback",
+            event_type="model.rolled_back",
+        )
 
 
 def compare(ctx: AppContext, model: MLModel, versions: list[int]) -> list[dict[str, Any]]:

@@ -40,7 +40,7 @@ function systemPrefersDark(): boolean {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemePreference>(() =>
-    readStored(STORAGE_KEYS.theme, ["light", "dark", "system"] as const, "dark"),
+    readStored(STORAGE_KEYS.theme, ["light", "dark", "system"] as const, "system"),
   );
   const [density, setDensityState] = useState<Density>(() =>
     readStored(STORAGE_KEYS.density, ["comfortable", "compact"] as const, "comfortable"),

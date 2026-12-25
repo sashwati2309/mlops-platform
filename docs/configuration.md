@@ -76,9 +76,16 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_WORKER_POLL_SECONDS` | `2.0` | `2.0` | How often the worker looks for queued jobs. |
 | `DRIFTWISE_SCHEDULER_TICK_SECONDS` | `30` | `30` | How often the scheduler evaluates drift-check policies. |
 | `DRIFTWISE_MODEL_CACHE_TTL_SECONDS` | `15` | `15` | How quickly serving notices a newly promoted champion. |
+| `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` | `1.0` | `1.0` | Longest a prediction waits for that re-check before serving the cached model (the check finishes in the background), so a slow MLflow never stalls serving for long. |
+| `DRIFTWISE_MAX_UPLOAD_MB` | `50` | `50` | Largest CSV upload. Enforced while the body streams (limit + 1 MB of multipart framing → `413 payload_too_large`) and on the file (`422 file_too_large`). The web container's nginx follows it ([§4](#4-web-console-container-nginx)). |
+| `DRIFTWISE_MAX_REQUEST_MB` | `10` | `10` | Largest body of any other request (`413 payload_too_large`). |
+| `DRIFTWISE_LOGIN_MAX_ATTEMPTS` | `5` | `5` | Failed logins per e-mail **and client IP** within the window before `POST /auth/login` answers `429 rate_limited` with `Retry-After`. A success resets the count; `0` disables the limit. The limiter is in memory, per API process. Behind proxies see [client IP addresses](deployment.md#client-ip-addresses-behind-proxies). |
+| `DRIFTWISE_LOGIN_WINDOW_SECONDS` | `300` | `300` | Sliding window, and lock-out length, for failed logins. |
+| `DRIFTWISE_AUTO_MIGRATE` | not set (`true`) | `true` | Apply database migrations when the API and worker start. Set `false` to run `driftwise migrate` yourself (e.g. as a release step). |
 | `DRIFTWISE_DEMO_MODE` | `false` (`make demo` sets `true`) | `false` | Shows the demo banner and demo credentials hint. Keep `false` in production. |
 | `DRIFTWISE_LOG_LEVEL` | `INFO` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
 | `DRIFTWISE_LOG_JSON` | `true` | `false` (image default `true`) | One JSON object per log line — what log shippers (Loki, CloudWatch, Datadog) expect. |
+| `DRIFTWISE_FORWARDED_ALLOW_IPS` | `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8` (passed to the `api` container as uvicorn's `FORWARDED_ALLOW_IPS`) | `127.0.0.1` (`driftwise api --forwarded-allow-ips`) | Peers whose `X-Forwarded-For` / `X-Forwarded-Proto` the API trusts, i.e. the web container's nginx. The client address then comes from the header (login rate limiting keys on it). Never `*` when the API port is reachable by anyone but the proxy ([why](deployment.md#client-ip-addresses-behind-proxies)). |
 | `DRIFTWISE_PORT` | — | — | Image only: port probed by the backend image's built-in `HEALTHCHECK` (default `8000`). |
 
 The backend image also sets container-friendly fallbacks so a bare
@@ -163,8 +170,10 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DRIFTWISE_API_UPSTREAM` | `api:8000` | `host:port` that `/api`, `/healthz`, `/readyz` and `/metrics` are proxied to. Resolved at request time, so the console starts before the API. |
-| `DRIFTWISE_MAX_UPLOAD_SIZE` | `100m` | Largest request body (dataset uploads). nginx size syntax. |
+| `DRIFTWISE_API_UPSTREAM` | `api:8000` | `host:port` that `/api` and `/healthz` are proxied to. Resolved at request time, so the console starts before the API. `/readyz` and `/metrics` are **not** proxied (they answer `404` on the public port); probe and scrape the API container directly ([deployment](deployment.md#monitoring-and-logs)). |
+| `DRIFTWISE_MAX_UPLOAD_MB` | `50` | Shared with the API (which enforces it). nginx accepts this + 1 MB of multipart framing (the API's own body limit), so a file just over the limit gets the API's JSON `422 file_too_large`; nginx answers its own `413` only above that. |
+| `DRIFTWISE_TRUSTED_PROXIES` | *(empty)*; Caddy overlay: `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8` | Comma-separated IPs/CIDRs of proxies **in front of** nginx whose `X-Forwarded-For` names the real client (nginx `real_ip`). Empty: nginx is the edge and the TCP peer is the client. nginx always sends the API a single, overwritten `X-Forwarded-For` ([details](deployment.md#client-ip-addresses-behind-proxies)). |
+| `DRIFTWISE_MAX_UPLOAD_SIZE` | *(derived: `51m`)* | Optional explicit nginx `client_max_body_size` (nginx size syntax, e.g. `200m`). Leave unset so it follows `DRIFTWISE_MAX_UPLOAD_MB`; if you set it, keep it at least `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB. |
 | `DRIFTWISE_CSP` | `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'` | Content-Security-Policy header. Widen only if you add third-party resources (analytics, CDN fonts). Set in `docker-compose.override.yml`. |
 | `NGINX_ENTRYPOINT_LOCAL_RESOLVERS` | `1` | Lets the entrypoint copy the container's DNS servers into the config (needed for lazy upstream resolution). |
 

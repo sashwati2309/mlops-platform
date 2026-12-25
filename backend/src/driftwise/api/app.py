@@ -17,8 +17,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from driftwise import __version__
+from driftwise.api.docs import install_docs
 from driftwise.api.errors import install_error_handlers
-from driftwise.api.middleware import RequestContextMiddleware
+from driftwise.api.middleware import (
+    BodySizeLimitMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+)
 from driftwise.api.routers import (
     auth,
     datasets,
@@ -111,8 +116,8 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         summary="Self-healing MLOps — train, ship, monitor and retrain models on autopilot.",
         description=DESCRIPTION,
         openapi_url=f"{API_PREFIX}/openapi.json",
-        docs_url="/api/docs",
-        redoc_url="/api/redoc",
+        docs_url=None,  # served by install_docs() with pinned, integrity-checked assets
+        redoc_url=None,
         openapi_tags=TAGS,
         lifespan=lifespan,
         license_info={"name": "See repository LICENSE"},
@@ -120,16 +125,31 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
     app.state.ctx = ctx or AppContext(settings)
     app.state.settings = settings
 
+    install_docs(app, openapi_url=f"{API_PREFIX}/openapi.json", title=app.title)
     install_error_handlers(app)
+    # Middleware added last runs first: security headers wrap everything (also CORS and 413
+    # answers), then CORS, then request ids / metrics / access logs, then the body limit.
+    mib = 1024 * 1024
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        default_limit=settings.max_request_mb * mib,
+        # Multipart framing adds a little on top of the file itself.
+        upload_limit=settings.max_upload_mb * mib + mib,
+        upload_paths=(f"{API_PREFIX}/datasets",),
+    )
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-        expose_headers=["X-Request-ID"],
+        # Credentials travel in the Authorization / X-API-Key headers, never in cookies, so
+        # credentialed CORS is unnecessary (and would be dangerous with a broad origin list).
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Request-ID"],
+        expose_headers=["X-Request-ID", "Retry-After"],
+        max_age=600,
     )
+    app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(system.ops_router)
     for module in (

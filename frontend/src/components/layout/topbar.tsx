@@ -1,5 +1,6 @@
 import { Menu, Search } from "lucide-react";
-import { useMatches, type UIMatch } from "react-router";
+import { Link, useMatches, type UIMatch } from "react-router";
+import { Logo } from "@/components/common/logo";
 import { Breadcrumbs, type Crumb } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -35,13 +36,20 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
       >
         <Menu />
       </Button>
+      <Link
+        to="/"
+        aria-label="Driftwise home"
+        className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+      >
+        <Logo />
+      </Link>
       <Breadcrumbs items={crumbs} className="hidden flex-1 sm:block" />
       <div className="flex-1 sm:hidden" />
       <button
         type="button"
         onClick={() => setOpen(true)}
         className="group hidden h-8 w-64 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-[13px] text-muted-foreground shadow-xs transition-colors outline-none hover:border-border-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring md:flex dark:bg-white/[0.03]"
-        aria-label="Open command palette"
+        aria-keyshortcuts="Control+K Meta+K"
       >
         <Search className="size-3.5" aria-hidden />
         <span className="flex-1 text-left">Search or jump to…</span>

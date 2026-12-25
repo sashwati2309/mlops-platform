@@ -33,6 +33,9 @@ EVENT_TYPES = (
     "api_key.created",
     "api_key.revoked",
     "user.created",
+    "user.password_changed",
+    "reference.changed",
+    "dataset.deleted",
 )
 
 
@@ -87,7 +90,8 @@ def list_events(
     if type:
         # Allow prefix filters such as "drift." or "model.".
         if type.endswith("."):
-            query = query.where(Event.type.startswith(type))
+            # autoescape: '%' and '_' in user input are literals, not LIKE wildcards.
+            query = query.where(Event.type.startswith(type, autoescape=True))
         else:
             query = query.where(Event.type == type)
     if since:

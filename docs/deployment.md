@@ -8,6 +8,7 @@ server with HTTPS, backups and upgrades. Every setting mentioned here is describ
 * [Sizing](#sizing)
 * [Single VM with Docker Compose](#single-vm-with-docker-compose)
 * [TLS with Caddy](#tls-with-caddy)
+* [Client IP addresses behind proxies](#client-ip-addresses-behind-proxies)
 * [Using published images](#using-published-images)
 * [Backups and restore](#backups-and-restore)
 * [Upgrading](#upgrading)
@@ -24,7 +25,8 @@ server with HTTPS, backups and upgrades. Every setting mentioned here is describ
 flowchart LR
   user([Browser / SDK]) -- HTTPS --> caddy[Caddy<br/>TLS, optional]
   caddy --> web[web<br/>nginx + console]
-  web -- /api /healthz /readyz /metrics --> api[api<br/>FastAPI]
+  web -- /api /healthz --> api[api<br/>FastAPI]
+  prom([Prometheus / probes]) -. /metrics /readyz<br/>internal network .-> api
   api --> pg[(postgres<br/>driftwise + mlflow DBs)]
   worker[worker<br/>jobs + scheduler] --> pg
   api --> mlflow[mlflow<br/>tracking + registry]
@@ -155,8 +157,8 @@ To avoid typing both files every time, put them in `.env`:
 Windows).
 
 The Caddyfile adds HSTS, compression and removes the `Server` header; the web container adds
-the CSP and the other security headers. It also contains commented-out blocks to hide
-`/metrics` from the internet and to publish the MLflow UI behind basic auth.
+the CSP and the other security headers and keeps `/readyz` and `/metrics` off the public port.
+The Caddyfile also contains a commented-out block to publish the MLflow UI behind basic auth.
 
 > [!IMPORTANT]
 > MLflow and the object storage console have **no Driftwise authentication**. Keep their ports bound to
@@ -166,7 +168,43 @@ the CSP and the other security headers. It also contains commented-out blocks to
 
 **Other proxies.** Anything that forwards to `127.0.0.1:3000` works (nginx, Traefik, a cloud
 load balancer). Forward `X-Forwarded-For` and `X-Forwarded-Proto`, allow request bodies of at
-least `DRIFTWISE_MAX_UPLOAD_SIZE`, and set read timeouts of 300 s.
+least `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (51 MB by default), and set read timeouts of 300 s. Make
+it *replace* `X-Forwarded-For` with the client address (most do by default) and list its address
+in `DRIFTWISE_TRUSTED_PROXIES` (next section).
+
+## Client IP addresses behind proxies
+
+The login rate limiter (`LOGIN_MAX_ATTEMPTS` failures per e-mail **and client IP** within
+`LOGIN_WINDOW_SECONDS`) needs the real client address, not the address of the proxy in front of
+the API. The chain is configured so that each hop trusts only the hop in front of it:
+
+| Hop | Trusts `X-Forwarded-For` from | Setting (default) |
+|---|---|---|
+| Caddy (overlay) | nobody: it *replaces* the header with the TCP peer | Caddy's default `trusted_proxies` (none) |
+| `web` (nginx) | proxies in front of it only | `DRIFTWISE_TRUSTED_PROXIES` (empty; the Caddy overlay sets `172.16.0.0/12,192.168.0.0/16,10.0.0.0/8`) |
+| `api` (uvicorn `--proxy-headers`) | the `web` container | `DRIFTWISE_FORWARDED_ALLOW_IPS` → uvicorn `FORWARDED_ALLOW_IPS` (`172.16.0.0/12,192.168.0.0/16,10.0.0.0/8`) |
+
+nginx determines the client (the TCP peer, or with trusted proxies the right-most untrusted
+`X-Forwarded-For` entry via `real_ip`) and sends the API **exactly that one address** in
+`X-Forwarded-For` and `X-Real-IP` — it overwrites whatever the client sent, so a client cannot
+pick its own rate-limit key. uvicorn then uses that address for `request.client`.
+
+**Why private ranges and not `*`.** Docker assigns compose networks from `172.17–31.x`,
+`192.168.x` (and `10.x` on some setups), and the `web` container's address changes between runs,
+so the API cannot name it exactly. Trusting the private ranges covers it while a **public**
+client that reaches the API port directly is never trusted. `*` would let anyone who can reach
+`:8000` choose their address. Two caveats, both only relevant when you widen exposure:
+
+* With the default `DRIFTWISE_BIND_ADDRESS=127.0.0.1`, only processes on the host reach `:8000`
+  (they arrive from the Docker gateway, a private address, and could set the header). Fine for a
+  single server.
+* If you publish the API port to a LAN (`0.0.0.0`), narrow `DRIFTWISE_FORWARDED_ALLOW_IPS` to the
+  compose network's subnet: `docker network inspect <project>_default -f '{{(index .IPAM.Config 0).Subnet}}'`
+  (pin it with a fixed `ipam` subnet in `docker-compose.override.yml` if it must stay stable).
+  The same applies to `DRIFTWISE_TRUSTED_PROXIES` when `:3000` is reachable from a LAN.
+
+Running the API without nginx (`driftwise api`) trusts only `127.0.0.1`
+(`--forwarded-allow-ips`, env `FORWARDED_ALLOW_IPS`).
 
 ## Using published images
 
@@ -263,12 +301,35 @@ patch releases. Major Postgres upgrades (16 → 17) need a dump and restore.
 
 ## Monitoring and logs
 
-* **Health:** `GET /healthz` (liveness), `GET /readyz` (database and MLflow),
-  `GET /api/v1/system/health` (adds the worker heartbeat; needs a login), and the console's
-  *Settings → System* page. Docker health status: `docker compose ps`.
-* **Metrics:** `GET /metrics` exposes Prometheus metrics (requests, latency, predictions, drift
-  share, jobs). Scrape it from the internal network (`api:8000/metrics`) rather than the public
-  URL.
+* **What is public.** The web port (`3000`, or Caddy in front of it) serves the console,
+  `/api/…` and the liveness probe `/healthz`. `/readyz` and `/metrics` answer **`404`** there on
+  purpose: readiness tells an outsider which dependency is down, and the metrics expose model
+  names and traffic volumes without authentication.
+* **Health:** `GET /healthz` (liveness, public), `GET /readyz` (database and MLflow; internal
+  only), `GET /api/v1/system/health` (adds the worker heartbeat; needs a login, works through the
+  public URL — `scripts/smoke.sh` uses it), and the console's *Settings → System* page. Docker's
+  own health check probes `http://127.0.0.1:8000/healthz` inside the `api` container;
+  `docker compose ps` shows the result.
+* **Metrics:** `GET /metrics` on the API container exposes Prometheus metrics (requests, latency,
+  predictions, drift share, jobs). Scrape it one of these ways:
+  * **On the compose network (recommended):** run Prometheus as another service of the stack (or
+    attach it to the stack's network, `<project>_default`) and scrape `api:8000`:
+
+    ```yaml
+    # prometheus.yml
+    scrape_configs:
+      - job_name: driftwise
+        metrics_path: /metrics
+        static_configs:
+          - targets: ["api:8000"]
+    ```
+
+  * **From the host:** the API port is published on `127.0.0.1:${DRIFTWISE_API_PORT:-8000}`, so a
+    Prometheus or agent on the same machine scrapes `http://127.0.0.1:8000/metrics`, and
+    `curl -fsS http://127.0.0.1:8000/readyz` is a host-side readiness check.
+  * **From another machine:** do not bind the API port to `0.0.0.0` for this; keep
+    `DRIFTWISE_BIND_ADDRESS=127.0.0.1` and use an SSH tunnel, a VPN, or an agent on the host that
+    pushes the metrics (e.g. Grafana Agent / Alloy `remote_write`).
 * **Logs:** JSON lines by default (`DRIFTWISE_LOG_JSON=true`), rotated by Docker at 3 × 10 MB per
   container. `docker compose logs -f api worker` or ship them with any Docker log driver.
 
@@ -282,7 +343,7 @@ patch releases. Major Postgres upgrades (16 → 17) need a dump and restore.
 - [ ] `DRIFTWISE_DEMO_MODE=false`, `demo` profile not used
 - [ ] Images pinned (`DRIFTWISE_IMAGE_TAG`; `DRIFTWISE_OBJECT_STORE_IMAGE` on a release tag, never `latest`)
 - [ ] Nightly backups copied off the server, and a restore tested once
-- [ ] `/metrics` scraped internally or hidden at the proxy
+- [ ] `/metrics` scraped from the compose network or `127.0.0.1:8000` (the public port answers `404`)
 - [ ] `scripts/smoke.sh --base-url https://<domain>` passes
 
 ## Troubleshooting
@@ -297,7 +358,7 @@ patch releases. Major Postgres upgrades (16 → 17) need a dump and restore.
 | API logs `403 … Invalid Host header` from MLflow | `MLFLOW_ALLOWED_HOSTS` no longer contains `mlflow` / `mlflow:*`. Restore the default list and add your hostnames to it. |
 | `password authentication failed for user "driftwise"` after editing `.env` | Postgres keeps the password from the first start. Change it inside Postgres (`ALTER USER driftwise PASSWORD '…'`) or, for throwaway data, `docker compose down -v`. |
 | Console shows "API unreachable" / `502` on `/api` | The API is still starting or crashed: `docker compose ps`, `docker compose logs api`. nginx recovers by itself once the API is back. |
-| Uploads fail with `413 Request Entity Too Large` | Raise `DRIFTWISE_MAX_UPLOAD_SIZE` (and the limit in any proxy in front). |
+| Uploads fail with `file_too_large` or `413` | Raise `DRIFTWISE_MAX_UPLOAD_MB` (default 50); the API enforces it and nginx follows it (+ 1 MB). An HTML `413 Request Entity Too Large` comes from a proxy: remove an explicit `DRIFTWISE_MAX_UPLOAD_SIZE` that is too small, and raise the limit in any proxy in front. |
 | Builds fail with `certificate verify failed` behind a corporate proxy | Pass the proxy CA as a build secret: `docker build --secret id=extra_ca,src=corp-ca.pem …` (see [configuration](configuration.md#8-image-build-options)). |
 | Windows: `exec /usr/local/bin/…: no such file or directory` or `\r` errors | A shell script was checked out with CRLF line endings. The repository's `.gitattributes` forces LF for everything except `*.ps1`; run `git add --renormalize .` or re-clone. |
 | Docker Desktop is slow or containers are killed | Give Docker Desktop at least 4 GB RAM (Settings → Resources) and keep the repository inside the WSL 2 filesystem on Windows for faster bind mounts. |

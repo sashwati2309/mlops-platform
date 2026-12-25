@@ -2,9 +2,8 @@ import type { ComponentType } from "react";
 import { createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } from "react-router";
 import { AppShell } from "@/components/layout/app-shell";
 import type { RouteHandle } from "@/components/layout/topbar";
-import { RequireAuth } from "@/components/common/require-auth";
+import { FullPageLoader, RequireAuth } from "@/components/common/require-auth";
 import { RouteErrorBoundary } from "@/pages/error-boundary";
-import { IS_DEV, IS_MOCK } from "@/lib/env";
 
 type PageModule = { default: ComponentType };
 const page = (load: () => Promise<PageModule>) => async () => ({
@@ -19,9 +18,13 @@ export const routes: RouteObject[] = [
     path: "/login",
     lazy: page(() => import("@/pages/login")),
     errorElement: <RouteErrorBoundary />,
+    // Shown while the first route's lazy module loads (also silences React Router's
+    // "No HydrateFallback element provided" warning on every initial load).
+    hydrateFallbackElement: <FullPageLoader />,
   },
   {
     path: "/",
+    hydrateFallbackElement: <FullPageLoader />,
     element: (
       <RequireAuth>
         <AppShell />
@@ -157,7 +160,8 @@ export const routes: RouteObject[] = [
               },
             ],
           },
-          ...(IS_DEV || IS_MOCK
+          // Inline env checks (not IS_DEV/IS_MOCK) so production builds drop the gallery chunk.
+          ...(import.meta.env.DEV || import.meta.env.VITE_API_MOCK === "true"
             ? [
                 {
                   path: "__ui",

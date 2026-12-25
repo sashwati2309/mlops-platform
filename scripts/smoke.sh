@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
 # Driftwise full-stack smoke test.
 #
-# Waits for the stack to become healthy, logs in as the admin, lists models and
-# (when a model with a champion exists) makes a prediction. Exit code 0 means
-# every step passed.
+# Waits for the stack to become healthy, logs in as the admin, waits until the
+# database and MLflow are reachable, lists models and (when a model with a
+# champion exists) makes a prediction. Exit code 0 means every step passed.
+#
+# Only public routes of the web port are used: /healthz and /api/v1/... The
+# operator-only /readyz and /metrics are not proxied there (see
+# docs/deployment.md), so readiness is read from the authenticated
+# GET /api/v1/system/health instead.
 #
 # Usage: scripts/smoke.sh [--base-url URL] [--email EMAIL] [--password PASS]
 #                         [--model NAME] [--timeout SECONDS] [--insecure]
@@ -92,8 +97,6 @@ echo "${BOLD}Driftwise smoke test${RESET} → $BASE_URL"
 
 wait_for /healthz "API liveness"
 ok "liveness   GET /healthz → 200"
-wait_for /readyz "API readiness"
-ok "readiness  GET /readyz → 200 (database and MLflow reachable)"
 
 status="$(request GET /api/v1/system/info)"
 [[ "$status" == "200" ]] || fail "GET /api/v1/system/info → $status"
@@ -104,6 +107,21 @@ status="$(request POST /api/v1/auth/login "$login_body")"
 [[ "$status" == "200" ]] || fail "login as $EMAIL → HTTP $status"
 TOKEN="$(json "$TMP/body" 'd["access_token"]')"
 ok "login      $EMAIL ($(json "$TMP/body" 'd.get("user", {}).get("role", "?")'))"
+
+# Readiness: the same components /readyz checks (database, MLflow), read through
+# the authenticated component-health endpoint. The worker is reported, not required.
+deadline=$((SECONDS + TIMEOUT))
+while true; do
+  status="$(request GET /api/v1/system/health)"
+  if [[ "$status" == "200" ]] && [[ "$(json "$TMP/body" 'all(d["components"][c]["status"] == "up" for c in ("database", "mlflow"))')" == "True" ]]; then
+    break
+  fi
+  if (( SECONDS >= deadline )); then
+    fail "database/MLflow not ready after ${TIMEOUT}s (GET /api/v1/system/health → $status)"
+  fi
+  sleep 3
+done
+ok "readiness  database and MLflow up (worker: $(json "$TMP/body" 'd["components"]["worker"]["status"]'))"
 
 status="$(request GET /api/v1/models)"
 [[ "$status" == "200" ]] || fail "GET /api/v1/models → $status"

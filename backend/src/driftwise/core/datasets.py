@@ -20,7 +20,7 @@ import pandas as pd
 from sklearn import datasets as sk_datasets
 from sklearn.model_selection import train_test_split
 
-from driftwise.core.schema import DatasetSchema, FeatureSpec, SchemaError
+from driftwise.core.schema import DatasetSchema, FeatureSpec, SchemaError, canonical_label
 
 __all__ = [
     "BUILTIN_DATASETS",
@@ -273,7 +273,10 @@ def infer_schema(
 ) -> DatasetSchema:
     """Infer a schema for an uploaded frame: every numeric column except ``target``.
 
-    Class names default to the sorted unique target values (as strings).
+    Class names default to the unique target values in their canonical text form
+    (:func:`~driftwise.core.schema.canonical_label`: ``1.0`` → ``"1"``), sorted numerically when
+    every value is a number and alphabetically otherwise. A ``True``/``False`` column becomes the
+    classes ``"False"`` and ``"True"``.
     """
     if target not in df.columns:
         raise SchemaError(f"target column {target!r} not found", missing=[target])
@@ -286,9 +289,23 @@ def infer_schema(
         and not pd.api.types.is_bool_dtype(df[col])
     ]
     if class_names is None:
-        values = df[target].dropna().unique().tolist()
-        class_names = [str(v) for v in sorted(values, key=lambda v: (str(type(v)), v))]
+        column = df[target].dropna()
+        if pd.api.types.is_bool_dtype(column):
+            column = column.map(str)
+        names = list(dict.fromkeys(canonical_label(v) or str(v) for v in column.tolist()))
+        if all(_is_number(n) for n in names):
+            class_names = sorted(names, key=float)
+        else:
+            class_names = sorted(names)
     return DatasetSchema(features=tuple(features), target=target, class_names=tuple(class_names))
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
 
 
 # ----------------------------------------------------------------------------- split
@@ -333,8 +350,8 @@ def build_training_frame(
     When there are more, the **newest** rows are kept and the oldest left out, so
     the model learns the current distribution without forgetting the reference.
 
-    The returned frame has columns ``[features..., target, "_source"]`` where
-    ``_source`` is ``"reference"`` or ``"production"``.
+    The returned frame has columns ``[features..., target, "_source"]`` where the target holds
+    class *names* and ``_source`` is ``"reference"`` or ``"production"``.
     """
     if not 0.0 <= max_feedback_fraction <= 1.0:
         raise ValueError(f"max_feedback_fraction must be in [0, 1], got {max_feedback_fraction}")
@@ -370,7 +387,10 @@ def build_training_frame(
     if not frames:
         raise ValueError("training frame is empty: no reference rows and no usable feedback")
     merged = pd.concat(frames, ignore_index=True)
-    merged[schema.target] = merged[schema.target].astype(np.int64)
+    # Labels leave as class names, never positions: a frame can then be validated again by any
+    # public function (train, evaluate) without "1" meaning both class "1" and index 1.
+    names = np.asarray(schema.class_names, dtype=object)
+    merged[schema.target] = names[merged[schema.target].astype(np.int64).to_numpy()]
     for name in schema.feature_names:
         merged[name] = merged[name].astype(np.float64)
     merged[SOURCE_COLUMN] = merged[SOURCE_COLUMN].astype(object)
@@ -384,6 +404,18 @@ def _finite_or_none(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return number if np.isfinite(number) else None
+
+
+def _histogram(values: np.ndarray, bins: int) -> tuple[np.ndarray, np.ndarray]:
+    """``np.histogram``, or no bins when the value range overflows float64 (e.g. ±1e308)."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        try:
+            counts, edges = np.histogram(values, bins=bins)
+        except ValueError:  # "Too many bins for data range"
+            return np.array([], dtype=np.int64), np.array([], dtype=np.float64)
+    if not np.isfinite(edges).all():
+        return np.array([], dtype=np.int64), np.array([], dtype=np.float64)
+    return counts, edges
 
 
 def profile(df: pd.DataFrame, schema: DatasetSchema, *, bins: int = 10) -> dict[str, Any]:
@@ -402,17 +434,19 @@ def profile(df: pd.DataFrame, schema: DatasetSchema, *, bins: int = 10) -> dict[
         values = values.where(np.isfinite(values))  # +/-inf counts as missing
         present = values.dropna().to_numpy()
         if present.size:
-            counts, edges = np.histogram(present, bins=bins)
-            quantiles = np.quantile(present, [0.25, 0.5, 0.75])
-            stats = {
-                "mean": _finite_or_none(present.mean()),
-                "std": _finite_or_none(present.std(ddof=1)) if present.size > 1 else None,
-                "min": _finite_or_none(np.min(present)),
-                "p25": _finite_or_none(quantiles[0]),
-                "p50": _finite_or_none(quantiles[1]),
-                "p75": _finite_or_none(quantiles[2]),
-                "max": _finite_or_none(np.max(present)),
-            }
+            counts, edges = _histogram(present, bins)
+            # Extreme magnitudes (1e308) overflow sums and spreads: those stats become None.
+            with np.errstate(over="ignore", invalid="ignore"):
+                quantiles = np.quantile(present, [0.25, 0.5, 0.75])
+                stats = {
+                    "mean": _finite_or_none(present.mean()),
+                    "std": _finite_or_none(present.std(ddof=1)) if present.size > 1 else None,
+                    "min": _finite_or_none(np.min(present)),
+                    "p25": _finite_or_none(quantiles[0]),
+                    "p50": _finite_or_none(quantiles[1]),
+                    "p75": _finite_or_none(quantiles[2]),
+                    "max": _finite_or_none(np.max(present)),
+                }
             histogram = {
                 "bin_edges": [float(e) for e in edges],
                 "counts": [int(c) for c in counts],
@@ -430,8 +464,10 @@ def profile(df: pd.DataFrame, schema: DatasetSchema, *, bins: int = 10) -> dict[
     if schema.target in df.columns:
         labels = df[schema.target].dropna()
         target = dict.fromkeys(schema.class_names, 0)
+        if pd.api.types.is_bool_dtype(labels):
+            labels = labels.map(str)
         try:
-            names = schema.decode_labels(labels.tolist())
+            names = schema.label_names(labels.tolist())
         except SchemaError:
             names = [str(v) for v in labels.tolist()]
         for label in names:

@@ -22,3 +22,15 @@ export const DEMO_ACCOUNTS = [
 
 /** Tabs of the model detail page, in display order (SPEC §9). */
 export const MODEL_TABS = ["overview", "versions", "monitoring", "predictions", "policy"] as const;
+
+/**
+ * Dataset upload limits enforced by the API (backend `services/datasets.py`): accepted extensions
+ * (files without one are accepted too), `DRIFTWISE_MAX_UPLOAD_MB` (default 50) and `MAX_ROWS`. The
+ * upload dialog checks them before sending; the server stays the authority.
+ */
+export const UPLOAD_LIMITS = {
+  extensions: [".csv", ".txt"] as readonly string[],
+  accept: ".csv,.txt",
+  maxMb: 50,
+  maxRows: 1_000_000,
+} as const;

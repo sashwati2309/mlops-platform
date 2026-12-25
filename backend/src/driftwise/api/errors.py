@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -48,13 +48,15 @@ def error_response(
 
 
 async def _driftwise_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, DriftwiseError)
-    headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == 401 else None
-    return error_response(exc.status_code, exc.code, exc.message, exc.details, headers)
+    exc = cast(DriftwiseError, exc)  # registered for DriftwiseError only
+    headers = dict(exc.headers)
+    if exc.status_code == 401:
+        headers.setdefault("WWW-Authenticate", "Bearer")
+    return error_response(exc.status_code, exc.code, exc.message, exc.details, headers or None)
 
 
 async def _http_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, StarletteHTTPException)
+    exc = cast(StarletteHTTPException, exc)  # registered for HTTPException only
     if isinstance(exc.detail, dict) and "code" in exc.detail:
         detail: dict[str, Any] = exc.detail
         return error_response(
@@ -70,7 +72,7 @@ async def _http_error(_: Request, exc: Exception) -> JSONResponse:
 
 
 async def _validation_error(_: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, RequestValidationError)
+    exc = cast(RequestValidationError, exc)  # registered for RequestValidationError only
     errors = [
         {
             "loc": [str(part) for part in err.get("loc", ())],
@@ -97,14 +99,30 @@ async def _registry_not_found(_: Request, exc: Exception) -> JSONResponse:
     return error_response(404, "not_found", str(exc))
 
 
+async def _untrusted_model(request: Request, exc: Exception) -> JSONResponse:
+    logger.error(
+        "Refused to load a model artifact on %s %s: %s", request.method, request.url.path, exc
+    )
+    return error_response(
+        500,
+        "untrusted_model",
+        "The model artifact failed Driftwise's integrity checks; see the server log",
+    )
+
+
 async def _unhandled_error(request: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
     return error_response(500, "internal_error", "An unexpected error occurred")
 
 
 def install_error_handlers(app: FastAPI) -> None:
-    from driftwise.core.registry import RegistryNotFoundError, RegistryUnavailableError
+    from driftwise.core.registry import (
+        RegistryNotFoundError,
+        RegistryUnavailableError,
+        UntrustedModelError,
+    )
 
+    app.add_exception_handler(UntrustedModelError, _untrusted_model)
     app.add_exception_handler(RegistryUnavailableError, _registry_unavailable)
     app.add_exception_handler(RegistryNotFoundError, _registry_not_found)
     app.add_exception_handler(DriftwiseError, _driftwise_error)

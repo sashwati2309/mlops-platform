@@ -8,6 +8,7 @@
 import {
   keepPreviousData,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -262,6 +263,24 @@ export function usePolicy(name: string | undefined) {
   });
 }
 
+/**
+ * Policies of several models (fleet views derive the drift-check schedule and autopilot state
+ * from them). `data` is undefined until every policy has loaded.
+ */
+export function usePolicies(names: string[]) {
+  return useQueries({
+    queries: names.map((name) => ({
+      queryKey: qk.policy(name),
+      queryFn: () => api.getPolicy(name),
+      staleTime: MINUTE,
+    })),
+    combine: (results) => ({
+      data: results.every((r) => r.isSuccess) ? results.map((r) => r.data!) : undefined,
+      isError: results.some((r) => r.isError),
+    }),
+  });
+}
+
 export function useUpdatePolicy(name: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -386,6 +405,18 @@ export function useUploadDataset() {
   });
 }
 
+export function useDeleteDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.deleteDataset(id),
+    onSuccess: (_void, id) => {
+      qc.removeQueries({ queryKey: qk.dataset(id) });
+      void qc.invalidateQueries({ queryKey: ["datasets"] });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
+  });
+}
+
 export function useSetReference() {
   const qc = useQueryClient();
   return useMutation({
@@ -431,8 +462,9 @@ export function useUpdateUser() {
   });
 }
 
-export function useApiKeys() {
-  return useQuery({ queryKey: qk.apiKeys, queryFn: api.listApiKeys, staleTime: MINUTE });
+/** `enabled: false` for viewers, who can't list keys (the API would answer 403). */
+export function useApiKeys(enabled = true) {
+  return useQuery({ queryKey: qk.apiKeys, queryFn: api.listApiKeys, staleTime: MINUTE, enabled });
 }
 
 export function useCreateApiKey() {

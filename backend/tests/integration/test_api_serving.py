@@ -150,7 +150,9 @@ def test_overview(env: Env) -> None:
     body = env.client.get(f"{API}/overview", headers=env.auth.viewer).json()
     assert body["kpis"]["models"] >= 1
     assert body["kpis"]["predictions_24h"] >= 1
-    assert len(body["traffic"]) == 24
+    # the last 24 h start mid-hour, so they span 25 hourly buckets (24 when exactly on the hour)
+    assert len(body["traffic"]) in (24, 25)
+    assert sum(p["count"] for p in body["traffic"]) == body["kpis"]["predictions_24h"]
     assert any(m["name"] == env.model for m in body["models"])
     assert body["recent_events"]
     assert "class_counts" not in body["traffic"][0]
@@ -219,3 +221,41 @@ def test_serving_survives_registry_outage(env: Env, monkeypatch: pytest.MonkeyPa
     cold = predict(env, [SETOSA])
     assert cold.status_code == 503
     assert cold.json()["error"]["code"] == "registry_unavailable"
+
+
+def test_hanging_registry_does_not_block_serving(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A slow/hanging MLflow delays at most one request by MODEL_REFRESH_WAIT_SECONDS."""
+    import threading
+    import time
+
+    assert predict(env, [SETOSA]).status_code == 200  # warm the cache
+    release = threading.Event()
+    calls: list[float] = []
+    original = env.ctx.registry.get_alias
+
+    def hanging(*args: Any, **kwargs: Any) -> Any:
+        calls.append(time.monotonic())
+        release.wait(30)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(env.ctx.registry, "get_alias", hanging)
+    monkeypatch.setattr(env.ctx.settings, "model_cache_ttl_seconds", 0.0)
+    monkeypatch.setattr(env.ctx.settings, "model_refresh_wait_seconds", 0.3)
+    try:
+        started = time.monotonic()
+        first = predict(env, [SETOSA])
+        first_s = time.monotonic() - started
+        started = time.monotonic()
+        second = predict(env, [SETOSA])  # refresh still in flight: served at once
+        second_s = time.monotonic() - started
+        assert first.status_code == second.status_code == 200
+        assert first.json()["model_version"] == 1
+        assert first_s < 2.0
+        assert second_s < 1.0
+        assert len(calls) == 1  # no pile-up of lookups against the hanging registry
+    finally:
+        release.set()
+    deadline = time.monotonic() + 10
+    while env.ctx.serving.refresh_in_flight(env.model) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not env.ctx.serving.refresh_in_flight(env.model)

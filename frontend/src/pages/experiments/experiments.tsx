@@ -43,7 +43,7 @@ import {
   humanizeAlgorithm,
   metricLabel,
 } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { cn, evenTicks, niceScale } from "@/lib/utils";
 
 const METRICS = ["accuracy", "f1_macro", "roc_auc_ovr", "log_loss"];
 
@@ -61,6 +61,11 @@ function RunStatus({ status }: { status: string }) {
       {status.charAt(0) + status.slice(1).toLowerCase()}
     </Badge>
   );
+}
+
+/** MLflow experiments are namespaced `driftwise/<model>`; the prefix is noise in the UI. */
+function shortExperiment(name: string | null | undefined): string {
+  return (name ?? "").replace(/^driftwise\//, "");
 }
 
 export default function ExperimentsPage() {
@@ -90,16 +95,25 @@ export default function ExperimentsPage() {
       id: "name",
       header: "Run",
       sortValue: (r) => r.run_name ?? r.run_id,
+      className: "whitespace-nowrap",
       cell: (r) => (
-        <div className="min-w-0">
-          <Link
-            to={`/runs/${r.run_id}`}
-            className="font-medium hover:text-brand hover:underline"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {r.run_name ?? r.run_id.slice(0, 8)}
-          </Link>
-          <p className="font-mono text-[11px] text-muted-foreground">{r.run_id.slice(0, 12)}</p>
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span
+            aria-hidden
+            className="mt-1.5 size-2 shrink-0 rounded-[3px]"
+            style={{ background: expNames[r.experiment_id]?.color }}
+            title={r.experiment_name ?? undefined}
+          />
+          <div className="min-w-0">
+            <Link
+              to={`/runs/${r.run_id}`}
+              className="font-medium hover:text-brand hover:underline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {r.run_name ?? r.run_id.slice(0, 8)}
+            </Link>
+            <p className="font-mono text-[11px] text-muted-foreground">{r.run_id.slice(0, 12)}</p>
+          </div>
         </div>
       ),
     },
@@ -110,13 +124,11 @@ export default function ExperimentsPage() {
       cell: (r) => <RunStatus status={r.status} />,
     },
     {
-      id: "experiment",
-      header: "Experiment",
-      cell: (r) => (
-        <span className="font-mono text-xs text-muted-foreground">{r.experiment_name}</span>
-      ),
+      id: "algorithm",
+      header: "Algorithm",
+      className: "whitespace-nowrap",
+      cell: (r) => humanizeAlgorithm(r.params.algorithm),
     },
-    { id: "algorithm", header: "Algorithm", cell: (r) => humanizeAlgorithm(r.params.algorithm) },
     {
       id: "version",
       header: "Version",
@@ -146,12 +158,14 @@ export default function ExperimentsPage() {
       id: "duration",
       header: "Duration",
       align: "right",
+      className: "whitespace-nowrap",
       sortValue: (r) => r.duration_s,
       cell: (r) => formatDuration(r.duration_s),
     },
     {
       id: "started",
       header: "Started",
+      className: "whitespace-nowrap",
       sortValue: (r) => r.start_time,
       cell: (r) => <TimeAgo value={r.start_time} className="text-muted-foreground" />,
     },
@@ -160,6 +174,7 @@ export default function ExperimentsPage() {
   const scatter = (runs.data ?? [])
     .filter((r) => r.metrics[metric] !== undefined && r.start_time)
     .map((r) => ({ x: Date.parse(r.start_time!), y: r.metrics[metric]!, run: r }));
+  const yScale = niceScale(scatter.map((p) => p.y));
 
   return (
     <>
@@ -208,7 +223,12 @@ export default function ExperimentsPage() {
                     ) : (
                       <FlaskConical className="size-3.5 text-muted-foreground" aria-hidden />
                     )}
-                    <span className="truncate font-mono text-xs">{e.name}</span>
+                    <span
+                      className={cn("truncate text-xs", e.id !== "all" && "font-mono")}
+                      title={e.name}
+                    >
+                      {e.id === "all" ? e.name : shortExperiment(e.name)}
+                    </span>
                   </div>
                   <p className="tabular mt-2 text-lg font-semibold">
                     {e.n_runs}{" "}
@@ -250,24 +270,30 @@ export default function ExperimentsPage() {
             <>
               <ChartFrame height={240} label={`${metricLabel(metric)} by run start time`}>
                 <ResponsiveContainer>
-                  <ScatterChart margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                  <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                     <CartesianGrid {...gridProps} />
                     <XAxis
                       type="number"
                       dataKey="x"
                       domain={["dataMin", "dataMax"]}
                       scale="time"
+                      ticks={evenTicks(
+                        Math.min(...scatter.map((p) => p.x)),
+                        Math.max(...scatter.map((p) => p.x)),
+                        6,
+                      )}
+                      padding={{ left: 12, right: 12 }}
                       tickFormatter={(v: number) => formatDate(v, "MMM d")}
                       {...axisProps}
                     />
                     <YAxis
                       type="number"
                       dataKey="y"
-                      domain={["auto", "auto"]}
+                      {...yScale}
                       tickFormatter={(v: number) =>
                         metric.includes("loss") ? v.toFixed(2) : `${(v * 100).toFixed(0)}%`
                       }
-                      width={48}
+                      width={44}
                       {...axisProps}
                     />
                     <ZAxis range={[70, 70]} />
@@ -311,7 +337,10 @@ export default function ExperimentsPage() {
               </ChartFrame>
               <Legend
                 className="mt-3"
-                items={Object.values(expNames).map((e) => ({ label: e.name, color: e.color }))}
+                items={Object.values(expNames).map((e) => ({
+                  label: shortExperiment(e.name),
+                  color: e.color,
+                }))}
               />
             </>
           ) : (

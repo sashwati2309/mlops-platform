@@ -52,6 +52,15 @@ class UserUpdate(Schema):
     password: str | None = Field(default=None, min_length=8, max_length=256)
 
 
+class PasswordChange(Schema):
+    """Change your own password (``POST /auth/password``)."""
+
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(
+        min_length=8, max_length=256, description="At least 8 characters; must differ."
+    )
+
+
 class ApiKey(Schema):
     """An API key (the secret itself is never returned again after creation)."""
 

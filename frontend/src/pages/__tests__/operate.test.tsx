@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import type { FeatureDrift } from "@/lib/api/types";
 import { getDb } from "@/mocks/db";
-import { findHeading, renderApp } from "@/test/utils";
+import { FeatureDriftCard } from "@/pages/monitoring/report-detail";
+import { findHeading, renderApp, renderWithProviders } from "@/test/utils";
 
 describe("Jobs", () => {
   it("lists jobs with live status and filters by status", async () => {
@@ -15,7 +17,7 @@ describe("Jobs", () => {
 
   it("launches a simulate-traffic job from the dialog", async () => {
     const { user } = renderApp("/jobs?launch=simulate_traffic", { as: "editor" });
-    const dialog = await screen.findByRole("dialog", undefined, { timeout: 8000 });
+    const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("radio", { name: /Simulate traffic/ })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -31,7 +33,7 @@ describe("Jobs", () => {
 
   it("switches job types and submits a training job with hyper-parameters", async () => {
     const { user } = renderApp("/jobs?launch=train", { as: "admin" });
-    const dialog = await screen.findByRole("dialog", undefined, { timeout: 8000 });
+    const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("Trees")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("radio", { name: /^Drift check/ }));
     expect(await within(dialog).findByLabelText("Minimum samples")).toBeInTheDocument();
@@ -45,6 +47,7 @@ describe("Jobs", () => {
     renderApp(`/jobs/${retrain.id}`);
     await findHeading(/Retrain pipeline/);
     expect(await screen.findByText(/Promotion gate · Beat the champion/)).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Guardrail checks" })).toBeInTheDocument();
     const log = screen.getByRole("log");
     expect(within(log).getByText(/dataset drift: true/)).toBeInTheDocument();
     expect(screen.getByText("Parameters")).toBeInTheDocument();
@@ -76,6 +79,19 @@ describe("Monitoring", () => {
     const table = await screen.findByRole("table", { name: /Monitoring summary/ });
     expect(await within(table).findByText("Wine Cultivar Classifier")).toBeInTheDocument();
     expect(within(table).getByText("Warning")).toBeInTheDocument();
+    // The schedule comes from the policies (every story model checks every 6 hours).
+    expect(await screen.findByText("Scheduled checks every 6h")).toBeInTheDocument();
+  });
+
+  it("shows an em dash, not 0 / 0, for a model that was never checked", async () => {
+    const db = getDb();
+    db.createModel({ name: "fresh-model", display_name: "Fresh Model", dataset: "iris" }, "t");
+    renderApp("/monitoring");
+    const table = await screen.findByRole("table", { name: /Monitoring summary/ });
+    const row = (await within(table).findByText("Fresh Model")).closest("tr")!;
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[3]).toHaveTextContent("—");
+    expect(row).not.toHaveTextContent("0 / 0");
   });
 
   it("renders a drift report with per-feature cards and prediction drift", async () => {
@@ -87,6 +103,35 @@ describe("Monitoring", () => {
     expect(screen.getByText("Prediction drift")).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: /Drifted/ }));
     expect(screen.queryByText("sepal_width")).not.toBeInTheDocument();
+  });
+
+  it("renders categorical (prediction) drift from class proportions without class names", () => {
+    // The real backend sends class → proportion stats and histogram labels for the prediction;
+    // the card must not assume numeric stats (it used to crash before the model had loaded).
+    const f: FeatureDrift = {
+      feature: "prediction",
+      ks_statistic: 0.07,
+      p_value: 0.38,
+      psi: 0.024,
+      js_distance: 0.066,
+      drifted: false,
+      reference_stats: { setosa: 0.33, versicolor: 0.33, virginica: 0.34 },
+      current_stats: { setosa: 0.32, versicolor: 0.28, virginica: 0.4 },
+      histogram: {
+        bin_edges: [-0.5, 0.5, 1.5, 2.5],
+        labels: ["setosa", "versicolor", "virginica"],
+        reference: [0.33, 0.33, 0.34],
+        current: [0.32, 0.28, 0.4],
+      },
+    };
+    renderWithProviders(
+      <FeatureDriftCard
+        f={f}
+        thresholds={{ ks_pvalue: 0.01, psi: 0.25, psi_min_for_ks: 0.1, drift_share: 0.5 }}
+      />,
+    );
+    expect(screen.getByText("prediction")).toBeInTheDocument();
+    expect(screen.queryByText("Statistic")).not.toBeInTheDocument();
   });
 });
 
@@ -117,10 +162,32 @@ describe("Playground", () => {
     expect(await screen.findByText(/import os, requests/)).toBeInTheDocument();
   });
 
+  it("explains a refused model artifact (untrusted_model) in a toast", async () => {
+    localStorage.setItem(
+      "driftwise.mock.fail",
+      JSON.stringify({ "POST /models/iris-classifier/predict": "untrusted_model" }),
+    );
+    const { user } = renderApp("/playground?model=iris-classifier", { as: "editor" });
+    await findHeading("Playground");
+    await screen.findByRole("spinbutton", { name: /petal_length/ });
+    await user.click(screen.getByRole("button", { name: /Predict/ }));
+    expect(await screen.findByText("Prediction failed")).toBeInTheDocument();
+    expect(screen.getByText(/didn't pass Driftwise's integrity checks/)).toBeInTheDocument();
+  });
+
   it("explains why viewers cannot predict", async () => {
     renderApp("/playground", { as: "viewer" });
     await findHeading("Playground");
     const btn = await screen.findByRole("button", { name: /Predict/ });
     expect(btn).toHaveAttribute("aria-disabled", "true");
+    // Said inline too, not only in a hover tooltip.
+    expect(btn).toHaveAccessibleDescription(/sending predictions needs the Editor role/);
+  });
+
+  it("offers a way back from a job that doesn't exist", async () => {
+    renderApp("/jobs/99999");
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /All jobs/ })).toHaveAttribute("href", "/jobs");
+    expect(screen.queryByRole("button", { name: /Try again/ })).not.toBeInTheDocument();
   });
 });

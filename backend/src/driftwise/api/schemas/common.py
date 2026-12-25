@@ -41,10 +41,12 @@ def error_responses(*codes: int) -> dict[int | str, dict[str, Any]]:
     descriptions = {
         400: "Bad request",
         401: "Missing or invalid credentials",
-        403: "Authenticated but not allowed (role too low)",
+        403: "Authenticated but not allowed (role too low, or an API key on a session-only route)",
         404: "Resource not found",
         409: "Conflict with the current state",
+        413: "Request body too large",
         422: "Validation error",
+        429: "Too many attempts; see the Retry-After header",
         503: "A dependency (database or MLflow) is unavailable",
     }
     return {

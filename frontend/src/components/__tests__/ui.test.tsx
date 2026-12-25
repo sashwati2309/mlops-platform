@@ -260,6 +260,22 @@ describe("data display", () => {
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
+  it("draws a single drift check as a lone dot and nothing for no data", () => {
+    const { container } = render(
+      <>
+        <div data-testid="one">
+          <Sparkline data={[0.4]} />
+        </div>
+        <div data-testid="none">
+          <Sparkline data={[]} />
+        </div>
+      </>,
+    );
+    expect(container.querySelector('[data-testid="one"] [data-slot="spark-dot"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="one"] svg')).toBeNull();
+    expect(container.querySelector('[data-testid="none"] [data-slot="spark-dot"]')).toBeNull();
+  });
+
   it("charts render with accessible labels", async () => {
     render(
       <>
@@ -306,5 +322,21 @@ describe("data display", () => {
     const cells = screen.getByRole("figure", { name: "hm" }).querySelectorAll("button");
     await userEvent.hover(cells[1]!);
     expect(screen.getByText("0.5")).toBeInTheDocument();
+  });
+});
+
+describe("ErrorState back links", () => {
+  it("maps detail pages to their parent list", async () => {
+    const { backLinkFor } = await import("@/components/common/states");
+    expect(backLinkFor("/models/iris")).toEqual({ to: "/models", label: "Back to models" });
+    expect(backLinkFor("/models/iris/policy")).toEqual({ to: "/models", label: "Back to models" });
+    expect(backLinkFor("/models/iris/versions/9")?.to).toBe("/models/iris/versions");
+    expect(backLinkFor("/models/iris/compare")?.label).toBe("Back to model");
+    expect(backLinkFor("/jobs/4")?.label).toBe("All jobs");
+    expect(backLinkFor("/monitoring/reports/2")?.to).toBe("/monitoring");
+    expect(backLinkFor("/datasets/3")?.to).toBe("/datasets");
+    expect(backLinkFor("/runs/abc")?.to).toBe("/experiments");
+    expect(backLinkFor("/jobs")).toBeNull();
+    expect(backLinkFor("/settings/users")).toBeNull();
   });
 });

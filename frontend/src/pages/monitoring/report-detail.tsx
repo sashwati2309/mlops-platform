@@ -13,8 +13,9 @@ import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useDriftReport, useModel } from "@/lib/api/hooks";
-import type { DriftThresholds, FeatureDrift } from "@/lib/api/types";
-import { formatDate, formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import type { DriftStats, DriftThresholds, FeatureDrift } from "@/lib/api/types";
+import { isNumericStats } from "@/lib/domain";
+import { formatNumber, formatPercent, formatWindow } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 function fmt(v: number): string {
@@ -61,7 +62,12 @@ export function FeatureDriftCard({
 }) {
   const psiAlert = f.psi >= thresholds.psi;
   const ksAlert = f.p_value < thresholds.ks_pvalue && f.psi >= thresholds.psi_min_for_ks;
-  const statRows: [string, keyof FeatureDrift["reference_stats"]][] = [
+  const ref = f.reference_stats;
+  const cur = f.current_stats;
+  // The backend sends class labels for categorical distributions; fall back to the caller's.
+  const cats = f.histogram.labels ?? categories;
+  const numeric = isNumericStats(ref) && isNumericStats(cur) ? { ref, cur } : null;
+  const statRows: [string, keyof DriftStats][] = [
     ["Mean", "mean"],
     ["Std", "std"],
     ["Median", "p50"],
@@ -111,10 +117,10 @@ export function FeatureDriftCard({
           reference={f.histogram.reference}
           current={f.histogram.current}
           height={140}
-          categories={categories}
+          categories={cats}
         />
       </div>
-      {!categories && (
+      {numeric && !cats && (
         <table className="mx-4 mt-2 mb-4 text-xs">
           <thead>
             <tr className="text-muted-foreground">
@@ -135,15 +141,15 @@ export function FeatureDriftCard({
                 <td className="py-1 text-muted-foreground">{label}</td>
                 <td className="py-1 text-right">
                   {key === "p25"
-                    ? `${fmt(f.reference_stats.p25)} – ${fmt(f.reference_stats.p75)}`
-                    : fmt(f.reference_stats[key])}
+                    ? `${fmt(numeric.ref.p25)} – ${fmt(numeric.ref.p75)}`
+                    : fmt(numeric.ref[key])}
                 </td>
                 <td
                   className={cn("py-1 text-right", f.drifted && key === "mean" && "font-semibold")}
                 >
                   {key === "p25"
-                    ? `${fmt(f.current_stats.p25)} – ${fmt(f.current_stats.p75)}`
-                    : fmt(f.current_stats[key])}
+                    ? `${fmt(numeric.cur.p25)} – ${fmt(numeric.cur.p75)}`
+                    : fmt(numeric.cur[key])}
                 </td>
               </tr>
             ))}
@@ -180,7 +186,7 @@ export default function ReportDetailPage() {
           </Link>
         }
         title={`Drift report #${r.id}`}
-        description={`Production window ${formatDateTime(r.window_start)} → ${formatDate(r.window_end, "HH:mm")} compared with the reference dataset${r.model_version ? ` · champion v${r.model_version}` : ""}.`}
+        description={`Production window ${formatWindow(r.window_start, r.window_end, true)} compared with the reference dataset${r.model_version ? ` · champion v${r.model_version}` : ""}.`}
         actions={
           <Button variant="secondary" size="sm" asChild>
             <Link to={`/models/${r.model_name}/monitoring`}>

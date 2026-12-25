@@ -99,12 +99,21 @@ SCHEMA_ARTIFACT = "schema.json"
 DATASET_ARTIFACT = "dataset.json"
 MODEL_ARTIFACT_NAME = "model"
 
-#: skops types that a Driftwise-trained tree model contains. The model is created in
-#: this process, so these are trusted by construction (see ``docs/ml-core.md``).
+#: skops types that a Driftwise-trained tree model contains, beyond skops' built-in safe list.
+#: This list is Driftwise's, not the artifact's: :meth:`RegistryClient.load_model` ignores the
+#: allow-list stored in a model's ``MLmodel`` file, because whoever can write to MLflow or its
+#: artifact store could otherwise whitelist arbitrary callables (see ``docs/ml-core.md``).
 SKOPS_TRUSTED_TYPES = ["sklearn.tree._tree.Tree"]
+SKOPS_FORMAT = "skops"
 
 _SERVER_SCHEMES = frozenset({"http", "https", "databricks", "databricks-uc"})
 _FLUENT_LOCK = threading.RLock()
+#: One re-entrant lock per (registry, model): promote/rollback/reject are read-modify-write
+#: sequences over several MLflow calls, so concurrent callers in one process (API threads, the
+#: in-process worker) must not interleave them. Other processes cannot corrupt the outcome
+#: either: a version's status is derived from the ``champion`` alias (see ``_to_version_info``).
+_MODEL_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+_MODEL_LOCKS_GUARD = threading.Lock()
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -121,6 +130,47 @@ class RegistryNotFoundError(RegistryError):
 
 class RegistryUnavailableError(RegistryError):
     """MLflow cannot be reached (server down, network error, database unavailable)."""
+
+
+class UntrustedModelError(RegistryError):
+    """A model artifact is not a plain skops-serialized scikit-learn model Driftwise trusts."""
+
+
+def load_trusted_sklearn_model(model_dir: Path) -> Any:
+    """Deserialize a downloaded MLflow sklearn model without executing artifact-supplied code.
+
+    Unlike ``mlflow.sklearn.load_model`` this refuses pickle/cloudpickle artifacts and bundled
+    ``code_paths``, and loads skops files with :data:`SKOPS_TRUSTED_TYPES` instead of the
+    allow-list stored in the artifact. Raises :class:`UntrustedModelError`.
+    """
+    import skops.io
+    from mlflow.models import Model
+    from skops.io.exceptions import UntrustedTypesFoundException
+
+    try:
+        flavor = Model.load(str(model_dir)).flavors.get("sklearn")
+    except Exception as exc:  # malformed or missing MLmodel file
+        raise UntrustedModelError(f"Not an MLflow model directory: {exc}") from exc
+    if not isinstance(flavor, dict):
+        raise UntrustedModelError("The model has no scikit-learn flavor")
+    serialization = flavor.get("serialization_format", "pickle")
+    if serialization != SKOPS_FORMAT:
+        raise UntrustedModelError(
+            f"Refusing to load a model serialized as '{serialization}': only skops artifacts "
+            "are loaded, because pickle can execute arbitrary code"
+        )
+    if flavor.get("code"):
+        raise UntrustedModelError("Refusing to load a model that bundles Python code")
+    root = model_dir.resolve()
+    artifact = (root / str(flavor.get("pickled_model", ""))).resolve()
+    if not artifact.is_file() or not artifact.is_relative_to(root):
+        raise UntrustedModelError("The model file is missing or outside the model directory")
+    try:
+        return skops.io.load(artifact, trusted=list(SKOPS_TRUSTED_TYPES))
+    except UntrustedTypesFoundException as exc:
+        raise UntrustedModelError(
+            f"The model contains types Driftwise does not trust: {exc}"
+        ) from exc
 
 
 def _is_connection_error(exc: BaseException) -> bool:
@@ -164,6 +214,21 @@ def _wrap_errors(action: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
 
 
 # ------------------------------------------------------------------------ dataclasses
+def _derived_status(tags: Mapping[str, str], aliases: Sequence[str]) -> str:
+    """A version's status, with the ``champion`` alias as the single source of truth.
+
+    The alias moves atomically in MLflow; the status tag is written in a separate call. Whoever
+    holds the alias is the champion, and a version still *tagged* champion without the alias (a
+    promotion raced by another process, or a hand edit in the MLflow UI) reads as archived.
+    """
+    status = tags.get(TAG_STATUS, STATUS_CANDIDATE)
+    if CHAMPION in aliases:
+        return STATUS_CHAMPION
+    if status == STATUS_CHAMPION:
+        return STATUS_ARCHIVED
+    return status
+
+
 def _ms_to_datetime(ms: int | None) -> datetime | None:
     return None if ms is None else datetime.fromtimestamp(ms / 1000.0, tz=UTC)
 
@@ -335,6 +400,16 @@ class RegistryClient:
     def __repr__(self) -> str:
         return f"RegistryClient(tracking_uri={self.tracking_uri!r})"
 
+    def model_lock(self, name: str) -> threading.RLock:
+        """The process-wide re-entrant lock that serialises alias changes of model ``name``.
+
+        Held by :meth:`promote`, :meth:`rollback` and :meth:`reject`; callers that read the
+        current champion before promoting (to emit an event, say) hold it around both steps.
+        """
+        key = (self.registry_uri, name)
+        with _MODEL_LOCKS_GUARD:
+            return _MODEL_LOCKS.setdefault(key, threading.RLock())
+
     # ------------------------------------------------------------------ internals
     def _prepare_local_store(self) -> None:
         for uri in {self.tracking_uri, self.registry_uri}:
@@ -395,12 +470,13 @@ class RegistryClient:
         cache = cache or _Cache()
         run = self._get_run_cached(mv.run_id, cache)
         tags = {str(k): str(v) for k, v in (mv.tags or {}).items()}
+        alias_list = sorted(aliases if aliases is not None else list(mv.aliases or []))
         return ModelVersionInfo(
             name=str(mv.name),
             version=int(mv.version),
             run_id=mv.run_id or None,
-            aliases=sorted(aliases if aliases is not None else list(mv.aliases or [])),
-            status=tags.get(TAG_STATUS, STATUS_CANDIDATE),
+            aliases=alias_list,
+            status=_derived_status(tags, alias_list),
             tags=tags,
             metrics=dict(run.data.metrics) if run is not None else {},
             params=dict(run.data.params) if run is not None else {},
@@ -449,8 +525,9 @@ class RegistryClient:
         start = time.perf_counter()
         if self.is_remote and urlparse(self.tracking_uri).scheme in {"http", "https"}:
             url = self.tracking_uri.rstrip("/") + "/health"
-            request = urllib.request.Request(url, method="GET")  # noqa: S310 - http(s) only
-            with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310
+            # The scheme was checked just above (http/https only), so no file:// or custom schemes.
+            request = urllib.request.Request(url, method="GET")  # noqa: S310  # nosec B310
+            with urllib.request.urlopen(request, timeout=5) as response:  # noqa: S310  # nosec B310
                 if response.status != 200:  # pragma: no cover - server-side failure
                     raise RegistryUnavailableError(
                         f"MLflow health check returned {response.status}"
@@ -565,6 +642,8 @@ class RegistryClient:
             kwargs["name"] = MODEL_ARTIFACT_NAME
         else:  # pragma: no cover - MLflow < 3
             kwargs["artifact_path"] = MODEL_ARTIFACT_NAME
+        if _supports(log_model, "serialization_format"):
+            kwargs["serialization_format"] = SKOPS_FORMAT  # never pickle (see load_model)
         if _supports(log_model, "skops_trusted_types"):
             kwargs["skops_trusted_types"] = SKOPS_TRUSTED_TYPES
         return kwargs
@@ -628,6 +707,12 @@ class RegistryClient:
         alias; ``challenger`` is cleared if it pointed at ``version``. Promoting the
         current champion again changes nothing (idempotent).
         """
+        with self.model_lock(name):
+            return self._promote_locked(name, version, actor=actor, reason=reason)
+
+    def _promote_locked(
+        self, name: str, version: int, *, actor: str, reason: str
+    ) -> ModelVersionInfo:
         target = self.client.get_model_version(name, str(version))  # raises if missing
         current = self._alias_version(name, CHAMPION)
         if current == int(version):
@@ -662,32 +747,39 @@ class RegistryClient:
     def rollback(
         self, name: str, *, actor: str, reason: str = "rollback", version: int | None = None
     ) -> ModelVersionInfo:
-        """Promote ``version`` (default: the version holding the ``previous`` alias)."""
-        if version is None:
-            version = self._alias_version(name, PREVIOUS)
+        """Promote ``version`` (default: the version holding the ``previous`` alias).
+
+        ``previous`` always names the champion that was replaced last, so two rollbacks in a row
+        swap the two versions back and forth rather than walking further back in history.
+        """
+        with self.model_lock(name):
             if version is None:
-                raise RegistryError(f"{name} has no 'previous' version to roll back to")
-        return self.promote(name, version, actor=actor, reason=reason)
+                version = self._alias_version(name, PREVIOUS)
+                if version is None:
+                    raise RegistryError(f"{name} has no 'previous' version to roll back to")
+            return self.promote(name, version, actor=actor, reason=reason)
 
     @_wrap_errors("reject model version")
     def reject(self, name: str, version: int, *, reason: str) -> ModelVersionInfo:
         """Mark a candidate ``rejected`` and clear ``challenger`` if it points at it."""
-        self.client.get_model_version(name, str(version))  # raises if missing
-        if self._alias_version(name, CHAMPION) == int(version):
-            raise RegistryError(
-                f"{name} v{version} is the champion; promote another version before rejecting it"
+        with self.model_lock(name):
+            self.client.get_model_version(name, str(version))  # raises if missing
+            if self._alias_version(name, CHAMPION) == int(version):
+                raise RegistryError(
+                    f"{name} v{version} is the champion; promote another version before "
+                    "rejecting it"
+                )
+            self._set_version_tags(
+                name,
+                version,
+                {
+                    TAG_STATUS: STATUS_REJECTED,
+                    TAG_REASON: reason,
+                    TAG_REJECTED_AT: datetime.now(tz=UTC).isoformat(),
+                },
             )
-        self._set_version_tags(
-            name,
-            version,
-            {
-                TAG_STATUS: STATUS_REJECTED,
-                TAG_REASON: reason,
-                TAG_REJECTED_AT: datetime.now(tz=UTC).isoformat(),
-            },
-        )
-        self._clear_alias_if(name, CHALLENGER, int(version))
-        return self.get_version(name, version)
+            self._clear_alias_if(name, CHALLENGER, int(version))
+            return self.get_version(name, version)
 
     def _clear_alias_if(self, name: str, alias: str, version: int) -> None:
         if self._alias_version(name, alias) == version:
@@ -697,12 +789,16 @@ class RegistryClient:
     def load_model(self, name: str, ref: str | int = CHAMPION) -> Any:
         """Load a version as a scikit-learn model (supports ``predict_proba``).
 
-        ``ref`` is a version number (``3`` or ``"3"``) or an alias (``"champion"``).
+        ``ref`` is a version number (``3`` or ``"3"``) or an alias (``"champion"``). Only skops
+        artifacts are deserialized, with Driftwise's own allow-list
+        (:func:`load_trusted_sklearn_model`); anything else raises :class:`UntrustedModelError`.
         """
         ref_text = str(ref)
         uri = f"models:/{name}/{ref_text}" if ref_text.isdigit() else f"models:/{name}@{ref_text}"
-        with self._fluent():
-            return mlflow.sklearn.load_model(uri)
+        with tempfile.TemporaryDirectory(prefix="driftwise-model-") as tmp:
+            with self._fluent():
+                local = mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=tmp)
+            return load_trusted_sklearn_model(Path(local))
 
     @_wrap_errors("get version artifacts")
     def get_version_artifacts(self, name: str, version: int) -> dict[str, Any]:

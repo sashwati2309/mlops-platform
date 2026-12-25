@@ -11,10 +11,37 @@ import {
 } from "recharts";
 import type { TrafficPoint } from "@/lib/api/types";
 import { formatCompact, formatDate, formatMs, formatNumber } from "@/lib/format";
-import { axisProps, ChartFrame, gridProps, makeTooltip } from "./chart-kit";
+import { axisProps, ChartFrame, gridProps, Legend, makeTooltip, TooltipCard } from "./chart-kit";
 
 const tick = (ts: string) => formatDate(ts, "HH:mm");
 const title = (ts: unknown) => formatDate(String(ts), "EEE MMM d · HH:mm");
+
+/** Latency tooltip: an hour without requests has no latency — say so instead of "0 ms". */
+export function LatencyTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: readonly { payload?: unknown }[];
+  label?: unknown;
+}) {
+  const point = payload?.[0]?.payload as TrafficPoint | undefined;
+  if (!active || !point) return null;
+  return (
+    <TooltipCard
+      title={title(label)}
+      rows={
+        point.count === 0 || point.p95_latency_ms === null
+          ? [{ label: "No traffic", value: "—" }]
+          : [
+              { label: "p95", value: formatMs(point.p95_latency_ms), color: "var(--chart-2)" },
+              { label: "Average", value: formatMs(point.avg_latency_ms), color: "var(--chart-3)" },
+            ]
+      }
+    />
+  );
+}
 
 /**
  * Requests and p95 latency as two vertically stacked charts with a shared x-axis and synced
@@ -38,7 +65,7 @@ export function TrafficCharts({
             <AreaChart
               data={data}
               syncId={syncId}
-              margin={{ top: 4, right: 4, left: -12, bottom: 0 }}
+              margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
             >
               <defs>
                 <linearGradient id={`req-fill-${syncId}`} x1="0" x2="0" y1="0" y2="1">
@@ -54,7 +81,7 @@ export function TrafficCharts({
                 content={makeTooltip({
                   title,
                   names: { count: "Requests" },
-                  format: (v) => formatNumber(v),
+                  format: (v) => (v === 0 ? "0 · no traffic" : formatNumber(v)),
                 })}
               />
               <Area
@@ -71,24 +98,28 @@ export function TrafficCharts({
         </ChartFrame>
       </div>
       <div>
-        <p className="mb-2 text-xs font-medium text-muted-foreground">Latency (ms)</p>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-muted-foreground">Latency (ms)</p>
+          <Legend
+            items={[
+              { label: "p95", color: "var(--chart-2)" },
+              { label: "Average", color: "var(--chart-3)", dashed: true },
+            ]}
+          />
+        </div>
         <ChartFrame height={Math.round(height * 0.6)} label="Average and p95 latency">
           <ResponsiveContainer>
             <LineChart
               data={data}
               syncId={syncId}
-              margin={{ top: 4, right: 4, left: -12, bottom: 0 }}
+              margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
             >
               <CartesianGrid {...gridProps} />
               <XAxis dataKey="ts" tickFormatter={tick} minTickGap={40} {...axisProps} />
               <YAxis width={44} tickFormatter={(v: number) => `${v}`} {...axisProps} />
               <Tooltip
                 cursor={{ stroke: "var(--border-strong)", strokeWidth: 1 }}
-                content={makeTooltip({
-                  title,
-                  names: { p95_latency_ms: "p95", avg_latency_ms: "Average" },
-                  format: (v) => formatMs(v),
-                })}
+                content={LatencyTooltip}
               />
               <Line
                 type="monotone"
@@ -96,6 +127,7 @@ export function TrafficCharts({
                 stroke="var(--chart-2)"
                 strokeWidth={2}
                 dot={false}
+                connectNulls={false}
                 activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
                 isAnimationActive={false}
               />
@@ -106,6 +138,7 @@ export function TrafficCharts({
                 strokeWidth={2}
                 strokeDasharray="4 3"
                 dot={false}
+                connectNulls={false}
                 activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--card)" }}
                 isAnimationActive={false}
               />

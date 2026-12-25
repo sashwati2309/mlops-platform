@@ -1,13 +1,131 @@
+import { zodResolver } from "@hookform/resolvers/zod";
 import { ShieldCheck } from "lucide-react";
+import { useForm, useWatch } from "react-hook-form";
+import { toast } from "sonner";
+import { z } from "zod";
+import { PasswordStrengthMeter } from "@/components/common/password-strength";
 import { TimeAgo } from "@/components/common/time-ago";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Field } from "@/components/ui/label";
+import { ApiError } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/errors";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
 import { ROLE_DESCRIPTIONS, ROLE_LABELS } from "@/lib/permissions";
 import type { Role } from "@/lib/api/types";
+import { MIN_PASSWORD_LENGTH } from "@/lib/password";
 import { cn } from "@/lib/utils";
+
+const passwordSchema = z
+  .object({
+    current: z.string().min(1, "Enter your current password"),
+    next: z.string().min(MIN_PASSWORD_LENGTH, `At least ${MIN_PASSWORD_LENGTH} characters`),
+    confirm: z.string(),
+  })
+  .refine((v) => v.next !== v.current, {
+    path: ["next"],
+    message: "Choose a password you aren't using now",
+  })
+  .refine((v) => v.confirm === v.next, { path: ["confirm"], message: "Passwords don't match" });
+type PasswordValues = z.infer<typeof passwordSchema>;
+
+function ChangePasswordCard() {
+  const { changePassword, user } = useAuth();
+  const form = useForm<PasswordValues>({
+    resolver: zodResolver(passwordSchema),
+    defaultValues: { current: "", next: "", confirm: "" },
+  });
+  const { errors, isSubmitting } = form.formState;
+  const next = useWatch({ control: form.control, name: "next" });
+
+  const submit = form.handleSubmit(async (values) => {
+    try {
+      await changePassword(values.current, values.next);
+      form.reset();
+      toast.success("Password changed", {
+        description: "You stay signed in here; other sessions were signed out.",
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "invalid_password")
+        form.setError("current", { message: "That isn't your current password" });
+      else form.setError("root", { message: errorMessage(err) });
+    }
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <div>
+          <CardTitle>Change password</CardTitle>
+          <CardDescription>
+            Changing it signs you out everywhere else; this session continues with a fresh token.
+          </CardDescription>
+        </div>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit} noValidate className="grid max-w-md gap-4">
+          {errors.root && (
+            <p
+              role="alert"
+              className="rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]"
+            >
+              {errors.root.message}
+            </p>
+          )}
+          {/* Lets password managers pair the new password with this account. */}
+          <input
+            type="email"
+            name="username"
+            autoComplete="username"
+            value={user?.email ?? ""}
+            readOnly
+            hidden
+          />
+          <Field label="Current password" htmlFor="pw-current" error={errors.current?.message}>
+            <Input
+              id="pw-current"
+              type="password"
+              autoComplete="current-password"
+              aria-invalid={!!errors.current}
+              aria-describedby={errors.current ? "pw-current-error" : undefined}
+              {...form.register("current")}
+            />
+          </Field>
+          <Field label="New password" htmlFor="pw-new" error={errors.next?.message}>
+            <Input
+              id="pw-new"
+              type="password"
+              autoComplete="new-password"
+              aria-invalid={!!errors.next}
+              aria-describedby={errors.next ? "pw-new-error" : "pw-new-strength"}
+              {...form.register("next")}
+            />
+          </Field>
+          {!errors.next && <PasswordStrengthMeter id="pw-new-strength" password={next} />}
+          <Field label="Confirm new password" htmlFor="pw-confirm" error={errors.confirm?.message}>
+            <Input
+              id="pw-confirm"
+              type="password"
+              autoComplete="new-password"
+              aria-invalid={!!errors.confirm}
+              aria-describedby={errors.confirm ? "pw-confirm-error" : undefined}
+              {...form.register("confirm")}
+            />
+          </Field>
+          <div>
+            <Button type="submit" variant="primary" size="sm" loading={isSubmitting}>
+              Change password
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function ProfileSettings() {
   const { user } = useAuth();
@@ -59,6 +177,7 @@ export default function ProfileSettings() {
           ))}
         </CardContent>
       </Card>
+      <ChangePasswordCard />
     </div>
   );
 }

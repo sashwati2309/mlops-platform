@@ -31,9 +31,48 @@ describe("Models list", () => {
     await user.type(within(dialog).getByLabelText("Display name"), "Fraud Scoring");
     expect(within(dialog).getByLabelText("Name")).toHaveValue("fraud-scoring");
     await user.click(within(dialog).getByRole("button", { name: "Create model" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/models/fraud-scoring"));
+    // The model page is a lazy route module: wait for it to render, not just for the URL.
+    expect(await findHeading("Fraud Scoring")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/models/fraud-scoring");
     expect(getDb().jobs.some((j) => j.model_name === "fraud-scoring" && j.type === "train")).toBe(
       true,
+    );
+  });
+
+  it("creates a model from an uploaded CSV and warns about ignored columns", async () => {
+    const db = getDb();
+    const rows = Array.from({ length: 12 }, (_, i) =>
+      [i, i % 2 ? 9 + i / 10 : 1 + i / 10, i % 3 ? "red" : "blue", i % 2 ? "big" : "small"].join(
+        ",",
+      ),
+    );
+    const ds = db.uploadDataset({
+      name: "things",
+      model_name: null,
+      kind: "upload",
+      csv: ["size,weight,color,label", ...rows].join("\n"),
+      createdBy: "t",
+    });
+    const { user } = renderApp("/models?create=1", { as: "editor" });
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Display name"), "Things");
+    await user.click(within(dialog).getByRole("combobox", { name: "Dataset" }));
+    await user.click(await screen.findByRole("option", { name: "things" }));
+    // Target defaults to the last column, like the API.
+    expect(within(dialog).getByRole("combobox", { name: "Target column" })).toHaveTextContent(
+      "label",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Create model" }));
+    expect(await findHeading("Things")).toBeInTheDocument();
+    expect(await screen.findByText("1 column ignored")).toBeInTheDocument();
+    expect(
+      screen.getByText(/color — Driftwise trains on numeric features only/),
+    ).toBeInTheDocument();
+    expect(db.model("things")!.def.features.map((f) => f.name)).toEqual(["size", "weight"]);
+    // The header links to the current reference dataset.
+    expect(screen.getByRole("link", { name: "things" })).toHaveAttribute(
+      "href",
+      `/datasets/${ds.id}`,
     );
   });
 
@@ -53,6 +92,10 @@ describe("Model detail", () => {
     const { user } = renderApp("/models/breast-cancer-screening", { as: "editor" });
     expect(await findHeading("Breast Cancer Screening")).toBeInTheDocument();
     expect(await screen.findByText("Challenger v4 is waiting for review")).toBeInTheDocument();
+    expect(screen.getByText("drift checks every 6h")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "breast_cancer-reference" }),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Review & promote/ }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Promote v4 to champion/)).toBeInTheDocument();
@@ -116,15 +159,63 @@ describe("Model detail", () => {
     expect(getDb().events.at(-1)!.type).toBe("policy.updated");
   });
 
+  it("edits the guardrails of the promotion gate", async () => {
+    const { user } = renderApp("/models/iris-classifier/policy", { as: "editor" });
+    expect(await screen.findByText("Guardrail metrics")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Log loss" })).toBeChecked();
+    // The primary metric can't also be a guardrail.
+    expect(screen.queryByRole("checkbox", { name: "Accuracy" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "F1 (macro)" }));
+    await user.click(screen.getByRole("checkbox", { name: "ROC AUC" }));
+    await user.click(screen.getByRole("button", { name: /Save policy/ }));
+    await waitFor(() =>
+      expect(getDb().model("iris-classifier")!.policy.guardrail_metrics).toEqual([
+        "f1_macro",
+        "log_loss",
+      ]),
+    );
+    expect(getDb().events.at(-1)!.message).toBe("Changed: guardrail_metrics.");
+  });
+
+  it("hides guardrail settings when the API has none", async () => {
+    const m = getDb().model("iris-classifier")!;
+    delete m.policy.guardrail_metrics;
+    delete m.policy.guardrail_tolerance;
+    renderApp("/models/iris-classifier/policy", { as: "editor" });
+    await screen.findByText("Monitoring schedule");
+    expect(screen.queryByText("Guardrail metrics")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("A candidate must beat the champion by this margin"),
+    ).toBeInTheDocument();
+  });
+
   it("makes the policy read-only for viewers", async () => {
     renderApp("/models/iris-classifier/policy", { as: "viewer" });
     expect(await screen.findByText(/read-only access/)).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Retrain on drift" })).toBeDisabled();
   });
 
-  it("shows a not-found state for unknown models", async () => {
+  it("shows a not-found state for unknown models with a way back", async () => {
     renderApp("/models/nope");
     expect(await screen.findByText(/Model 'nope' not found/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Back to models/ })).toHaveAttribute("href", "/models");
+  });
+
+  it("leads from an unknown version back to the versions", async () => {
+    renderApp("/models/iris-classifier/versions/99");
+    expect(await screen.findByRole("link", { name: /Back to versions/ })).toHaveAttribute(
+      "href",
+      "/models/iris-classifier/versions",
+    );
+  });
+
+  it("leads from an unknown tab back to the model", async () => {
+    renderApp("/models/iris-classifier/bogus");
+    expect(await screen.findByText("Page not found")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Back to model/ })).toHaveAttribute(
+      "href",
+      "/models/iris-classifier",
+    );
   });
 });
 
@@ -135,8 +226,35 @@ describe("Versions", () => {
     expect(screen.getByRole("table", { name: /Confusion matrix/ })).toBeInTheDocument();
     expect(screen.getByText("Feature importance")).toBeInTheDocument();
     expect(screen.getByText("Lineage")).toBeInTheDocument();
+    // The gate's verdict comes from the retrain job; the auto-promotion adds no separate reason.
+    expect(await screen.findByText("Promotion gate · Beat the champion")).toBeInTheDocument();
     expect(screen.getByText(/beats champion 0.887/)).toBeInTheDocument();
+    expect(screen.getByText("re-scored on this candidate's hold-out")).toBeInTheDocument();
+    expect(screen.getByText(/after passing the gate\./)).toBeInTheDocument();
+    expect(screen.queryByText(/Reason given/)).not.toBeInTheDocument();
     expect(await screen.findByText("Promotion trail")).toBeInTheDocument();
+  });
+
+  it("shows a failed guardrail on a rejected version", async () => {
+    renderApp("/models/iris-classifier/versions/5");
+    await findHeading("Version 5");
+    expect(await screen.findByText("Promotion gate · Failed a guardrail")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Guardrail checks" });
+    const logLoss = within(table).getByRole("row", { name: /Log loss/ });
+    expect(within(logLoss).getByText("Failed")).toBeInTheDocument();
+    expect(within(logLoss).getByText("≤ 0.050 higher")).toBeInTheDocument();
+    expect(within(table).getByRole("row", { name: /ROC AUC/ })).toHaveTextContent("Passed");
+    expect(screen.getAllByText("Rejected").length).toBeGreaterThanOrEqual(2); // badge + outcome
+  });
+
+  it("keeps the gate's decision apart from a manual promotion reason", async () => {
+    renderApp("/models/breast-cancer-screening/versions/2");
+    await findHeading("Version 2");
+    expect(await screen.findByText(/^Promotion gate · /)).toBeInTheDocument();
+    expect(screen.getByText("Reason given:")).toBeInTheDocument();
+    expect(
+      screen.getByText("Higher recall on malignant cases in validation review."),
+    ).toBeInTheDocument();
   });
 
   it("compares versions with deltas and parameter diffs", async () => {

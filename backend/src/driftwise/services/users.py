@@ -13,6 +13,7 @@ from driftwise.db.base import utcnow
 from driftwise.db.models import ROLES, ApiKey, User
 from driftwise.errors import (
     AuthenticationError,
+    BadRequestError,
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
@@ -141,8 +142,54 @@ def update_user(
     if is_active is not None:
         user.is_active = is_active
     if password is not None:
-        _check_password(password)
-        user.hashed_password = security.hash_password(password)
+        _set_password(session, user, password, actor=actor.email, reason="reset by an admin")
+    session.commit()
+    return user
+
+
+def _set_password(session: Session, user: User, password: str, *, actor: str, reason: str) -> None:
+    """Store a new password hash, revoke existing sessions and record ``user.password_changed``."""
+    _check_password(password)
+    user.hashed_password = security.hash_password(password)
+    # Tokens issued before this instant answer 401 token_revoked (see deps.get_principal).
+    user.password_changed_at = utcnow()
+    events.emit(
+        session,
+        "user.password_changed",
+        f"Password changed for {user.email}",
+        message=f"{reason.capitalize()}; existing sessions were signed out",
+        severity="info",
+        payload={"user_id": user.id, "reason": reason},
+        actor=actor,
+        commit=False,
+    )
+
+
+def change_own_password(
+    session: Session, user: User, *, current_password: str, new_password: str
+) -> User:
+    """Self-service password change: checks the current password first.
+
+    Raises ``BadRequestError`` (``invalid_password``) for a wrong current password and
+    ``ValidationFailedError`` (``password_unchanged`` / ``weak_password``) for an unusable new one.
+    """
+    if not security.verify_password(current_password, user.hashed_password):
+        raise BadRequestError("The current password is wrong", code="invalid_password")
+    if new_password == current_password:
+        raise ValidationFailedError(
+            "The new password must differ from the current one", code="password_unchanged"
+        )
+    _set_password(session, user, new_password, actor=user.email, reason="changed by the user")
+    session.commit()
+    return user
+
+
+def reset_password(session: Session, email: str, password: str, *, actor: str = "cli") -> User:
+    """Operator reset (``driftwise reset-password``): no current password needed."""
+    user = get_user_by_email(session, email)
+    if user is None:
+        raise NotFoundError(f"No user with email {normalize_email(email)}")
+    _set_password(session, user, password, actor=actor, reason=f"reset via {actor}")
     session.commit()
     return user
 
@@ -163,7 +210,10 @@ def authenticate(session: Session, email: str, password: str) -> User:
     Wrong email and wrong password produce the same error so accounts cannot be enumerated.
     """
     user = get_user_by_email(session, email)
-    if user is None or not security.verify_password(password, user.hashed_password):
+    if user is None:
+        security.dummy_password_check(password)  # same cost as a wrong password
+        raise AuthenticationError("Invalid email or password", code="invalid_credentials")
+    if not security.verify_password(password, user.hashed_password):
         raise AuthenticationError("Invalid email or password", code="invalid_credentials")
     if not user.is_active:
         raise PermissionDeniedError("This account is disabled", code="account_disabled")
@@ -252,10 +302,13 @@ def authenticate_api_key(session: Session, plaintext: str) -> User:
     """Resolve an API key to its (active) owner and stamp ``last_used_at``."""
     if not security.looks_like_api_key(plaintext):
         raise AuthenticationError("Invalid API key", code="invalid_api_key")
-    key = session.scalar(
-        select(ApiKey).where(ApiKey.hashed_key == security.hash_api_key(plaintext))
-    )
-    if key is None or key.revoked_at is not None:
+    digest = security.hash_api_key(plaintext)
+    key = session.scalar(select(ApiKey).where(ApiKey.hashed_key == digest))
+    # The indexed lookup finds the candidate; the constant-time compare is defence in depth so the
+    # final decision never depends on a short-circuiting string comparison.
+    if key is None or not security.digests_equal(key.hashed_key, digest):
+        raise AuthenticationError("Invalid or revoked API key", code="invalid_api_key")
+    if key.revoked_at is not None:
         raise AuthenticationError("Invalid or revoked API key", code="invalid_api_key")
     if not key.user.is_active:
         raise PermissionDeniedError("The key's owner is disabled", code="account_disabled")

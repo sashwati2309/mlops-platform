@@ -4,12 +4,13 @@ import { server } from "@/mocks/server";
 import {
   ApiError,
   buildUrl,
-  errorMessage,
+  parseRetryAfter,
   request,
   setUnauthorizedHandler,
   tokenStore,
 } from "./client";
 import { api } from "./endpoints";
+import { errorMessage } from "./errors";
 
 describe("buildUrl", () => {
   it("prefixes the API path and drops empty params", () => {
@@ -41,6 +42,25 @@ describe("request", () => {
     setUnauthorizedHandler(handler);
     await expect(api.me()).rejects.toMatchObject({ status: 401 });
     expect(handler).toHaveBeenCalledTimes(1);
+    setUnauthorizedHandler(null);
+  });
+
+  it("ignores a 401 for a token that was replaced while the request was in flight", async () => {
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    tokenStore.set("mock.1.revoked");
+    server.use(
+      http.get("*/api/v1/auth/me", async () => {
+        // The password was changed meanwhile and a fresh token stored.
+        tokenStore.set("mock.1.fresh");
+        return HttpResponse.json(
+          { error: { code: "token_revoked", message: "Token revoked" } },
+          { status: 401 },
+        );
+      }),
+    );
+    await expect(api.me()).rejects.toMatchObject({ code: "token_revoked" });
+    expect(handler).not.toHaveBeenCalled();
     setUnauthorizedHandler(null);
   });
 
@@ -81,8 +101,36 @@ describe("request", () => {
     });
   });
 
-  it("describes unknown errors", () => {
-    expect(errorMessage(new Error("boom"))).toBe("boom");
-    expect(errorMessage("weird")).toBe("Something went wrong.");
+  it("passes the 401 to the unauthorized handler so it can tell revoked from expired", async () => {
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    tokenStore.set("mock.1.revoked");
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: "token_revoked" });
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ code: "token_revoked" }));
+    setUnauthorizedHandler(null);
+  });
+
+  it("reads Retry-After into ApiError.retryAfter", async () => {
+    server.use(
+      http.get("*/api/v1/busy", () =>
+        HttpResponse.json(
+          { error: { code: "rate_limited", message: "Slow down", details: {} } },
+          { status: 429, headers: { "Retry-After": "42" } },
+        ),
+      ),
+    );
+    await expect(request("/busy")).rejects.toMatchObject({ code: "rate_limited", retryAfter: 42 });
+  });
+});
+
+describe("parseRetryAfter", () => {
+  it("accepts delta-seconds, HTTP dates and the envelope's retry_after", () => {
+    const now = Date.parse("2026-12-18T14:20:00Z");
+    expect(parseRetryAfter("299")).toBe(299);
+    expect(parseRetryAfter("Fri, 18 Dec 2026 14:21:30 GMT", {}, now)).toBe(90);
+    expect(parseRetryAfter("Fri, 18 Dec 2026 14:00:00 GMT", {}, now)).toBe(0);
+    expect(parseRetryAfter(null, { retry_after: 12.2 })).toBe(13);
+    expect(parseRetryAfter("soon", { retry_after: "x" })).toBeNull();
+    expect(parseRetryAfter(null)).toBeNull();
   });
 });

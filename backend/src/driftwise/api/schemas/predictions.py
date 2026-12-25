@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, StrictInt, StrictStr
 
 from driftwise.api.schemas.common import Schema
 
@@ -54,13 +54,21 @@ class Prediction(Schema):
     correct: bool | None = None
 
 
+#: A ground-truth label: a class name, or a class index when no class name is a number.
+#: Strict types: ``true`` is not silently read as class 1.
+Label = StrictStr | StrictInt
+
+
 class FeedbackRequest(Schema):
-    label: str | int = Field(description="Class name or class index.", examples=["versicolor"])
+    label: Label = Field(
+        description="Class name, or class index when the class names are not numbers.",
+        examples=["versicolor"],
+    )
 
 
 class FeedbackItem(Schema):
     prediction_id: str
-    label: str | int
+    label: Label
 
 
 class BulkFeedbackRequest(Schema):
@@ -72,18 +80,22 @@ class BulkFeedbackResponse(Schema):
 
 
 class TrafficPoint(Schema):
+    """One time bucket. The buckets of a series sum to the matching rolling-window KPI."""
+
     ts: datetime = Field(description="Bucket start (UTC).")
     count: int
-    avg_latency_ms: float
-    p95_latency_ms: float
+    avg_latency_ms: float | None = Field(description="Null when the bucket is empty.")
+    p95_latency_ms: float | None = Field(description="Null when the bucket is empty.")
     class_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class OverviewTrafficPoint(Schema):
+    """One hourly bucket of fleet traffic; the buckets sum to `kpis.predictions_24h`."""
+
     ts: datetime
     count: int
-    avg_latency_ms: float
-    p95_latency_ms: float
+    avg_latency_ms: float | None = Field(description="Null when the bucket is empty.")
+    p95_latency_ms: float | None = Field(description="Null when the bucket is empty.")
 
 
 class PerformancePoint(Schema):

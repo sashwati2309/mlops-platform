@@ -8,6 +8,7 @@ import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
 import { TimeAgo } from "@/components/common/time-ago";
+import { GateDecisionCard } from "@/components/models/gate-decision";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,12 +16,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { CopyButton } from "@/components/ui/code-block";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
-import { useEvents, useModel, useVersion, useVersions } from "@/lib/api/hooks";
+import { useEvents, useJobs, useModel, useVersion, useVersions } from "@/lib/api/hooks";
+import { displayReason } from "@/lib/domain";
 import {
   formatDateTime,
   formatMetric,
   formatNumber,
   humanizeAlgorithm,
+  humanizeJobType,
   humanizeTrigger,
   metricLabel,
 } from "@/lib/format";
@@ -42,6 +45,7 @@ export default function VersionDetailPage() {
   const versions = useVersions(name);
   const version = useVersion(name, versionNumber);
   const events = useEvents({ model: name, limit: 200 });
+  const jobs = useJobs({ model: name, status: "succeeded", limit: 200 });
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
 
@@ -69,6 +73,17 @@ export default function VersionDetailPage() {
       (e.payload as { version?: number } | null)?.version === v.version ||
       (e.payload as { to?: number } | null)?.to === v.version,
   );
+  // The gate's own verdict lives in the training job's result; `v.reason` is overwritten by a
+  // manual promotion, so the two are shown separately (review R-37).
+  const gateJob = (jobs.data?.items ?? []).find(
+    (j) => j.result?.version === v.version && !!j.result.decision,
+  );
+  const decision = gateJob?.result?.decision;
+  const reason = displayReason(v.reason);
+  const promotedByGate =
+    !!v.promoted_at && (!!v.reason?.startsWith("auto:") || reason === decision?.message);
+  // Anything that isn't the gate's own message: a manual reason, or the only record we have.
+  const note = reason && reason !== decision?.message ? reason : null;
   const metrics = [
     ...METRIC_ORDER.filter((m) => m in v.metrics),
     ...Object.keys(v.metrics).filter((m) => !METRIC_ORDER.includes(m)),
@@ -148,17 +163,47 @@ export default function VersionDetailPage() {
         </dl>
       </Card>
 
-      {v.reason && (
+      {decision && gateJob && (
+        <div className="mb-4">
+          <GateDecisionCard
+            decision={decision}
+            outcome={
+              gateJob.result?.promoted
+                ? "Promoted"
+                : decision.promote
+                  ? "Passed the gate"
+                  : "Rejected"
+            }
+            action={
+              <Button variant="ghost" size="xs" asChild>
+                <Link to={`/jobs/${gateJob.id}`}>
+                  {humanizeJobType(gateJob.type)} #{gateJob.id} <ArrowUpRight />
+                </Link>
+              </Button>
+            }
+          />
+        </div>
+      )}
+
+      {(v.promoted_at || (!decision && v.reason)) && (
         <Card className="mb-4 flex gap-3 p-4">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand">
             <Crown className="size-4" aria-hidden />
           </span>
-          <div>
-            <p className="text-[13px] font-medium">Promotion decision</p>
-            <p className="text-[13px] text-muted-foreground">{v.reason}</p>
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium">{v.promoted_at ? "Promotion" : "Decision"}</p>
             {v.promoted_at && (
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 Promoted {formatDateTime(v.promoted_at)} by {formatActor(v.promoted_by)}
+                {promotedByGate ? " after passing the gate." : "."}
+              </p>
+            )}
+            {note && (
+              <p className="mt-1 text-[13px]">
+                <span className="text-muted-foreground">
+                  {v.promoted_at && !promotedByGate ? "Reason given: " : "Note: "}
+                </span>
+                {note}
               </p>
             )}
           </div>

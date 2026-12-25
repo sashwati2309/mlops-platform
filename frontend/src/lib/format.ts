@@ -95,6 +95,16 @@ export function formatDateTime(value: DateInput): string {
   return formatDate(value, "MMM d, yyyy · HH:mm");
 }
 
+/**
+ * A time window, "Dec 17 18:00 → Dec 18 18:00", collapsing the end date when both ends fall on the
+ * same day ("Dec 18 06:00 → 12:00"). Pass `withYear` for headings.
+ */
+export function formatWindow(start: DateInput, end: DateInput, withYear = false): string {
+  const day = withYear ? "MMM d, yyyy" : "MMM d";
+  const sameDay = formatDate(start, "yyyy-MM-dd") === formatDate(end, "yyyy-MM-dd");
+  return `${formatDate(start, `${day} HH:mm`)} → ${formatDate(end, sameDay ? "HH:mm" : `${day} HH:mm`)}`;
+}
+
 export function formatTime(value: DateInput): string {
   return formatDate(value, "HH:mm:ss");
 }

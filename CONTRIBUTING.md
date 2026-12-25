@@ -70,6 +70,7 @@ For hot reload inside Docker, copy `docker-compose.override.example.yml` to
 ```bash
 make setup       # backend/.venv with backend[dev] + npm ci in frontend/
 make dev         # API + in-process worker on :8000 (SQLite in .driftwise/) and Vite on :5173
+make dev-demo    # the same, with the demo models, history and drift seeded on start
 make dev-mock    # frontend only, against the in-browser mock API
 ```
 
@@ -142,9 +143,11 @@ Breaking changes add `!` after the type (`feat(api)!: …`) and a `BREAKING CHAN
 1. Rebase on the latest `master` and make sure `make lint test test-infra` passes locally.
 2. Open the PR and fill in the template: summary, before/after (screenshots for UI changes in
    both themes), how, the tests you ran and the docs you updated.
-3. CI must be green: backend (Python 3.11 and 3.12 on SQLite, 3.12 on Postgres), frontend,
-   e2e, infra lint, Docker builds and the compose smoke test (bash and PowerShell smoke scripts
-   against the real demo stack).
+3. CI must be green: backend (Python 3.11 and 3.12 on SQLite, 3.12 on Postgres), frontend
+   (including the production-bundle check), e2e, **security** (`pip-audit`, `bandit`,
+   `npm audit --omit=dev`), infra lint, Docker builds and the compose smoke test (bash and
+   PowerShell smoke scripts against the real demo stack). A new advisory without a fix may be
+   ignored in the `security` job only with a comment giving the reason and when to drop it.
 4. Address review comments with new commits; they are squashed or rebased on merge.
 
 ## Testing rules
@@ -166,7 +169,7 @@ These rules are not optional — they are what keeps Driftwise shippable.
 | What | Command |
 |---|---|
 | Backend lint + types | `make lint` (ruff check, ruff format --check, mypy + frontend checks) |
-| Backend tests | `make test-backend` |
+| Backend tests | `make test-backend` (`pytest -m "not integration"` for a quick unit-only run) |
 | Frontend tests | `make test-frontend` |
 | End-to-end | `cd frontend && npm run test:e2e` |
 | Compose files, scripts, workflows | `make test-infra` |
@@ -184,6 +187,10 @@ These rules are not optional — they are what keeps Driftwise shippable.
   compose files.
 * **Secrets:** never commit real credentials. New settings get a safe development default, an
   entry in `.env.example` and a row in `docs/configuration.md`.
+* **Dependencies:** backend dependencies are declared in `backend/pyproject.toml` and pinned in
+  `backend/requirements.lock` / `requirements-dev.lock`; regenerate both whenever you change a
+  dependency ([how](backend/README.md#dependency-lock-files)). The frontend uses
+  `package-lock.json` (`npm install`, never edit it by hand).
 
 ## Documentation and the handoff log
 

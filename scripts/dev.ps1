@@ -17,6 +17,7 @@
     Local development (no Docker)
       setup           Create backend\.venv and install backend + frontend dependencies
       dev             API with in-process worker (SQLite) + Vite dev server
+      dev-demo        Same as dev, with demo models, history and drift seeded
       dev-mock        Frontend only, with the mock API (no backend needed)
 
     Quality
@@ -56,7 +57,7 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('help', 'up', 'demo', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
-        'setup', 'dev', 'dev-mock', 'test', 'test-backend', 'test-frontend', 'test-infra',
+        'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-frontend', 'test-infra',
         'lint', 'format', 'doctor')]
     [string]$Command = 'help',
 
@@ -291,12 +292,17 @@ function Stop-ProcessTree([System.Diagnostics.Process]$Process) {
     }
 }
 
-function Invoke-Dev {
+function Invoke-Dev([switch]$Demo) {
     Assert-Prerequisite @('venv', 'node_modules')
     New-Item -ItemType Directory -Force -Path (Join-Path $Root '.driftwise') | Out-Null
+    $apiArgs = @('dev')
+    if ($Demo) {
+        $apiArgs += '--demo'
+        Write-Step 'Seeding demo data first (about 15 s the first time, skipped once seeded)'
+    }
     Write-Step 'API + in-process worker on http://localhost:8000 (SQLite under .driftwise\)'
     Write-Step 'Console with hot reload on http://localhost:5173 - Ctrl+C stops both'
-    $api = Start-Process -FilePath $VenvDriftwise -ArgumentList 'dev' -NoNewWindow -PassThru
+    $api = Start-Process -FilePath $VenvDriftwise -ArgumentList $apiArgs -NoNewWindow -PassThru
     try {
         Invoke-InDirectory 'frontend' { & npm run dev }
     }
@@ -382,6 +388,7 @@ switch ($Command) {
     'smoke' { & (Join-Path $PSScriptRoot 'smoke.ps1'); exit $LASTEXITCODE }
     'setup' { Invoke-Setup }
     'dev' { Invoke-Dev }
+    'dev-demo' { Invoke-Dev -Demo }
     'dev-mock' {
         Assert-Prerequisite 'node_modules'
         Write-Step 'Console with the mock API on http://localhost:5173 (no backend needed)'

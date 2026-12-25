@@ -14,6 +14,7 @@ M = "{model}"
 # (method, path, json body, minimum role)
 ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/auth/me", None, "viewer"),
+    ("POST", "/auth/password", {"current_password": "x", "new_password": "longenough"}, "viewer"),
     ("GET", "/overview", None, "viewer"),
     ("GET", "/events", None, "viewer"),
     ("GET", "/system/health", None, "viewer"),
@@ -53,6 +54,7 @@ ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api-keys", None, "editor"),
     ("POST", "/api-keys", {"name": "k"}, "editor"),
     ("DELETE", "/api-keys/1", None, "editor"),
+    ("DELETE", "/datasets/99999", None, "admin"),
     ("GET", "/users", None, "admin"),
     ("POST", "/users", {"email": "z@example.com", "password": "longenough"}, "admin"),
     ("PATCH", "/users/1", {"name": "x"}, "admin"),
@@ -78,3 +80,46 @@ def test_rbac(env: Env, method: str, path: str, body: dict[str, Any] | None, min
 def test_public_endpoints(env: Env) -> None:
     for path in ("/healthz", "/readyz", "/metrics", "/api/v1/system/info", "/api/v1/openapi.json"):
         assert env.client.get(path).status_code == 200, path
+
+
+#: Routes an API key may never use (W4 contract item 2), with a body that passes validation.
+SESSION_ONLY: list[tuple[str, str, dict[str, Any] | None]] = [
+    ("GET", "/api-keys", None),
+    ("POST", "/api-keys", {"name": "successor"}),
+    ("DELETE", "/api-keys/1", None),
+    ("GET", "/users", None),
+    ("POST", "/users", {"email": "k@example.com", "password": "longenough"}),
+    ("PATCH", "/users/1", {"name": "x"}),
+    ("DELETE", "/users/999", None),
+    ("POST", "/auth/password", {"current_password": "x", "new_password": "longenough"}),
+]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_api_keys_cannot_use_session_only_routes(env: Env, role: str) -> None:
+    """R-11: a key acts with its owner's role, except that it can never mint keys, manage users
+    or change a password — whatever that role is, the answer is 403 session_required."""
+    owner = "admin" if role == "admin" else "editor"
+    created = env.client.post(
+        "/api/v1/api-keys", json={"name": f"k-{role}"}, headers=env.auth.headers(owner)
+    )
+    assert created.status_code == 201, created.text
+    key = {"X-API-Key": created.json()["key"]}
+    if role == "viewer":  # keys follow their owner: demote the editor for this case
+        users = env.client.get("/api/v1/users", headers=env.auth.admin).json()
+        editor_id = next(u["id"] for u in users if u["email"] == "editor@driftwise.dev")
+        env.client.patch(
+            f"/api/v1/users/{editor_id}", json={"role": "viewer"}, headers=env.auth.admin
+        )
+    try:
+        for method, path, body in SESSION_ONLY:
+            r = env.client.request(method, "/api/v1" + path, json=body, headers=key)
+            assert r.status_code == 403, (method, path, r.text)
+            assert r.json()["error"]["code"] == "session_required", (method, path)
+        # the same key still works where keys belong
+        assert env.client.get("/api/v1/auth/me", headers=key).status_code == 200
+    finally:
+        if role == "viewer":
+            env.client.patch(
+                f"/api/v1/users/{editor_id}", json={"role": "editor"}, headers=env.auth.admin
+            )

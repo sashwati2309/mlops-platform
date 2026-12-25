@@ -16,12 +16,15 @@ from typing import TYPE_CHECKING
 from driftwise.config import Settings, is_local_store
 from driftwise.db import migrate
 from driftwise.db.session import Database
+from driftwise.services.ratelimit import AttemptLimiter
 
 if TYPE_CHECKING:
     from driftwise.core.registry import RegistryClient
     from driftwise.services.serving import PredictionService
 
 logger = logging.getLogger(__name__)
+
+MLFLOW_HTTP_DEFAULTS = {"MLFLOW_HTTP_REQUEST_TIMEOUT": "30", "MLFLOW_HTTP_REQUEST_MAX_RETRIES": "2"}
 
 
 class AppContext:
@@ -35,6 +38,10 @@ class AppContext:
         self._registry: RegistryClient | None = None
         self._registry_lock = threading.Lock()
         self._serving: PredictionService | None = None
+        self.login_limiter = AttemptLimiter(
+            max_attempts=settings.login_max_attempts,
+            window_seconds=settings.login_window_seconds,
+        )
 
     # ------------------------------------------------------------------ lazily built parts
     @property
@@ -46,6 +53,12 @@ class AppContext:
                     # Self-hosted by design: opt out of MLflow's anonymous usage telemetry unless
                     # the operator explicitly set the variable.
                     os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
+                    # MLflow's HTTP defaults (120 s timeout, 7 retries with backoff) can stall a
+                    # worker for many minutes when the server is down; fail faster unless the
+                    # operator chose otherwise. Serving is additionally bounded by
+                    # MODEL_REFRESH_WAIT_SECONDS (see services.serving).
+                    for key, value in MLFLOW_HTTP_DEFAULTS.items():
+                        os.environ.setdefault(key, value)
                     from driftwise.core.registry import RegistryClient
 
                     artifact_root = (

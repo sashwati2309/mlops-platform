@@ -8,20 +8,20 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from driftwise.db.models import Policy
+from driftwise.core.metrics import METRICS
+from driftwise.core.promotion import (
+    DEFAULT_GUARDRAIL_METRICS,
+    DEFAULT_GUARDRAIL_TOLERANCE,
+    Guardrail,
+    PromotionPolicy,
+)
+from driftwise.db.models import MLModel, Policy
 from driftwise.errors import NotFoundError, ValidationFailedError
 from driftwise.services import events
 
-#: Metrics the promotion gate can compare; ``log_loss`` is the only lower-is-better one.
-PROMOTION_METRICS = (
-    "accuracy",
-    "f1_macro",
-    "precision_macro",
-    "recall_macro",
-    "roc_auc_ovr",
-    "log_loss",
-)
-LOWER_IS_BETTER = frozenset({"log_loss"})
+#: Metrics the promotion gate (and its guardrails) can compare. Their direction comes from
+#: :data:`driftwise.core.metrics.METRIC_DIRECTIONS`, the single source of truth.
+PROMOTION_METRICS = METRICS
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,7 @@ RANGES: dict[str, Range] = {
     "ks_pvalue_threshold": Range(0.0001, 0.5),
     "psi_threshold": Range(0.01, 10.0),
     "promotion_min_delta": Range(0.0, 0.5),
+    "guardrail_tolerance": Range(0.0, 1.0),
 }
 
 EDITABLE_FIELDS = (
@@ -53,6 +54,8 @@ EDITABLE_FIELDS = (
     "auto_promote",
     "promotion_metric",
     "promotion_min_delta",
+    "guardrail_metrics",
+    "guardrail_tolerance",
     "include_feedback",
 )
 
@@ -71,8 +74,22 @@ def default_policy(model_name: str, actor: str | None = None) -> Policy:
         auto_promote=True,
         promotion_metric="accuracy",
         promotion_min_delta=0.005,
+        guardrail_metrics=list(DEFAULT_GUARDRAIL_METRICS),
+        guardrail_tolerance=DEFAULT_GUARDRAIL_TOLERANCE,
         include_feedback=True,
         updated_by=actor,
+    )
+
+
+def promotion_policy(policy: Policy) -> PromotionPolicy:
+    """The core gate for a stored policy: primary metric, required delta and guardrails."""
+    return PromotionPolicy.for_metric(
+        policy.promotion_metric,
+        min_delta=policy.promotion_min_delta,
+        guardrails=tuple(
+            Guardrail.for_metric(metric, policy.guardrail_tolerance)
+            for metric in policy.guardrail_metrics or ()
+        ),
     )
 
 
@@ -106,6 +123,13 @@ def validate_changes(changes: dict[str, Any]) -> None:
                 problems[key] = f"must be between {bounds.low:g} and {bounds.high:g}"
         if key == "promotion_metric" and value not in PROMOTION_METRICS:
             problems[key] = f"must be one of {', '.join(PROMOTION_METRICS)}"
+        if key == "guardrail_metrics":
+            if not isinstance(value, list | tuple) or any(
+                m not in PROMOTION_METRICS for m in value
+            ):
+                problems[key] = f"must be a list drawn from {', '.join(PROMOTION_METRICS)}"
+            elif len(set(value)) != len(value):
+                problems[key] = "must not repeat a metric"
     if problems:
         raise ValidationFailedError(
             "Invalid policy settings", code="invalid_policy", details={"fields": problems}
@@ -121,15 +145,18 @@ def update_policy(
     policy = get_policy(session, model_name)
     diff: dict[str, Any] = {}
     for key, value in changes.items():
+        if key == "guardrail_metrics":
+            value = list(value)
         if getattr(policy, key) != value:
             diff[key] = {"from": getattr(policy, key), "to": value}
             setattr(policy, key, value)
     policy.updated_by = actor
     if diff:
+        display = session.scalar(select(MLModel.display_name).where(MLModel.name == model_name))
         events.emit(
             session,
             "policy.updated",
-            f"Automation policy updated for {model_name}",
+            f"Automation policy updated for {display or model_name}",
             message=", ".join(sorted(diff)),
             model_name=model_name,
             payload={"changes": diff},

@@ -23,16 +23,24 @@ def make_worker(ctx: Any, **kw: Any) -> Worker:
     return Worker(ctx, worker_id="w-test", run_scheduler=False, log_flush_interval=0.05, **kw)
 
 
-def test_failed_job_records_traceback_and_event(ctx: Any, session: Any) -> None:
+def test_failed_job_records_error_and_event(
+    ctx: Any, session: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-12: viewers see a one-line error in the job log; the traceback goes to the server log."""
     job = jobs.enqueue(session, "train", model_name="does-not-exist")
     worker = make_worker(ctx)
-    assert worker.run_once()
+    with caplog.at_level("ERROR", logger="driftwise_worker.errors"):
+        assert worker.run_once()
     session.expire_all()
     failed = jobs.get_job(session, job.id)
     assert failed.status == "failed"
     assert "not found" in failed.error
-    assert "Traceback" in failed.logs
-    assert "NotFoundError" in failed.logs
+    assert "Error: NotFoundError: Model 'does-not-exist' not found" in failed.logs
+    assert "Traceback" not in failed.logs
+    assert "site-packages" not in failed.logs
+    server = [r for r in caplog.records if r.name == "driftwise_worker.errors"]
+    assert server
+    assert server[0].exc_info is not None  # full traceback kept server-side
     event = session.query(Event).filter_by(type="job.failed").one()
     assert event.severity == "error"
     assert event.payload["job_id"] == job.id
@@ -267,3 +275,27 @@ def test_drift_cleared_and_skip_paths(
             simulation.simulate(ctx, s, model, n=10, drift=2.0)
         with pytest.raises(Exception, match="Unknown drift features"):
             simulation.simulate(ctx, s, model, n=10, drift=0.5, drift_features=["nope"])
+
+
+def test_job_logs_hide_install_paths(
+    ctx: Any, session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sysconfig
+
+    from driftwise.worker import handlers
+    from driftwise.worker.context import sanitize
+
+    site = sysconfig.get_paths()["purelib"]
+
+    def explode(job: Any) -> dict[str, Any]:
+        raise ValueError(f"broken file {site}/sklearn/x.py")
+
+    monkeypatch.setitem(handlers.HANDLERS, "train", explode)
+    job = jobs.enqueue(session, "train", model_name="m")
+    make_worker(ctx).run_once()
+    session.expire_all()
+    failed = jobs.get_job(session, job.id)
+    assert site not in failed.logs
+    assert site not in failed.error
+    assert "<python>/sklearn/x.py" in failed.error
+    assert sanitize("plain text") == "plain text"

@@ -46,6 +46,8 @@ from driftwise.core.evaluation import (
 )
 from driftwise.core.promotion import (
     REASON_CODES,
+    Guardrail,
+    GuardrailResult,
     PromotionDecision,
     PromotionPolicy,
     PromotionReason,
@@ -122,6 +124,8 @@ __all__ = [
     "DriftThresholds",
     "FeatureDrift",
     "FeatureSpec",
+    "Guardrail",
+    "GuardrailResult",
     "ModelVersionInfo",
     "PromotionDecision",
     "PromotionPolicy",

@@ -93,3 +93,35 @@ def test_openapi_document(client: Any) -> None:
     assert "/api/v1/auth/login" in spec["paths"]
     assert client.get("/api/docs").status_code == 200
     assert client.get("/api/redoc").status_code == 200
+
+
+def test_system_info_reports_the_upload_limit(client: Any, ctx: Any) -> None:
+    """W4 contract item 4: the console checks file sizes before uploading."""
+    info = client.get("/api/v1/system/info").json()
+    assert info["max_upload_mb"] == ctx.settings.max_upload_mb
+
+
+def test_docs_pages_pin_their_assets_with_integrity(client: Any) -> None:
+    """R-33: exact versions plus SRI hashes, so the docs page cannot change under us."""
+    import re
+
+    from driftwise.api import docs
+
+    for path, assets in (
+        ("/api/docs", (docs.SWAGGER_JS, docs.SWAGGER_CSS)),
+        ("/api/redoc", (docs.REDOC_JS,)),
+    ):
+        html = client.get(path).text
+        external = re.findall(r'(?:src|href)="(https://[^"]+)"', html)
+        assert sorted(external) == sorted(a.url for a in assets), path
+        for asset in assets:
+            assert re.search(r"@\d+\.\d+\.\d+/", asset.url), asset.url
+            tag = re.search(rf'<[^>]*"{re.escape(asset.url)}"[^>]*>', html)
+            assert tag is not None
+            assert f'integrity="{asset.integrity}"' in tag.group(0)
+            assert 'crossorigin="anonymous"' in tag.group(0)
+            assert re.fullmatch(r"sha384-[A-Za-z0-9+/]{64}", asset.integrity)
+    assert "/api/v1/openapi.json" in client.get("/api/docs").text
+    redirect = client.get("/docs/oauth2-redirect")
+    assert redirect.status_code == 200
+    assert "oauth2" in redirect.text.lower()

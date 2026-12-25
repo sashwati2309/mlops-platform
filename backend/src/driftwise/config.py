@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import secrets
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Literal
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
@@ -19,7 +19,26 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 Environment = Literal["development", "production", "test"]
 
 #: Bootstrap admin (and demo users) password when none is configured outside production.
-DEV_ADMIN_PASSWORD = "driftwise"  # noqa: S105 - documented dev default, refused in production
+#: Documented development default; ``ENVIRONMENT=production`` refuses it.
+DEV_ADMIN_PASSWORD = "driftwise"  # noqa: S105  # nosec B105
+
+
+#: Minimum length of ``SECRET_KEY`` in production (HS256 wants at least 256 bits of key material).
+MIN_SECRET_KEY_LENGTH = 32
+#: Fragments of placeholder keys from examples and compose files; never valid in production.
+_PLACEHOLDER_MARKERS = ("change-me", "changeme", "change_me", "insecure", "dev-only", "example")
+
+
+def secret_key_problem(key: str) -> str | None:
+    """Why ``key`` is unfit to sign production tokens, or ``None`` when it looks strong."""
+    if len(key) < MIN_SECRET_KEY_LENGTH:
+        return f"must be at least {MIN_SECRET_KEY_LENGTH} characters"
+    lowered = key.lower()
+    if any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
+        return "looks like a placeholder from an example file"
+    if len(set(key)) < 10:
+        return "is too repetitive to be random"
+    return None
 
 
 class ConfigurationError(RuntimeError):
@@ -75,12 +94,31 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = Field(default=2.0, gt=0)
     scheduler_tick_seconds: float = Field(default=30.0, gt=0)
     model_cache_ttl_seconds: float = Field(default=15.0, ge=0)
+    model_refresh_wait_seconds: float = Field(
+        default=1.0,
+        ge=0,
+        description="How long a request waits for a champion re-check before serving the "
+        "cached model (the check continues in the background; spec addition, P6-02).",
+    )
 
     demo_mode: bool = False
     log_level: str = "INFO"
     log_json: bool = False
 
     max_upload_mb: int = Field(default=50, ge=1, description="Largest accepted CSV upload.")
+    max_request_mb: int = Field(
+        default=10, ge=1, description="Largest accepted request body (uploads use MAX_UPLOAD_MB)."
+    )
+
+    login_max_attempts: int = Field(
+        default=5,
+        ge=0,
+        description="Failed logins per e-mail and client IP within the window before a "
+        "temporary lock-out (429). 0 disables the limit.",
+    )
+    login_window_seconds: int = Field(
+        default=300, ge=1, description="Sliding window (and lock-out length) for failed logins."
+    )
 
     @field_validator("log_level")
     @classmethod
@@ -111,6 +149,20 @@ class Settings(BaseSettings):
                 raise ConfigurationError(
                     "DRIFTWISE_ADMIN_PASSWORD must not be the development default in production"
                 )
+            if len(self.admin_password or "") < 8:
+                raise ConfigurationError(
+                    "DRIFTWISE_ADMIN_PASSWORD must be at least 8 characters in production"
+                )
+            problem = secret_key_problem(self.secret_key or "")
+            if problem:
+                raise ConfigurationError(
+                    f"DRIFTWISE_SECRET_KEY {problem}. Generate one with: "
+                    'python -c "import secrets; print(secrets.token_urlsafe(48))"'
+                )
+            if "*" in self.cors_origin_list:
+                raise ConfigurationError(
+                    "DRIFTWISE_CORS_ORIGINS must list explicit origins in production, not '*'"
+                )
         if not self.secret_key:
             # Random per process: tokens do not survive a restart, which is fine for dev.
             self.secret_key = secrets.token_urlsafe(48)
@@ -136,13 +188,15 @@ class Settings(BaseSettings):
     @property
     def jwt_secret(self) -> str:
         """The signing key (always set after validation)."""
-        assert self.secret_key is not None
+        if self.secret_key is None:  # pragma: no cover - the model validator always fills it
+            raise ConfigurationError("SECRET_KEY is not set")
         return self.secret_key
 
     @property
     def bootstrap_password(self) -> str:
         """Password for the bootstrap admin (always set after validation)."""
-        assert self.admin_password is not None
+        if self.admin_password is None:  # pragma: no cover - the model validator always fills it
+            raise ConfigurationError("ADMIN_PASSWORD is not set")
         return self.admin_password
 
     def ensure_local_dirs(self) -> None:
@@ -156,8 +210,23 @@ class Settings(BaseSettings):
             Path(self.mlflow_artifact_root).mkdir(parents=True, exist_ok=True)
 
 
+def sqlite_url(path: PurePath | str) -> str:
+    """A SQLAlchemy ``sqlite:///`` URL for ``path`` on any OS.
+
+    Uses forward slashes (``as_posix``), which SQLAlchemy and SQLite accept everywhere:
+    ``C:\\Users\\me\\app.db`` becomes ``sqlite:///C:/Users/me/app.db`` and ``/var/app.db``
+    becomes ``sqlite:////var/app.db``. UNC paths (``\\\\server\\share``) are not supported.
+    """
+    pure = path if isinstance(path, PurePath) else Path(path)
+    return "sqlite:///" + pure.as_posix()
+
+
 def sqlite_path(url: str) -> Path | None:
-    """Return the file path of a ``sqlite:///`` URL, or ``None`` for in-memory/non-SQLite URLs."""
+    """Return the file path of a ``sqlite:///`` URL, or ``None`` for in-memory/non-SQLite URLs.
+
+    Windows URLs keep their drive letter (``sqlite:///C:/x/app.db`` and the backslash form
+    ``sqlite:///C:\\x\\app.db`` both give ``C:\\x\\app.db`` on Windows).
+    """
     prefix = "sqlite:///"
     if not url.startswith(prefix):
         return None

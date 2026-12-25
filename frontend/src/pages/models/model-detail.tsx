@@ -27,10 +27,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { errorMessage } from "@/lib/api/client";
-import { useModel, useRunDriftCheck, useVersions } from "@/lib/api/hooks";
+import { toastError } from "@/lib/notify";
+import { useDatasets, useModel, useRunDriftCheck, useVersions } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { MODEL_TABS } from "@/lib/constants";
+import { displayReason, formatInterval } from "@/lib/domain";
 import { MonitoringTab } from "./tabs/monitoring-tab";
 import { OverviewTab } from "./tabs/overview-tab";
 import { PolicyTab } from "./tabs/policy-tab";
@@ -52,6 +53,7 @@ export default function ModelDetailPage() {
   const { can } = useAuth();
   const model = useModel(name);
   const versions = useVersions(name);
+  const datasets = useDatasets(name);
   const driftCheck = useRunDriftCheck(name);
   const [launchOpen, setLaunchOpen] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
@@ -65,6 +67,7 @@ export default function ModelDetailPage() {
       <ErrorState
         error={new Error(`There is no "${tabParam}" tab on a model page.`)}
         title="Page not found"
+        back={{ to: `/models/${encodeURIComponent(name)}`, label: "Back to model" }}
       />
     );
   }
@@ -72,6 +75,7 @@ export default function ModelDetailPage() {
 
   const m = model.data;
   const list = versions.data ?? [];
+  const referenceName = datasets.data?.find((d) => d.id === m?.reference_dataset_id)?.name;
   const champion = list.find((v) => v.aliases.includes("champion")) ?? null;
   const challenger = list.find((v) => v.aliases.includes("challenger")) ?? null;
   const previous = list.find((v) => v.aliases.includes("previous")) ?? null;
@@ -83,7 +87,7 @@ export default function ModelDetailPage() {
         action: { label: "View job", onClick: () => navigate(`/jobs/${job.id}`) },
       });
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't start the drift check" });
     }
   };
 
@@ -102,10 +106,28 @@ export default function ModelDetailPage() {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
                 <code className="font-mono text-xs text-foreground/80">{m.name}</code>
                 <span aria-hidden>·</span>
-                <span>dataset {m.dataset}</span>
+                {m.reference_dataset_id != null ? (
+                  <span title={`Created from ${m.dataset}`}>
+                    reference{" "}
+                    <Link
+                      to={`/datasets/${m.reference_dataset_id}`}
+                      className="text-foreground/80 underline-offset-2 hover:text-brand hover:underline"
+                    >
+                      {referenceName ?? `dataset #${m.reference_dataset_id}`}
+                    </Link>
+                  </span>
+                ) : (
+                  <span>dataset {m.dataset}</span>
+                )}
                 <span aria-hidden>·</span>
                 <span>
                   {m.n_features} features → {m.class_names.length} classes
+                </span>
+                <span aria-hidden>·</span>
+                <span>
+                  {m.policy.enabled
+                    ? `drift checks every ${formatInterval(m.policy.drift_check_interval_minutes)}`
+                    : "scheduled drift checks paused"}
                 </span>
                 {m.champion && (
                   <StatusBadge status="champion" label={`Champion v${m.champion.version}`} />
@@ -194,7 +216,7 @@ export default function ModelDetailPage() {
               Challenger v{challenger.version} is waiting for review
             </p>
             <p className="text-[13px] text-muted-foreground">
-              {challenger.reason ??
+              {displayReason(challenger.reason) ??
                 "It passed the promotion gate but auto-promote is off for this model."}
             </p>
           </div>

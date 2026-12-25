@@ -19,6 +19,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { ModelDetail, ModelVersion } from "@/lib/api/types";
+import { displayReason } from "@/lib/domain";
 import {
   formatDateTime,
   formatNumber,
@@ -61,7 +62,7 @@ export function VersionsTab({
   const [rollbackTarget, setRollbackTarget] = useState<ModelVersion | null>(null);
 
   if (versions.isError)
-    return <ErrorState error={versions.error} onRetry={() => versions.refetch()} />;
+    return <ErrorState error={versions.error} onRetry={() => versions.refetch()} back={null} />;
   if (versions.isPending) return <Skeleton className="h-96 rounded-xl" />;
   const list = versions.data;
   if (!list.length)
@@ -260,7 +261,7 @@ export function VersionsTab({
                       </div>
                       {v.reason && (
                         <p className="text-[13px] leading-relaxed text-muted-foreground">
-                          {v.reason}
+                          {displayReason(v.reason)}
                         </p>
                       )}
                       <p className="text-xs text-muted-foreground">
@@ -287,8 +288,8 @@ export function VersionsTab({
                         )}
                       </p>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
+                    <div className="flex items-start gap-4">
+                      <div className="w-28 text-right">
                         <p className="tabular text-lg font-semibold">
                           {formatPercent(v.metrics.accuracy)}
                         </p>
@@ -304,12 +305,12 @@ export function VersionsTab({
                         </p>
                       </div>
                       <div
-                        className="flex flex-col items-end gap-1.5"
+                        className="flex w-28 flex-col items-start gap-1.5"
                         onClick={(e) => e.stopPropagation()}
                         onKeyDown={(e) => e.stopPropagation()}
                         role="presentation"
                       >
-                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <div className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
                           <Checkbox
                             id={`cmp-${v.version}`}
                             checked={selected.includes(v.version)}
@@ -318,7 +319,14 @@ export function VersionsTab({
                           />
                           <label htmlFor={`cmp-${v.version}`}>Compare</label>
                         </div>
-                        {actions(v)}
+                        {isChamp ? (
+                          <span className="inline-flex h-7 items-center gap-1.5 px-2 text-xs text-success">
+                            <span className="size-1.5 rounded-full bg-success" aria-hidden />
+                            Serving
+                          </span>
+                        ) : (
+                          actions(v)
+                        )}
                       </div>
                     </div>
                   </div>

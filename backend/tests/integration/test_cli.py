@@ -24,6 +24,7 @@ COMMANDS = [
     "drift",
     "simulate",
     "create-user",
+    "reset-password",
     "export-openapi",
     "version",
 ]
@@ -72,7 +73,7 @@ def test_export_openapi(tmp_path: Path) -> None:
     out = tmp_path / "docs" / "openapi.json"
     result = invoke("export-openapi", str(out))
     assert result.exit_code == 0, result.output
-    spec = json.loads(out.read_text())
+    spec = json.loads(out.read_text(encoding="utf-8"))
     assert spec["info"]["title"] == "Driftwise API"
     assert "/api/v1/models/{name}/predict" in spec["paths"]
 
@@ -95,6 +96,14 @@ def test_operational_commands(cli_env: Path, model_name: str) -> None:
     assert "Created editor ops@example.com" in created.output
     dup = invoke("create-user", "ops@example.com", "--password", "longpassword")
     assert dup.exit_code == 1
+    reset = invoke("reset-password", "ops@example.com", input="another-secret\nanother-secret\n")
+    assert reset.exit_code == 0, reset.output
+    assert "Password reset for ops@example.com" in reset.output
+    assert invoke("reset-password", "OPS@example.com", "--password", "third-secret").exit_code == 0
+    assert invoke("reset-password", "ops@example.com", "--password", "short").exit_code == 1
+    assert (
+        invoke("reset-password", "nobody@example.com", "--password", "long-enough").exit_code == 1
+    )
 
     # A model to operate on (created through the service layer, not trained yet).
     from driftwise.config import get_settings
@@ -158,7 +167,17 @@ def test_api_and_dev_launch_uvicorn(cli_env: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("DRIFTWISE_RUN_WORKER_IN_PROCESS", "false")
     assert invoke("api", "--port", "8123").exit_code == 0
     assert calls[-1]["port"] == 8123
+    assert calls[-1]["host"] == "127.0.0.1"  # private by default; containers pass 0.0.0.0
     assert calls[-1]["factory"] is True
+    # Proxy headers are honoured only from trusted peers: loopback unless configured.
+    assert calls[-1]["proxy_headers"] is True
+    assert calls[-1]["forwarded_allow_ips"] == "127.0.0.1"
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "172.16.0.0/12,10.0.0.0/8")
+    assert invoke("api").exit_code == 0
+    assert calls[-1]["forwarded_allow_ips"] == "172.16.0.0/12,10.0.0.0/8"
+    assert invoke("api", "--forwarded-allow-ips", "10.1.2.3").exit_code == 0
+    assert calls[-1]["forwarded_allow_ips"] == "10.1.2.3"
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS")
     result = invoke("dev", "--port", "8124")
     assert result.exit_code == 0, result.output
     assert "Swagger UI   http://localhost:8124/api/docs" in result.output

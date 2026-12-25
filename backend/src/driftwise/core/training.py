@@ -19,7 +19,11 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from driftwise.core.datasets import SOURCE_COLUMN, SOURCE_PRODUCTION, split
-from driftwise.core.evaluation import compute_confusion_matrix, evaluate, feature_importance
+from driftwise.core.evaluation import (
+    confusion_matrix_encoded,
+    feature_importance,
+    score_encoded,
+)
 from driftwise.core.schema import DatasetSchema
 
 __all__ = [
@@ -32,6 +36,7 @@ __all__ = [
     "build_pipeline",
     "resolve_hyperparams",
     "train",
+    "validate_hyperparams",
 ]
 
 Algorithm = Literal["random_forest", "gradient_boosting", "logistic_regression"]
@@ -102,8 +107,8 @@ class TrainResult:
     n_train: int
     n_test: int
     n_production_rows: int
-    train_df: pd.DataFrame
-    test_df: pd.DataFrame
+    train_df: pd.DataFrame  # features, target (class names) and ``_source``
+    test_df: pd.DataFrame  # the hold-out, same columns: pass it to ``evaluate`` as is
 
     @property
     def algorithm(self) -> str:
@@ -134,6 +139,26 @@ def resolve_hyperparams(algorithm: str, overrides: dict[str, Any] | None = None)
     if unknown:
         raise ValueError(f"unknown hyperparameters for {algorithm}: {', '.join(unknown)}")
     return resolved
+
+
+def validate_hyperparams(algorithm: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve ``overrides`` and check names, types and ranges without training anything.
+
+    Unknown names raise as in :func:`resolve_hyperparams`; values are checked with scikit-learn's
+    own parameter validation (the same check ``fit`` would run), so ``n_estimators=-5`` or
+    ``max_depth="deep"`` fail here, at enqueue time, instead of in a background job. Returns the
+    resolved hyperparameters; raises ``ValueError`` with scikit-learn's message.
+    """
+    params = resolve_hyperparams(algorithm, overrides)
+    algo = cast(Algorithm, algorithm)
+    try:
+        estimator = _ESTIMATORS[algo](**params)
+        check = getattr(estimator, "_validate_params", None)
+        if check is not None:  # scikit-learn >= 1.2
+            check()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+    return params
 
 
 def build_pipeline(
@@ -193,16 +218,25 @@ def train(
         "n_production_rows": n_production,
         "n_production_rows_test": n_production_test,
     }
+    x_test, y_test = test_df[features], test_df[schema.target].to_numpy(dtype=np.int64)
     return TrainResult(
         model=model,
-        metrics=evaluate(model, test_df, schema),
+        metrics=score_encoded(model, x_test, y_test, schema),
         params=params,
-        confusion_matrix=compute_confusion_matrix(model, test_df, schema),
+        confusion_matrix=confusion_matrix_encoded(model, x_test, y_test, schema),
         class_names=list(schema.class_names),
         feature_importance=feature_importance(model, features),
         n_train=len(train_df),
         n_test=len(test_df),
         n_production_rows=n_production,
-        train_df=train_df,
-        test_df=test_df,
+        train_df=_with_class_names(train_df, schema),
+        test_df=_with_class_names(test_df, schema),
     )
+
+
+def _with_class_names(frame: pd.DataFrame, schema: DatasetSchema) -> pd.DataFrame:
+    """A copy whose target holds class names, so it can be passed to ``evaluate`` again."""
+    out = frame.copy()
+    names = np.asarray(schema.class_names, dtype=object)
+    out[schema.target] = names[out[schema.target].to_numpy(dtype=np.int64)]
+    return out

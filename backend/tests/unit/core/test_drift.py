@@ -352,11 +352,11 @@ def test_evidently_wrapper_with_stubbed_module(
 
     def fake_writer(ref: pd.DataFrame, cur: pd.DataFrame, out: object) -> None:
         calls.append((list(ref.columns), len(cur), out))
-        out.write_text("<html></html>")  # type: ignore[attr-defined]
+        out.write_text("<html></html>", encoding="utf-8")  # type: ignore[attr-defined]
 
     monkeypatch.setitem(sys.modules, "evidently", types.ModuleType("evidently"))
     monkeypatch.setattr(drift, "_write_evidently_report", fake_writer)
     current = iris_df.assign(extra=1).head(20)
     out = drift.export_evidently_html(iris_df, current, iris_schema, tmp_path / "nested" / "r.html")
-    assert out.read_text() == "<html></html>"
+    assert out.read_text(encoding="utf-8") == "<html></html>"
     assert calls == [(iris_schema.feature_names, 20, out)]

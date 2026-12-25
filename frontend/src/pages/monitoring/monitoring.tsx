@@ -1,5 +1,6 @@
 import { useQueries } from "@tanstack/react-query";
-import { Radar } from "lucide-react";
+import { Activity, Radar, ShieldCheck, TriangleAlert } from "lucide-react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {
   CartesianGrid,
@@ -38,9 +39,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api/endpoints";
-import { qk, useMonitoringSummary } from "@/lib/api/hooks";
+import { qk, useMonitoringSummary, usePolicies } from "@/lib/api/hooks";
+import { checkSchedule } from "@/lib/domain";
 import type { DriftTimelinePoint } from "@/lib/api/types";
 import { formatDate, formatPercent } from "@/lib/format";
+import { dayTicks } from "@/lib/utils";
 
 export default function MonitoringPage() {
   const navigate = useNavigate();
@@ -53,22 +56,28 @@ export default function MonitoringPage() {
       staleTime: 60_000,
     })),
   });
+  const policies = usePolicies(rows.map((r) => r.model_name));
+  const schedule = policies.data ? checkSchedule(policies.data) : null;
   const series = rows.map((r, i) => ({
     name: r.model_name,
     color: SERIES[i % SERIES.length]!,
     points: timelines[i]?.data ?? [],
   }));
 
-  // Merge timelines by timestamp for one chart with a line per model.
-  const merged = new Map<string, Record<string, number | string>>();
+  // Merge timelines by timestamp for one chart with a line per model. `ts` is epoch ms so the x-axis
+  // is a real time scale: spacing follows time, not the number of checks (review R-15).
+  const merged = new Map<number, Record<string, number>>();
   series.forEach((s) =>
     s.points.forEach((p: DriftTimelinePoint) => {
-      const row = merged.get(p.created_at) ?? { ts: p.created_at };
+      const ts = Date.parse(p.created_at);
+      const row = merged.get(ts) ?? { ts };
       row[s.name] = p.drift_share;
-      merged.set(p.created_at, row);
+      merged.set(ts, row);
     }),
   );
-  const chartData = [...merged.values()].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  const chartData = [...merged.values()].sort((a, b) => a.ts! - b.ts!);
+  const [windowEnd] = useState(() => Date.now());
+  const windowStart = windowEnd - 14 * 86_400_000;
 
   const counts = { healthy: 0, warning: 0, drifting: 0, unknown: 0 };
   rows.forEach((r) => (counts[r.drift_status] += 1));
@@ -86,24 +95,31 @@ export default function MonitoringPage() {
         <StatCard
           loading={summary.isPending}
           label="Models monitored"
+          icon={Radar}
           value={rows.length}
-          footnote="Scheduled checks every 6 hours"
+          footnote={schedule ? `Scheduled checks ${schedule}` : "Scheduled checks per model policy"}
         />
         <StatCard
           loading={summary.isPending}
           label="Healthy"
+          icon={ShieldCheck}
+          tone="success"
           value={counts.healthy}
           footnote="No drifted features"
         />
         <StatCard
           loading={summary.isPending}
           label="Warning"
+          icon={TriangleAlert}
+          tone="warning"
           value={counts.warning}
           footnote="Some features drifted, below the dataset threshold"
         />
         <StatCard
           loading={summary.isPending}
           label="Drifting"
+          icon={Activity}
+          tone="danger"
           value={counts.drifting}
           footnote="Dataset drift — retrain recommended"
         />
@@ -165,7 +181,7 @@ export default function MonitoringPage() {
                         {formatPercent(r.drift_share, 0)}
                       </TableCell>
                       <TableCell className="tabular text-right">
-                        {r.n_drifted} / {r.n_features}
+                        {r.last_check_at && r.n_features ? `${r.n_drifted} / ${r.n_features}` : "—"}
                       </TableCell>
                       <TableCell>
                         <Sparkline
@@ -207,18 +223,21 @@ export default function MonitoringPage() {
             <>
               <ChartFrame height={260} label="Drift share by model over time">
                 <ResponsiveContainer>
-                  <LineChart data={chartData} margin={{ top: 8, right: 8, left: -8, bottom: 0 }}>
+                  <LineChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                     <CartesianGrid {...gridProps} />
                     <XAxis
                       dataKey="ts"
-                      tickFormatter={(v: string) => formatDate(v, "MMM d")}
-                      minTickGap={32}
+                      type="number"
+                      scale="time"
+                      domain={[windowStart, windowEnd]}
+                      ticks={dayTicks(windowStart, windowEnd, 7)}
+                      tickFormatter={(v: number) => formatDate(v, "MMM d")}
                       {...axisProps}
                     />
                     <YAxis
                       domain={[0, 1]}
                       tickFormatter={(v: number) => `${Math.round(v * 100)}%`}
-                      width={48}
+                      width={44}
                       {...axisProps}
                     />
                     <ReferenceLine
@@ -232,7 +251,7 @@ export default function MonitoringPage() {
                       content={({ active, payload, label }) =>
                         active && payload?.length ? (
                           <TooltipCard
-                            title={formatDate(String(label), "EEE MMM d · HH:mm")}
+                            title={formatDate(Number(label), "EEE MMM d · HH:mm")}
                             rows={payload.map((p) => ({
                               label: String(p.dataKey),
                               value: formatPercent(Number(p.value), 0),

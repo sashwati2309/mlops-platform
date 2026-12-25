@@ -18,6 +18,6 @@ def test_committed_openapi_is_current(tmp_path: Path) -> None:
     out = tmp_path / "openapi.json"
     result = CliRunner().invoke(app, ["export-openapi", str(out)])
     assert result.exit_code == 0, result.output
-    assert json.loads(out.read_text()) == json.loads(SNAPSHOT.read_text()), (
-        "docs/api/openapi.json is stale: run `driftwise export-openapi docs/api/openapi.json`"
-    )
+    assert json.loads(out.read_text(encoding="utf-8")) == json.loads(
+        SNAPSHOT.read_text(encoding="utf-8")
+    ), "docs/api/openapi.json is stale: run `driftwise export-openapi docs/api/openapi.json`"

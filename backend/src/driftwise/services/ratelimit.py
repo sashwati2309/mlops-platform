@@ -1,0 +1,118 @@
+"""Dependency-free, in-memory rate limiting for login attempts.
+
+:class:`AttemptLimiter` counts *failed* attempts per key (``"<email>|<client ip>"`` for logins) in a
+sliding window. Once a key reaches ``max_attempts`` failures inside ``window_seconds`` it is locked
+until the oldest of those failures leaves the window; callers answer ``429`` with ``Retry-After``.
+A successful login clears the key.
+
+Design notes:
+
+* The state lives in the API process. With several uvicorn workers each worker counts on its own,
+  so the effective limit is ``max_attempts x workers`` — still enough to stop online guessing. Put a
+  shared limiter (e.g. at the reverse proxy) in front for stricter guarantees.
+* The number of tracked keys is bounded (least recently used keys are dropped first), so an
+  attacker spraying random e-mails cannot exhaust memory.
+* Keys combine e-mail and client IP, so one attacker cannot lock a user out from every address.
+  Behind a reverse proxy, make uvicorn trust the proxy's ``X-Forwarded-For`` header
+  (``FORWARDED_ALLOW_IPS``); otherwise every request appears to come from the proxy.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from collections import OrderedDict, deque
+from collections.abc import Callable
+
+
+class AttemptLimiter:
+    """Sliding-window counter of failed attempts with a temporary lock-out."""
+
+    def __init__(
+        self,
+        *,
+        max_attempts: int,
+        window_seconds: float,
+        max_keys: int = 10_000,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if window_seconds <= 0:
+            raise ValueError("window_seconds must be positive")
+        if max_keys < 1:
+            raise ValueError("max_keys must be at least 1")
+        self.max_attempts = max_attempts
+        self.window_seconds = float(window_seconds)
+        self.max_keys = max_keys
+        self._clock = clock
+        self._failures: OrderedDict[str, deque[float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    @property
+    def enabled(self) -> bool:
+        return self.max_attempts > 0
+
+    def _prune(self, key: str, now: float) -> deque[float] | None:
+        failures = self._failures.get(key)
+        if failures is None:
+            return None
+        horizon = now - self.window_seconds
+        while failures and failures[0] <= horizon:
+            failures.popleft()
+        if not failures:
+            del self._failures[key]
+            return None
+        return failures
+
+    def retry_after(self, key: str) -> int | None:
+        """Seconds until ``key`` may try again, or ``None`` when it is not locked."""
+        if not self.enabled:
+            return None
+        with self._lock:
+            now = self._clock()
+            failures = self._prune(key, now)
+            if failures is None or len(failures) < self.max_attempts:
+                return None
+            # Locked until enough failures age out of the window to drop below the limit.
+            unlock_at = failures[len(failures) - self.max_attempts] + self.window_seconds
+            return max(1, math.ceil(unlock_at - now))
+
+    def record_failure(self, key: str) -> None:
+        """Count one failed attempt for ``key``."""
+        if not self.enabled:
+            return
+        with self._lock:
+            now = self._clock()
+            failures = self._prune(key, now)
+            if failures is None:
+                failures = deque()
+                self._failures[key] = failures
+            failures.append(now)
+            # Never keep more timestamps than needed to decide the lock.
+            while len(failures) > self.max_attempts:
+                failures.popleft()
+            self._failures.move_to_end(key)
+            while len(self._failures) > self.max_keys:
+                self._failures.popitem(last=False)
+
+    def reset(self, key: str) -> None:
+        """Forget the failures of ``key`` (after a successful login)."""
+        with self._lock:
+            self._failures.pop(key, None)
+
+    def __len__(self) -> int:
+        return len(self._failures)
+
+
+def login_key(email: str, client_ip: str | None) -> str:
+    """Limiter key for a login attempt: normalised e-mail plus client address."""
+    return f"{email.strip().lower()}|{client_ip or 'unknown'}"
+
+
+def password_key(email: str, client_ip: str | None) -> str:
+    """Limiter key for wrong ``current_password`` answers on ``POST /auth/password``.
+
+    Separate from :func:`login_key` so a typo while changing a password does not count against
+    signing in, yet a stolen session cannot guess the current password without limit.
+    """
+    return "password|" + login_key(email, client_ip)

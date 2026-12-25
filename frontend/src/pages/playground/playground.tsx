@@ -24,7 +24,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import {
   useDataset,
   useDatasets,
@@ -34,6 +34,7 @@ import {
   usePredict,
   usePredictions,
 } from "@/lib/api/hooks";
+import { useAuth } from "@/lib/auth";
 import type { DatasetProfile, FeatureSchema, ModelDetail, PredictResponse } from "@/lib/api/types";
 import { formatMs, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -126,7 +127,7 @@ function FeedbackControls({ model, result }: { model: ModelDetail; result: Predi
         description: `Ground truth "${label}" will count toward live accuracy and the next retrain.`,
       });
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't record feedback" });
     }
   };
   if (state === "done")
@@ -197,6 +198,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
   const [edited, setEdited] = useState<Values>({});
   const values: Values = { ...medians, ...edited };
   const predict = usePredict(model.name);
+  const { can } = useAuth();
   const recent = usePredictions(model.name, { limit: 8 }, { refetchInterval: 5000 });
   const [result, setResult] = useState<PredictResponse | null>(null);
   const [lang, setLang] = useState("curl");
@@ -205,7 +207,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
     try {
       setResult(await predict.mutateAsync({ instances: [v], return_probabilities: true }));
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Prediction failed" });
     }
   };
 
@@ -252,10 +254,10 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
   const p = result?.predictions[0];
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
       <div className="space-y-4">
         <Card>
-          <CardHeader>
+          <CardHeader className="flex-col sm:flex-row">
             <div>
               <CardTitle>Input features</CardTitle>
               <CardDescription>
@@ -263,7 +265,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
                 {reference ? ` (${reference.name})` : ""}. Values start at the median.
               </CardDescription>
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex shrink-0 flex-wrap gap-1.5 sm:flex-nowrap">
               <Button size="xs" variant="secondary" onClick={randomRow} disabled={!dataset.data}>
                 <Dices /> Random reference row
               </Button>
@@ -286,7 +288,9 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
             </div>
           </CardHeader>
           <CardContent>
-            {dataset.isPending && reference ? (
+            {/* Wait for the reference profile: the inputs' ranges and defaults come from it, and
+                showing placeholder values first let early edits be lost when it arrived. */}
+            {datasets.isPending || (dataset.isPending && reference) ? (
               <div className="grid gap-5 md:grid-cols-2">
                 {features.slice(0, 6).map((f) => (
                   <Skeleton key={f.name} className="h-12" />
@@ -344,8 +348,12 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
             )}
           </CardContent>
           <div className="flex items-center gap-3 border-t border-border px-5 py-3">
-            <p className="text-xs text-muted-foreground">
-              Served by the current champion{model.champion ? ` (v${model.champion.version})` : ""}.
+            <p className="text-xs text-muted-foreground" id="predict-note">
+              {!can("predict")
+                ? "Viewers can explore inputs and code; sending predictions needs the Editor role."
+                : model.champion
+                  ? `Served by the current champion (v${model.champion.version}).`
+                  : "No champion yet — train and promote a version to serve predictions."}
             </p>
             <PermissionGate capability="predict">
               <Button
@@ -355,6 +363,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
                 onClick={() => run()}
                 loading={predict.isPending}
                 disabled={!model.champion}
+                aria-describedby="predict-note"
               >
                 <Zap /> Predict
               </Button>
@@ -368,7 +377,10 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
               <CardTitle>Call it from code</CardTitle>
               <CardDescription>
                 Same request, with the inputs above. Create a key in{" "}
-                <Link to="/settings/api-keys" className="text-brand hover:underline">
+                <Link
+                  to="/settings/api-keys"
+                  className="text-brand underline decoration-brand/40 underline-offset-2 hover:decoration-brand"
+                >
                   Settings → API keys
                 </Link>
                 .
@@ -467,10 +479,13 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
                     <span className="tabular text-xs text-muted-foreground">
                       {formatPercent(Math.max(...Object.values(r.probabilities ?? { x: 0 })), 0)}
                     </span>
-                    <Badge variant={r.source === "ui" ? "brand" : "outline"} className="ml-auto">
+                    <Badge
+                      variant={r.source === "ui" ? "brand" : "outline"}
+                      className="ml-auto w-[72px] justify-center"
+                    >
                       {r.source}
                     </Badge>
-                    <span className="w-20 text-right text-xs text-muted-foreground">
+                    <span className="w-24 shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground">
                       <TimeAgo value={r.created_at} />
                     </span>
                   </li>
@@ -487,7 +502,8 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
 export default function PlaygroundPage() {
   const [params, setParams] = useSearchParams();
   const models = useModels();
-  const name = params.get("model") ?? models.data?.[0]?.name;
+  // "" (not undefined) until the models load, so the Select is controlled from the first render.
+  const name = params.get("model") ?? models.data?.[0]?.name ?? "";
   const model = useModel(name);
 
   return (
@@ -497,7 +513,7 @@ export default function PlaygroundPage() {
         description="Send a request to any champion model, see class probabilities, and label the result — exactly what your services do through the API."
         actions={
           <Select value={name} onValueChange={(v) => setParams({ model: v }, { replace: true })}>
-            <SelectTrigger className="w-72" aria-label="Model">
+            <SelectTrigger className="w-full sm:w-72" aria-label="Model">
               <SelectValue placeholder="Choose a model" />
             </SelectTrigger>
             <SelectContent>
@@ -513,7 +529,7 @@ export default function PlaygroundPage() {
       {model.isError ? (
         <ErrorState error={model.error} onRetry={() => model.refetch()} />
       ) : !model.data ? (
-        <div className="grid gap-4 xl:grid-cols-[1fr_400px]">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
           <Skeleton className="h-[420px] rounded-xl" />
           <Skeleton className="h-[420px] rounded-xl" />
         </div>

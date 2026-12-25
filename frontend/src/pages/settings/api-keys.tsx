@@ -39,7 +39,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { errorMessage } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/errors";
+import { toastError } from "@/lib/notify";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/lib/api/hooks";
 import type { ApiKey, ApiKeyCreated } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
@@ -143,7 +144,7 @@ function CreateKeyBody({ onDone }: { onDone: () => void }) {
 
 export default function ApiKeysSettings() {
   const { can, user } = useAuth();
-  const keys = useApiKeys();
+  const keys = useApiKeys(can("api_keys"));
   const revoke = useRevokeApiKey();
   const [createOpen, setCreateOpen] = useState(false);
   const [toRevoke, setToRevoke] = useState<ApiKey | null>(null);
@@ -207,7 +208,10 @@ export default function ApiKeysSettings() {
                     </TableRow>
                   ))
                 : keys.data.map((k) => (
-                    <TableRow key={k.id} className={k.revoked_at ? "opacity-60" : undefined}>
+                    <TableRow
+                      key={k.id}
+                      className={k.revoked_at ? "text-muted-foreground" : undefined}
+                    >
                       <TableCell className="font-medium">{k.name}</TableCell>
                       <TableCell>
                         <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
@@ -281,7 +285,7 @@ export default function ApiKeysSettings() {
                   await revoke.mutateAsync(toRevoke.id);
                   toast.success(`Revoked ${toRevoke.name}`);
                 } catch (err) {
-                  toast.error(errorMessage(err));
+                  toastError(err, { title: "Couldn't revoke the key" });
                 }
               }}
             >

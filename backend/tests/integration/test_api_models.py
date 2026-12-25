@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from typing import Any
 
 import pytest
@@ -230,3 +231,98 @@ def test_experiments_and_runs(env: Env) -> None:
     assert c.get(f"{API}/runs/does-not-exist", headers=h).status_code == 404
     assert c.get(f"{API}/runs?experiment_id=999999", headers=h).status_code == 404
     assert c.get(f"{API}/runs?model=nope", headers=h).status_code == 404
+
+
+def test_concurrent_promotions_keep_one_champion_and_a_consistent_trail(
+    client: Any, auth: Any, run_jobs: Any, model_name: str
+) -> None:
+    """R-03: racing promote calls end with one champion and an unbroken v_a -> v_b event chain."""
+    import threading
+
+    create_trained_model(client, auth.editor, run_jobs, model_name)
+    for _ in range(2):  # v2 and v3 as plain candidates
+        client.post(
+            f"{API}/jobs",
+            json={"type": "train", "model_name": model_name, "params": {"auto_promote": False}},
+            headers=auth.editor,
+        )
+    run_jobs()
+    headers = auth.editor
+    start = threading.Barrier(8)
+    codes: list[int] = []
+
+    def promote(version: int) -> None:
+        start.wait()
+        response = client.post(
+            f"{API}/models/{model_name}/versions/{version}/promote", headers=headers
+        )
+        codes.append(response.status_code)
+
+    threads = [threading.Thread(target=promote, args=(3 - i % 3,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert codes == [200] * 8
+    versions = client.get(f"{API}/models/{model_name}/versions", headers=auth.viewer).json()
+    champions = [v["version"] for v in versions if v["status"] == "champion"]
+    holders = [v["version"] for v in versions if "champion" in v["aliases"]]
+    assert len(champions) == 1
+    assert champions == holders
+    promoted = client.get(
+        f"{API}/events?model={model_name}&type=model.promoted&limit=100", headers=auth.viewer
+    ).json()["items"][::-1]
+    chain = [(e["payload"]["previous_version"], e["payload"]["version"]) for e in promoted]
+    for (_, before), (after_previous, _) in itertools.pairwise(chain):
+        assert after_previous == before
+    assert chain[-1][1] == champions[0]
+
+
+def test_guardrail_policy_and_decisions(
+    client: Any, auth: Any, run_jobs: Any, model_name: str
+) -> None:
+    """R-09: guardrails are part of the policy and of every gate decision against a champion."""
+    create_trained_model(client, auth.editor, run_jobs, model_name)
+    policy = client.get(f"{API}/models/{model_name}/policy", headers=auth.viewer).json()
+    assert policy["guardrail_metrics"] == ["log_loss", "roc_auc_ovr"]
+    assert policy["guardrail_tolerance"] == 0.05
+    for bad in (
+        {"guardrail_metrics": ["nope"]},
+        {"guardrail_metrics": ["log_loss", "log_loss"]},
+        {"guardrail_tolerance": 2},
+        {"guardrail_tolerance": -0.1},
+    ):
+        r = client.put(f"{API}/models/{model_name}/policy", json=bad, headers=auth.editor)
+        assert r.status_code == 422, (bad, r.text)
+    # a zero-tolerance log-loss guardrail: any calibration regression blocks promotion
+    r = client.put(
+        f"{API}/models/{model_name}/policy",
+        json={"guardrail_metrics": ["log_loss"], "guardrail_tolerance": 0.0},
+        headers=auth.editor,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["guardrail_metrics"] == ["log_loss"]
+    job = client.post(
+        f"{API}/jobs",
+        json={"type": "train", "model_name": model_name, "params": {"seed": 7}},
+        headers=auth.editor,
+    ).json()
+    run_jobs()
+    decision = client.get(f"{API}/jobs/{job['id']}", headers=auth.viewer).json()["result"][
+        "decision"
+    ]
+    assert [g["metric"] for g in decision["guardrails"]] == ["log_loss"]
+    guard = decision["guardrails"][0]
+    assert set(guard) == {"metric", "candidate", "champion", "tolerance", "passed"}
+    assert guard["passed"] is (guard["candidate"] <= guard["champion"] + 1e-9)
+    if decision["reason"] == "guardrail_failed":
+        assert decision["promote"] is False
+    # an empty list switches guardrails off
+    r = client.put(
+        f"{API}/models/{model_name}/policy", json={"guardrail_metrics": []}, headers=auth.editor
+    )
+    assert r.json()["guardrail_metrics"] == []
+    events = client.get(
+        f"{API}/events?model={model_name}&type=policy.updated", headers=auth.viewer
+    ).json()["items"]
+    assert events[0]["title"] == f"Automation policy updated for {model_name.title()}"

@@ -63,10 +63,13 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-          cache-dependency-glob: backend/pyproject.toml
+          cache-dependency-glob: |
+            backend/pyproject.toml
+            backend/requirements-dev.lock
 
+      # requirements-dev.lock pins the whole tree (refresh it as backend/README.md describes).
       - name: Install
-        run: uv pip install --system -e ".[dev,postgres]"
+        run: uv pip install --system --constraint requirements-dev.lock -e ".[dev,postgres]"
 
       - name: Ruff (lint)
         run: ruff check --output-format=github .
@@ -148,6 +151,52 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  security:
+    name: Security audit (pip-audit, bandit, npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/pyproject.toml
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install the backend environment
+        working-directory: backend
+        run: uv pip install --system -e ".[dev,postgres]"
+
+      # Audits the environment installed above (everything the backend and its
+      # tooling resolve to). The tools run from their own uvx environments so
+      # their dependencies are not audited along with ours.
+      # Ignored, with reason (review each on every bump):
+      # - CVE-2026-137940: Pillow ImageMath INT32_MIN / -1 crash, no fixed
+      #   release yet. Pillow comes in only through matplotlib, which renders
+      #   training charts from our own data; Driftwise never opens images or
+      #   calls ImageMath.
+      - name: pip-audit (Python dependencies)
+        run: |
+          PIPAPI_PYTHON_LOCATION="$(command -v python)" uvx --from "pip-audit>=2.10" pip-audit \
+            --skip-editable --desc \
+            --ignore-vuln CVE-2026-137940
+
+      - name: bandit (Python static analysis)
+        run: uvx --from "bandit>=1.9" bandit -r backend/src -q
+
+      # Production dependencies only: dev tooling never ships in the image.
+      - name: npm audit (frontend dependencies)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
   e2e:
     name: End-to-end (Playwright, mock API)
     runs-on: ubuntu-latest
@@ -218,6 +267,7 @@ jobs:
         run: |
           for f in scripts/*.sh; do bash -n "$f"; done
           shellcheck scripts/*.sh
+          shellcheck -s sh docker/nginx/entrypoint.d/*.envsh
 
       - name: PowerShell scripts
         shell: pwsh

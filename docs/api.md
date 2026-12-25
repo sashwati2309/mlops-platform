@@ -48,7 +48,10 @@ Roles are ordered **viewer < editor < admin**:
   launch jobs, manage their own API keys
 * `admin` — also manage users and see every API key
 
-An API key acts with the role of the user who created it.
+An API key acts with the role of the user who created it, with one exception: keys are machine
+credentials, so the **session-only** routes — `/api-keys` (all methods), `/users` (all methods)
+and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
+A leaked key can therefore never mint its own successor or touch accounts.
 
 ```bash
 curl -s -X POST $B/auth/login -H 'Content-Type: application/json' \
@@ -80,11 +83,35 @@ curl -s $B/auth/me -H "$H"
 
 Wrong credentials return `401 invalid_credentials` (the same answer for unknown emails, so accounts
 cannot be enumerated); a disabled account returns `403 account_disabled`; an expired token returns
-`401 token_expired`.
+`401 token_expired`, and a token issued before the user's password was changed returns
+`401 token_revoked`. The role is always read from the database, so a role change takes effect on
+the next request, and an API key always acts with its owner's current role. Five failed logins
+for the same e-mail from the same address within five minutes lock that combination out with
+`429 rate_limited` and a `Retry-After` header (configurable, see the backend README).
 
 ```json
 {"error":{"code":"invalid_credentials","message":"Invalid email or password","details":{}}}
 ```
+
+**Change your own password** (any role, console session only):
+
+```bash
+curl -s -X POST $B/auth/password -H "$H" -H 'Content-Type: application/json' \
+  -d '{"current_password":"driftwise","new_password":"<at least 8 characters>"}'
+```
+
+The answer has the same shape as `POST /auth/login`: a **fresh token** to keep using. Every token
+issued before the change is revoked (`401 token_revoked`, so other browsers are signed out); API
+keys keep working. Errors: `400 invalid_password` (wrong `current_password`, throttled like failed
+sign-ins with `429 rate_limited`), `422 password_unchanged` (same as the current one),
+`422 validation_error` (shorter than 8 characters), `403 session_required` (called with an API
+key). Admins reset someone else's password with `PATCH /users/{id} {"password": ...}`, which
+revokes that user's tokens the same way; operators without a working admin account run
+`driftwise reset-password EMAIL` on the server (it prompts for the new password). All three record
+a `user.password_changed` event.
+
+Tokens carry their issue time in whole seconds, so a token issued in the same second as a password
+change is still accepted.
 
 ## 2. Conventions and errors
 
@@ -97,11 +124,15 @@ cannot be enumerated); a disabled account returns `403 account_disabled`; an exp
 
 | Status | Typical codes |
 |---|---|
-| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `invalid_api_key` |
-| 403 | `forbidden` (role too low), `account_disabled` |
+| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key` |
+| 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
+| 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
 | 404 | `not_found` |
-| 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |
-| 422 | `validation_error`, `schema_error`, `schema_mismatch`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset` |
+| 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
+| 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
+| 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
+| 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
+| 500 | `internal_error`, `untrusted_model` (a model artifact failed the skops-only integrity check) |
 | 503 | `registry_unavailable` (MLflow down) |
 
 A role error (viewer trying to promote):
@@ -128,8 +159,15 @@ A request-validation error lists the offending fields:
 | GET | `/healthz` | public | Liveness: `{"status":"ok"}` |
 | GET | `/readyz` | public | Readiness: 200 when the database and MLflow answer, else 503 |
 | GET | `/metrics` | public | Prometheus metrics |
-| GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links |
+| GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links, upload limit (`max_upload_mb`) |
 | GET | `/api/v1/system/health` | viewer | Database, MLflow and worker status |
+
+`/readyz` and `/metrics` need no credentials on the API port, but the bundled web container
+(port 3000) answers `404` for both: readiness would tell outsiders which dependency is down, and
+the metrics name models and traffic. Probe and scrape the API from the internal network
+(`api:8000` on the compose network, or `127.0.0.1:8000` on the host); through the public URL use
+the authenticated `GET /api/v1/system/health` instead. See
+[Monitoring and logs](deployment.md#monitoring-and-logs).
 
 ```bash
 curl -s http://localhost:8000/readyz
@@ -162,7 +200,8 @@ curl -s $B/system/info
 
 ```json
 {"app_name":"Driftwise","version":"1.0.0","environment":"development","demo_mode":false,
- "mlflow_ui_url":"http://localhost:5000","object_store_console_url":"http://localhost:9001/rustfs/console/"}
+ "mlflow_ui_url":"http://localhost:5000","object_store_console_url":"http://localhost:9001/rustfs/console/",
+ "max_upload_mb":50}
 ```
 
 `/metrics` (excerpt) — HTTP metrics use route templates, so label cardinality stays bounded; job and
@@ -295,7 +334,10 @@ curl -s $B/models/iris-classifier/versions -H "$H"     # v3 shown; tags/params t
 
 Version statuses: `candidate`, `champion`, `archived`, `rejected`. Aliases: `champion` (served),
 `challenger` (latest candidate) and `previous` (the champion before the last promotion, used by
-rollback).
+rollback). The `champion` alias is the source of truth: the version holding it always reports
+`status: "champion"`, and a version still tagged champion without the alias (say, after a
+promotion raced in another process) reports `archived`. Promotions and rollbacks of one model
+are serialised, so concurrent calls never leave two champions.
 
 ```bash
 curl -s -X POST $B/models/iris-classifier/versions/1/promote -H "$H" \
@@ -307,6 +349,11 @@ curl -s -X POST $B/models/iris-classifier/rollback -H "$H" \
 Both return the resulting `ModelVersion`; serving switches immediately in the API process and
 within `MODEL_CACHE_TTL_SECONDS` in other processes. Rollback without a previous champion returns
 `409 no_previous_version`.
+
+**Rollback swaps, it does not walk back.** `previous` always names the champion that was replaced
+last, so a rollback from v3 to v2 makes v3 the new `previous`, and a second rollback returns to v3
+(v3 → v2 → v3), like an "undo / redo" toggle. To go further back, pass a version:
+`{"version": 1}` (or promote that version directly).
 
 ## 5. Predictions and feedback
 
@@ -357,13 +404,19 @@ curl -s -X POST $B/models/breast-cancer-screening/predict -H "X-API-Key: $DRIFTW
 ```
 
 Rows that do not match the schema return **422 `schema_error`** listing every problem; a model
-without a champion returns **409 `no_champion`**:
+without a champion returns **409 `no_champion`**. Every feature value must be a JSON number (a
+numeric string is accepted) that is finite and within float32 range (±3.4e38, what the models can
+score). The `details` object always has the same keys, each a sorted list of feature names:
+`missing`, `non_numeric` (text, booleans, lists, objects), `null` (`null` or an empty string),
+`non_finite` (`NaN`, `Infinity`, `1e999`), `out_of_range` (e.g. `1e39`), plus `fields` (all of
+them) and `expected` (the model's features in order):
 
 ```json
 {"error": {"code": "schema_error",
-  "message": "Request does not match the model schema: missing columns: petal_length, petal_width; non-numeric columns: sepal_length",
-  "details": {"missing": ["petal_length", "petal_width"], "non_numeric": ["sepal_length"], "invalid_labels": [],
-              "fields": ["petal_length", "petal_width", "sepal_length"],
+  "message": "Request does not match the model schema (missing: petal_length, petal_width; not a number: sepal_length; beyond the float32 range (±3.4e38): sepal_width)",
+  "details": {"missing": ["petal_length", "petal_width"], "non_numeric": ["sepal_length"], "null": [],
+              "non_finite": [], "out_of_range": ["sepal_width"],
+              "fields": ["petal_length", "petal_width", "sepal_length", "sepal_width"],
               "expected": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
 ```
 
@@ -373,7 +426,10 @@ without a champion returns **409 `no_champion`**:
   "details": {"model": "wine-quality"}}}
 ```
 
-**Feedback** — the label may be a class name or a class index:
+**Feedback** — the label is a class name, or a class index when the class names are words.
+Labels are matched by name first: for a model whose classes are `1` and `2` (straight from a CSV),
+`{"label": 2}` means class `"2"`, and `0` is rejected (`422 invalid_label`). Booleans are never
+labels.
 
 ```bash
 curl -s -X POST $B/predictions/c6174ea2-9f2c-4e1a-811c-c3ba234c05e0/feedback -H "$H" \
@@ -426,7 +482,11 @@ curl -s "$B/models/iris-classifier/traffic?hours=3&bucket_minutes=60" -H "$H"   
  "class_counts": {"virginica": 8, "setosa": 10, "versicolor": 9}}
 ```
 
-Empty buckets are included with `count: 0`, so charts need no gap filling.
+Empty buckets are included with `count: 0` and `null` latencies (draw them as gaps — `0 ms`
+would read as an improvement). The series covers exactly the rolling window `[now - hours, now]`:
+the first bucket is the one containing `now - hours` and counts only predictions from that instant
+on, the last one is the current, still-filling bucket. A 24 h series therefore usually has 25
+hourly buckets, and its counts add up to the model's `predictions_24h`.
 
 ## 6. Monitoring and drift
 
@@ -524,7 +584,7 @@ curl -s $B/monitoring/summary -H "$H"
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/jobs?model=&status=&type=&limit=&offset=` | viewer | Jobs, newest first (`status`/`type` accept comma lists) |
+| GET | `/jobs?model=&status=&type=&limit=&offset=` | viewer | Jobs, newest first (`status`/`type` accept comma lists; unknown values → 422) |
 | POST | `/jobs` | editor | Launch a job → 201 `Job` |
 | GET | `/jobs/{id}` | viewer | Status, progress, result and captured logs |
 | POST | `/jobs/{id}/cancel` | editor | Cancel a queued job; flag a running one |
@@ -536,6 +596,20 @@ curl -s $B/monitoring/summary -H "$H"
 | `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` |
 | `simulate_traffic` | `n` (200), `drift` (0–1), `drift_features?`, `label_fraction` (0.5), `noise?`, `seed?` | `n`, `labeled` |
 | `seed_demo` (admin) | — | seed summary |
+
+`status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo` (one value or a comma list); an
+unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
+empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
+
+`hyperparams` of `train` and `retrain_pipeline` jobs are checked when the job is created, with
+scikit-learn's own parameter validation for the chosen algorithm (default `random_forest`):
+unknown names (`{"foo": 1}`) and bad values (`{"n_estimators": -5}`) answer
+`422 invalid_params` with `details: {algorithm, errors: [{loc, msg}]}` and nothing is queued.
+
+A failed job's `error` and `logs` hold a one-line summary (`Error: ValueError: …`, install paths
+shown as `<python>`); the full traceback is written to the server log only, since every viewer
+can read job logs.
 
 The drift-triggered retrain from §6 trained v4 on 219 labelled production rows — and the
 **promotion gate protected production**: the champion, re-scored on the candidate's own hold-out
@@ -558,13 +632,26 @@ curl -s $B/jobs/38 -H "$H"
     "champion_metrics_source": "holdout",
     "decision": {"promote": false, "reason": "did_not_beat_champion",
                  "message": "Candidate accuracy 0.9000 vs champion 0.9375: improvement -0.0375 is below the required 0.0050 (higher is better).",
-                 "metric": "accuracy", "candidate_value": 0.9, "champion_value": 0.9375, "delta": -0.0375},
+                 "metric": "accuracy", "candidate_value": 0.9, "champion_value": 0.9375, "delta": -0.0375,
+                 "guardrails": [{"metric": "log_loss", "candidate": 0.195473, "champion": 0.227237, "tolerance": 0.05, "passed": true},
+                                {"metric": "roc_auc_ovr", "candidate": 0.98783, "champion": 0.98911, "tolerance": 0.05, "passed": true}]},
     "promoted": false, "n_train": 320, "n_test": 80, "n_production_rows": 219, "trigger": "drift", "retrained": true
   },
   "logs": "…\n16:31:48 INFO    driftwise.services.training: Registered iris-classifier v4 as challenger\n16:31:48 INFO    driftwise.services.training: Promotion decision for v4: did_not_beat_champion — …\n16:31:49 INFO    driftwise.job.retrain_pipeline: Job 38 succeeded in 1.5s\n",
   "progress": 1.0, "duration_s": 1.476, "…": "…"
 }
 ```
+
+**The promotion gate** (`decision.reason`): `no_champion` (first version, promoted),
+`beats_champion` (better by at least `promotion_min_delta` on `promotion_metric`, and every
+guardrail held), `did_not_beat_champion`, `below_floor`, `metric_missing`, and
+**`guardrail_failed`** — the candidate beat the champion on the primary metric but regressed on a
+guardrail metric by more than `guardrail_tolerance` (for example accuracy +0.04 while log loss went
+from 0.127 to 2.399: an overconfident, badly calibrated model). Whenever a champion exists,
+`decision.guardrails` reports each guardrail metric for both models (`candidate`/`champion` are
+`null` when either side lacks the metric, which then passes). The champion is always re-scored on
+the candidate's own hold-out (`champion_metrics_source: "holdout"`), so both sides of every
+comparison see the same rows.
 
 Launch jobs directly:
 
@@ -586,6 +673,7 @@ checks `schedule`, automatic retrains `drift`.
 | GET | `/datasets?model=` | viewer | Datasets, newest first |
 | POST | `/datasets` (multipart: `file`, `name?`, `model_name?`, `kind?`) | editor | Upload a CSV |
 | GET | `/datasets/{id}` | viewer | Metadata + profile + first 50 rows |
+| DELETE | `/datasets/{id}` | admin | Delete the dataset and its file → 204 (`409 dataset_in_use` while it is a model's reference) |
 | POST | `/models/{name}/reference` | editor | Make a dataset the model's reference (`{dataset_id}`) |
 
 ```bash
@@ -609,8 +697,49 @@ need a valid target column):
               "expected_columns": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
 ```
 
-Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten. A model's
-reference data only changes through `POST /models/{name}/reference`.
+Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten, and an upload
+that fails at any step leaves no file behind. A model's reference data only changes through
+`POST /models/{name}/reference`, which records a `reference.changed` event
+(`payload: {dataset_id, previous_dataset_id}`; setting the current reference again is a no-op).
+
+`DELETE /datasets/{id}` (admin) removes the row and its file under `DATA_DIR` and records
+`dataset.deleted`. A dataset that is any model's current reference is refused:
+
+```json
+{"error": {"code": "dataset_in_use",
+  "message": "Dataset 3 is the reference of iris-classifier; point those models at another reference first",
+  "details": {"models": ["iris-classifier"]}}}
+```
+
+**A reference must be able to train a model.** Creating a model from an upload
+(`"dataset": "dataset:<id>"`) and `POST /models/{name}/reference` refuse a dataset with fewer than
+20 complete rows, fewer than two classes, a class with a single row, a feature column with no
+values, or infinite / beyond-float32 values — with every problem at once:
+
+```json
+{"error": {"code": "invalid_reference",
+  "message": "This dataset cannot be a reference: 5 complete rows (at least 20 are needed)",
+  "details": {"problems": ["too_few_rows"], "n_rows": 5, "n_complete_rows": 5, "min_rows": 20,
+              "min_rows_per_class": 2, "class_counts": {"setosa": 3, "versicolor": 2},
+              "rare_classes": [], "empty_features": [], "non_finite_features": [],
+              "out_of_range_features": []}}}
+```
+
+Problem codes: `too_few_rows`, `single_class`, `rare_classes`, `empty_features`,
+`non_finite_values`, `out_of_range_values`.
+
+A model created from an upload uses the numeric columns as features; `ignored_columns` in the
+model (on `POST /models` and `GET /models/{name}`) lists the columns it left out (text or boolean
+columns — categorical features are out of scope), e.g. `["color"]`. Class names come from the
+target values (`1.0` → `"1"`, numeric classes sorted numerically).
+
+Upload limits: UTF-8 CSV text (a leading byte-order mark is fine) with a `.csv`, `.txt` or no
+extension (`422 unsupported_file_type` otherwise), no binary content (`422 invalid_csv`), at most
+1,000,000 rows (`422 too_many_rows`) and 500 columns, unique column names
+(`422 duplicate_columns`, checked before parsing so `x` and `x.1` never appear), and
+`MAX_UPLOAD_MB` (`413` while streaming). Any directory part of the client's file name is
+discarded. Values pandas can read but statistics cannot bin (±1e308) still upload; their
+histogram is simply empty.
 
 ## 9. Policies
 
@@ -626,6 +755,7 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 {"model_name": "iris-classifier", "enabled": true, "drift_check_interval_minutes": 30, "window_hours": 24,
  "min_samples": 100, "drift_share_threshold": 0.5, "ks_pvalue_threshold": 0.01, "psi_threshold": 0.25,
  "auto_retrain": true, "auto_promote": true, "promotion_metric": "accuracy", "promotion_min_delta": 0.01,
+ "guardrail_metrics": ["log_loss", "roc_auc_ovr"], "guardrail_tolerance": 0.05,
  "include_feedback": true, "updated_at": "2026-12-20T16:33:08.181034Z", "updated_by": "admin@driftwise.dev"}
 ```
 
@@ -641,12 +771,14 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 | `auto_promote` | Promote candidates that pass the gate | — |
 | `promotion_metric` | `accuracy`, `f1_macro`, `precision_macro`, `recall_macro`, `roc_auc_ovr`, `log_loss` (lower is better) | — |
 | `promotion_min_delta` | Required improvement over the champion | 0 – 0.5 |
+| `guardrail_metrics` | Secondary metrics (same names as `promotion_metric`) a candidate may not regress on while it beats the champion; `[]` turns guardrails off. Default `["log_loss", "roc_auc_ovr"]` | no repeats |
+| `guardrail_tolerance` | Largest allowed regression of each guardrail metric, in its own units (log loss may rise, ROC AUC may drop, by at most this much). Default `0.05` | 0 – 1 |
 | `include_feedback` | Train on labelled production rows as well as the reference | — |
 
 ## 10. Overview, events, experiments
 
 ```bash
-curl -s $B/overview -H "$H"       # kpis shown; also models[], recent_events[], traffic[] (24 hourly points)
+curl -s $B/overview -H "$H"       # kpis shown; also models[], recent_events[], traffic[] (hourly, last 24 h)
 ```
 
 ```json
@@ -654,11 +786,16 @@ curl -s $B/overview -H "$H"       # kpis shown; also models[], recent_events[], 
  "drift_alerts_7d": 1, "jobs_running": 0, "live_accuracy_7d": 0.9205, "labeled_24h": 312}
 ```
 
+`predictions_24h` and the latency KPIs cover the rolling window `[now - 24 h, now]`, the same
+window as `traffic[]`, so the traffic buckets add up to `predictions_24h` (see the traffic notes in
+§5 for bucket alignment and `null` latencies). On Postgres the p95 is computed in the database
+(`percentile_cont(0.95)`); SQLite computes it in Python.
+
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
 `model.rejected`, `model.rolled_back`, `drift.detected`, `drift.cleared`, `retrain.triggered`,
-`job.failed`, `dataset.uploaded`, `policy.updated`, `api_key.created`, `api_key.revoked`,
-`user.created`.
+`job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
+`api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"
@@ -682,10 +819,20 @@ model version they registered; `GET /runs/{run_id}` adds `metric_history` and th
 
 | Method | Path | Role |
 |---|---|---|
+| POST | `/auth/password` | any role (your own password) |
 | GET / POST | `/users` | admin |
 | PATCH / DELETE | `/users/{id}` | admin |
 | GET / POST | `/api-keys` | editor (own keys; admins see all) |
 | DELETE | `/api-keys/{id}` | editor (revoke) |
+
+All of these need a console session (`Authorization: Bearer`); an API key gets
+`403 session_required`:
+
+```json
+{"error": {"code": "session_required",
+  "message": "This action needs a signed-in console session; API keys cannot manage API keys, users or passwords",
+  "details": {"auth": "api_key"}}}
+```
 
 ```bash
 curl -s -X POST $B/users -H "$H" -H 'Content-Type: application/json' \

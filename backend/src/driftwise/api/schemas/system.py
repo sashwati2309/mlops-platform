@@ -16,6 +16,10 @@ class SystemInfo(Schema):
     demo_mode: bool
     mlflow_ui_url: str
     object_store_console_url: str
+    max_upload_mb: float = Field(
+        description="Largest dataset upload accepted (`MAX_UPLOAD_MB`), for client-side checks.",
+        examples=[50],
+    )
 
 
 class ComponentHealth(Schema):

@@ -37,12 +37,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { errorMessage } from "@/lib/api/client";
-import { useDatasets, useModel, useModels, useUploadDataset } from "@/lib/api/hooks";
+import { toastError } from "@/lib/notify";
+import { useDatasets, useModel, useModels, useSystemInfo, useUploadDataset } from "@/lib/api/hooks";
 import type { Dataset, DatasetKind } from "@/lib/api/types";
+import { UPLOAD_LIMITS } from "@/lib/constants";
 import { formatBytes, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { checkAgainstSchema, parseCsvPreview, type CsvPreview } from "./csv";
+import { checkAgainstSchema, checkUploadFile, parseCsvPreview, type CsvPreview } from "./csv";
 
 const KIND_VARIANT: Record<DatasetKind, "brand" | "info" | "neutral"> = {
   reference: "brand",
@@ -53,6 +54,7 @@ const KIND_VARIANT: Record<DatasetKind, "brand" | "info" | "neutral"> = {
 function UploadForm({ onDone }: { onDone: () => void }) {
   const models = useModels();
   const upload = useUploadDataset();
+  const info = useSystemInfo();
   const navigate = useNavigate();
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<CsvPreview | null>(null);
@@ -71,15 +73,14 @@ function UploadForm({ onDone }: { onDone: () => void }) {
         )
       : null;
 
+  const maxMb = info.data?.max_upload_mb ?? UPLOAD_LIMITS.maxMb;
+
   const accept = async (f: File | undefined) => {
     setFileError(null);
     if (!f) return;
-    if (!/\.csv$/i.test(f.name) && f.type !== "text/csv") {
-      setFileError("Only .csv files are supported.");
-      return;
-    }
-    if (f.size > 50 * 1024 * 1024) {
-      setFileError("Files up to 50 MB are supported.");
+    const problem = checkUploadFile(f, maxMb);
+    if (problem) {
+      setFileError(problem);
       return;
     }
     const p = parseCsvPreview(await f.text());
@@ -87,9 +88,15 @@ function UploadForm({ onDone }: { onDone: () => void }) {
       setFileError("The file needs a header row with at least two columns.");
       return;
     }
+    if (p.rowCount > UPLOAD_LIMITS.maxRows) {
+      setFileError(
+        `This file has ${formatNumber(p.rowCount)} rows; one upload holds at most ${formatNumber(UPLOAD_LIMITS.maxRows)}. Split it or upload a sample.`,
+      );
+      return;
+    }
     setFile(f);
     setPreview(p);
-    if (!name) setName(f.name.replace(/\.csv$/i, ""));
+    if (!name) setName(f.name.replace(/\.(csv|txt)$/i, ""));
   };
 
   const submit = async () => {
@@ -107,7 +114,7 @@ function UploadForm({ onDone }: { onDone: () => void }) {
       onDone();
       navigate(`/datasets/${ds.id}`);
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Upload failed" });
     }
   };
 
@@ -141,7 +148,7 @@ function UploadForm({ onDone }: { onDone: () => void }) {
         >
           <input
             type="file"
-            accept=".csv,text/csv"
+            accept={UPLOAD_LIMITS.accept}
             className="sr-only"
             aria-label="CSV file"
             onChange={(e) => void accept(e.target.files?.[0])}
@@ -159,7 +166,9 @@ function UploadForm({ onDone }: { onDone: () => void }) {
             <>
               <Upload className="size-8 text-muted-foreground" aria-hidden />
               <p className="text-[13px] font-medium">Drop a CSV here, or click to browse</p>
-              <p className="text-xs text-muted-foreground">Up to 50 MB</p>
+              <p className="text-xs text-muted-foreground">
+                .csv or .txt · up to {maxMb} MB and {formatNumber(UPLOAD_LIMITS.maxRows)} rows
+              </p>
             </>
           )}
         </label>

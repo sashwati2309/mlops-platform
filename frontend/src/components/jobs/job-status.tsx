@@ -4,9 +4,15 @@ import type { Job } from "@/lib/api/types";
 
 export function JobStatusCell({
   job,
+  showProgress = true,
 }: {
   job: Pick<Job, "status" | "progress" | "cancel_requested">;
+  /** The job page shows a full-width progress card, so its header shows the badge only. */
+  showProgress?: boolean;
 }) {
+  if (job.status === "running" && !showProgress) {
+    return <StatusBadge status="running" label={job.cancel_requested ? "Cancelling" : undefined} />;
+  }
   if (job.status === "running") {
     return (
       <div className="flex min-w-36 items-center gap-2.5">

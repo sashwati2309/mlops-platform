@@ -11,12 +11,23 @@ import {
   type PathParams,
 } from "msw";
 import type * as T from "@/lib/api/types";
+import { UPLOAD_LIMITS } from "@/lib/constants";
 import { APP_VERSION, getDb, type MockDb } from "./db";
+import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
 import { rngFor } from "./prng";
 
 const API = "*/api/v1";
 
 type Ctx = { db: MockDb; user: T.User; request: Request; params: PathParams };
+
+/** How the request authenticated: a console session (JWT) or an `X-API-Key`. */
+type Via = "session" | "api_key";
+
+/**
+ * Routes the API only accepts from a signed-in session, never from an API key (W4 contract §2): a
+ * leaked key must not be able to mint more keys, manage users or change a password.
+ */
+const SESSION_ONLY = /\/api\/v1\/(api-keys|users|auth\/password)(\/|$)/;
 
 function error(
   status: number,
@@ -29,17 +40,45 @@ function error(
 
 const notFound = (what: string) => error(404, "not_found", `${what} not found.`);
 
-function tokenFor(userId: number) {
-  return `mock.${userId}.${rngFor("tok", userId).hex(24)}`;
+/**
+ * `mock.<userId>.<random>[.<tokenVersion>]`. A password change bumps the user's `tokenVersion`, so
+ * every older token is revoked — like the API's `password_changed_at` check.
+ */
+function tokenFor(userId: number, version = 0) {
+  const base = `mock.${userId}.${rngFor("tok", userId, version).hex(24)}`;
+  return version ? `${base}.${version}` : base;
 }
 
-function currentUser(db: MockDb, request: Request): T.User | null {
+/**
+ * Test hook mirroring the API's 401 codes: a mock token whose last part is `expired` or `revoked`
+ * (e.g. `mock.1.revoked`) is answered like an expired JWT or one issued before a password change.
+ */
+function tokenProblem(request: Request): Response | null {
+  const auth = request.headers.get("authorization") ?? "";
+  if (!auth.startsWith("Bearer mock.")) return null;
+  const last = auth.split(".").at(-1);
+  if (last === "revoked") return mockErrorResponse("token_revoked");
+  if (last === "expired") return mockErrorResponse("token_expired");
+  return null;
+}
+
+/** A bearer token issued before the user's last password change. */
+function revokedByPasswordChange(db: MockDb, request: Request): boolean {
+  const auth = request.headers.get("authorization") ?? "";
+  if (!auth.startsWith("Bearer mock.")) return false;
+  const parts = auth.slice(7).split(".");
+  const user = db.users.find((u) => u.id === Number(parts[1]));
+  const version = Number(parts[3] ?? 0) || 0;
+  return !!user && version < (user.tokenVersion ?? 0);
+}
+
+function currentUser(db: MockDb, request: Request): { user: T.User; via: Via } | null {
   const auth = request.headers.get("authorization");
   if (auth?.startsWith("Bearer ")) {
     const parts = auth.slice(7).split(".");
     const id = Number(parts[1]);
     const user = db.users.find((u) => u.id === id && u.is_active);
-    if (parts[0] === "mock" && user) return stripPassword(user);
+    if (parts[0] === "mock" && user) return { user: stripPassword(user), via: "session" };
     return null;
   }
   const key = request.headers.get("x-api-key");
@@ -48,18 +87,22 @@ function currentUser(db: MockDb, request: Request): T.User | null {
     if (rec) {
       rec.last_used_at = new Date().toISOString();
       const user = db.users.find((u) => u.id === rec.userId);
-      return user ? stripPassword(user) : null;
+      return user ? { user: stripPassword(user), via: "api_key" } : null;
     }
   }
   return null;
 }
 
-function stripPassword(u: T.User & { password?: string }): T.User {
-  const { password: _p, ...rest } = u;
+function stripPassword(u: T.User & { password?: string; tokenVersion?: number }): T.User {
+  const { password: _p, tokenVersion: _v, ...rest } = u;
   return rest;
 }
 
 const ROLE_RANK: Record<T.Role, number> = { viewer: 0, editor: 1, admin: 2 };
+
+/** Login throttling, same defaults as the API (`LOGIN_MAX_ATTEMPTS`, `LOGIN_WINDOW_SECONDS`). */
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_WINDOW_S = 300;
 
 /** Realistic latency in the browser; instant in tests. */
 async function networkDelay() {
@@ -77,12 +120,20 @@ function route<P extends PathParams = PathParams, B extends DefaultBodyType = De
 ): HttpResponseResolver<P, B> {
   return async ({ request, params }) => {
     await networkDelay();
+    const forced = forcedFailure(request);
+    if (forced) return mockErrorResponse(forced);
     const db = getDb();
     db.tick();
     let user: T.User | null = null;
     if (role !== null) {
-      user = currentUser(db, request);
-      if (!user) return error(401, "unauthorized", "Authentication required. Sign in again.");
+      const problem = tokenProblem(request);
+      if (problem) return problem;
+      if (revokedByPasswordChange(db, request)) return mockErrorResponse("token_revoked");
+      const auth = currentUser(db, request);
+      if (!auth) return error(401, "unauthorized", "Authentication required. Sign in again.");
+      user = auth.user;
+      if (auth.via === "api_key" && SESSION_ONLY.test(new URL(request.url).pathname))
+        return mockErrorResponse("session_required");
       if (ROLE_RANK[user.role] < ROLE_RANK[role]) {
         return error(
           403,
@@ -156,6 +207,7 @@ export const handlers = [
         demo_mode: true,
         mlflow_ui_url: "http://localhost:5000",
         object_store_console_url: "http://localhost:9001/rustfs/console/",
+        max_upload_mb: UPLOAD_LIMITS.maxMb,
       }),
     ),
   ),
@@ -187,16 +239,34 @@ export const handlers = [
   http.post(
     `${API}/auth/login`,
     route<PathParams, T.LoginRequest>(null, ({ db, body }) => {
-      const user = db.users.find(
-        (u) => u.email.toLowerCase() === String(body?.email ?? "").toLowerCase(),
+      // Like the API: after LOGIN_MAX_ATTEMPTS (5) failures for an email within the 300 s
+      // window, answer 429 rate_limited with Retry-After until the oldest failure expires.
+      const email = String(body?.email ?? "").toLowerCase();
+      const now = Date.now();
+      const failures = (db.loginFailures[email] ?? []).filter(
+        (t) => now - t < LOGIN_WINDOW_S * 1000,
       );
-      if (!user || body.password !== user.password)
+      if (failures.length >= LOGIN_MAX_ATTEMPTS) {
+        const retryAfter = Math.min(
+          MOCK_RETRY_AFTER_S,
+          Math.ceil((failures[0]! + LOGIN_WINDOW_S * 1000 - now) / 1000),
+        );
+        return mockErrorResponse("rate_limited", {
+          details: { retry_after: retryAfter },
+          headers: { "Retry-After": String(retryAfter) },
+        });
+      }
+      const user = db.users.find((u) => u.email.toLowerCase() === email);
+      if (!user || body.password !== user.password) {
+        db.loginFailures[email] = [...failures, now];
         return error(401, "invalid_credentials", "Incorrect email or password.");
+      }
+      delete db.loginFailures[email];
       if (!user.is_active)
         return error(403, "inactive_user", "This account has been deactivated. Contact an admin.");
       user.last_login_at = new Date().toISOString();
       return HttpResponse.json<T.LoginResponse>({
-        access_token: tokenFor(user.id),
+        access_token: tokenFor(user.id, user.tokenVersion),
         token_type: "bearer",
         expires_in: 720 * 60,
         user: stripPassword(user),
@@ -206,6 +276,36 @@ export const handlers = [
   http.get(
     `${API}/auth/me`,
     route("viewer", ({ user }) => HttpResponse.json(user)),
+  ),
+  http.post(
+    `${API}/auth/password`,
+    route<PathParams, Partial<T.ChangePasswordRequest>>("viewer", ({ db, body, user }) => {
+      const rec = db.users.find((u) => u.id === user.id)!;
+      const next = String(body?.new_password ?? "");
+      if (body?.current_password !== rec.password)
+        return error(400, "invalid_password", "Current password is incorrect.");
+      if (next.length < 8)
+        return error(422, "validation_error", "Password must be at least 8 characters.", {
+          field: "new_password",
+        });
+      if (next === rec.password)
+        return error(
+          422,
+          "validation_error",
+          "The new password must differ from the current one.",
+          {
+            field: "new_password",
+          },
+        );
+      rec.password = next;
+      rec.tokenVersion = (rec.tokenVersion ?? 0) + 1;
+      return HttpResponse.json<T.LoginResponse>({
+        access_token: tokenFor(rec.id, rec.tokenVersion),
+        token_type: "bearer",
+        expires_in: 720 * 60,
+        user: stripPassword(rec),
+      });
+    }),
   ),
   http.get(
     `${API}/users`,
@@ -260,7 +360,11 @@ export const handlers = [
         ...(body.name !== undefined && { name: body.name }),
         ...(body.role && { role: body.role }),
         ...(body.is_active !== undefined && { is_active: body.is_active }),
-        ...(body.password && { password: body.password }),
+        ...(body.password && {
+          password: body.password,
+          // An admin reset revokes that user's existing sessions.
+          tokenVersion: (rec.tokenVersion ?? 0) + 1,
+        }),
       });
       return HttpResponse.json(stripPassword(rec));
     }),
@@ -358,11 +462,24 @@ export const handlers = [
       }
       if (db.model(body.name))
         return error(409, "conflict", `A model named '${body.name}' already exists.`);
-      if (!["iris", "wine", "breast_cancer"].includes(body.dataset))
-        return error(422, "validation_error", `Unknown dataset '${body.dataset}'.`, {
-          field: "dataset",
+      let upload: Parameters<MockDb["createModel"]>[2];
+      let ignored: string[] | undefined;
+      const uploadId = /^dataset:(\d+)$/.exec(body.dataset ?? "")?.[1];
+      if (uploadId) {
+        const ds = db.datasets.find((d) => d.id === Number(uploadId));
+        if (!ds) return notFound(`Dataset #${uploadId}`);
+        const learnt = db.defFromUpload(ds, body.target);
+        if ("error" in learnt)
+          return error(422, "validation_error", learnt.error, { field: "dataset" });
+        upload = { dataset: ds, def: learnt.def };
+        ignored = learnt.ignored;
+        ds.ignored_columns = ignored;
+      } else if (!["iris", "wine", "breast_cancer"].includes(body.dataset)) {
+        return error(422, "invalid_dataset", `Unknown dataset '${body.dataset}'.`, {
+          allowed: ["iris", "wine", "breast_cancer", "dataset:<id>"],
         });
-      const m = db.createModel(body, user.email);
+      }
+      const m = db.createModel(body, user.email, upload);
       let initialJob: number | null = null;
       if (body.train_now !== false) {
         initialJob = db.enqueue({
@@ -374,7 +491,11 @@ export const handlers = [
         }).id;
       }
       return HttpResponse.json<T.ModelDetail>(
-        { ...db.detail(m), initial_job_id: initialJob },
+        {
+          ...db.detail(m),
+          initial_job_id: initialJob,
+          ...(ignored !== undefined && { ignored_columns: ignored }),
+        },
         { status: 201 },
       );
     }),
@@ -783,7 +904,20 @@ export const handlers = [
         return error(422, "validation_error", "A CSV file is required.", { field: "file" });
       }
       if (!name) return error(422, "validation_error", "Name is required.", { field: "name" });
+      // Same limits as the API (services/datasets.py): extension allow-list, size, row count.
+      const fileName = (file as File).name ?? "upload.csv";
+      const ext = /\.[^./\\]+$/.exec(fileName)?.[0].toLowerCase() ?? "";
+      if (!UPLOAD_LIMITS.extensions.includes(ext) && ext !== "")
+        return mockErrorResponse("unsupported_file_type", {
+          message: `Only CSV files can be uploaded (got '${ext}')`,
+        });
+      if ((file as Blob).size > UPLOAD_LIMITS.maxMb * 1024 * 1024)
+        return mockErrorResponse("file_too_large", {
+          message: `File is larger than ${UPLOAD_LIMITS.maxMb} MB`,
+        });
       const csv = await (file as Blob).text();
+      if (csv.split(/\r?\n/).filter((l) => l.trim()).length - 1 > UPLOAD_LIMITS.maxRows)
+        return mockErrorResponse("too_many_rows");
       const header = (csv.split(/\r?\n/)[0] ?? "")
         .split(",")
         .map((c) => c.trim().replace(/^"|"$/g, ""));
@@ -823,6 +957,33 @@ export const handlers = [
       });
     }),
   ),
+  http.delete(
+    `${API}/datasets/:id`,
+    route<{ id: string }>("admin", ({ db, params, user }) => {
+      const idx = db.datasets.findIndex((d) => d.id === Number(params.id));
+      if (idx < 0) return notFound(`Dataset #${params.id}`);
+      const ds = db.datasets[idx]!;
+      const users = db.models.filter((m) => m.referenceDatasetId === ds.id).map((m) => m.name);
+      if (users.length)
+        return error(
+          409,
+          "dataset_in_use",
+          `Dataset '${ds.name}' is the reference dataset of ${users.join(", ")}; set another reference first.`,
+          { models: users },
+        );
+      db.datasets.splice(idx, 1);
+      db.addEvent({
+        type: "dataset.deleted",
+        severity: "info",
+        model_name: ds.model_name,
+        title: "Dataset deleted",
+        message: `${ds.name} (${ds.n_rows.toLocaleString("en-US")} rows) was deleted.`,
+        payload: { dataset_id: ds.id },
+        actor: user.email,
+      });
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
   http.post(
     `${API}/models/:name/reference`,
     route<{ name: string }, { dataset_id: number }>("editor", ({ db, params, body, user }) => {
@@ -839,10 +1000,9 @@ export const handlers = [
           { missing },
         );
       m.referenceDatasetId = ds.id;
-      ds.model_name = m.name;
-      ds.kind = "reference";
+      ds.model_name ??= m.name;
       db.addEvent({
-        type: "policy.updated",
+        type: "reference.changed",
         severity: "info",
         model_name: m.name,
         title: "Reference dataset changed",
@@ -875,10 +1035,19 @@ export const handlers = [
       if (body.drift_share_threshold <= 0 || body.drift_share_threshold > 1)
         errs.drift_share_threshold = "Must be in (0, 1].";
       if (body.psi_threshold <= 0) errs.psi_threshold = "Must be positive.";
+      if (
+        body.guardrail_tolerance !== undefined &&
+        (body.guardrail_tolerance < 0 || body.guardrail_tolerance > 1)
+      )
+        errs.guardrail_tolerance = "Must be between 0 and 1.";
       if (Object.keys(errs).length)
         return error(422, "validation_error", "Policy is invalid.", { fields: errs });
       const changed = Object.entries(body)
-        .filter(([k, v]) => (m.policy as unknown as Record<string, unknown>)[k] !== v)
+        .filter(
+          ([k, v]) =>
+            JSON.stringify((m.policy as unknown as Record<string, unknown>)[k]) !==
+            JSON.stringify(v),
+        )
         .map(([k]) => k);
       m.policy = {
         ...m.policy,
@@ -930,5 +1099,6 @@ function publicDataset(ds: MockDb["datasets"][number]): T.Dataset {
     columns: ds.columns,
     created_by: ds.created_by,
     created_at: ds.created_at,
+    ...(ds.ignored_columns && { ignored_columns: ds.ignored_columns }),
   };
 }

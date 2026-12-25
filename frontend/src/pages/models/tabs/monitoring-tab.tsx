@@ -15,7 +15,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useDriftReport, useDriftReports, useDriftTimeline } from "@/lib/api/hooks";
 import type { DriftReportSummary, ModelDetail } from "@/lib/api/types";
-import { formatDate, formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import {
+  formatDate,
+  formatDateTime,
+  formatNumber,
+  formatPercent,
+  formatWindow,
+} from "@/lib/format";
 
 export function MonitoringTab({
   model,
@@ -34,7 +40,7 @@ export function MonitoringTab({
   const policy = model.policy;
 
   if (timeline.isError)
-    return <ErrorState error={timeline.error} onRetry={() => timeline.refetch()} />;
+    return <ErrorState error={timeline.error} onRetry={() => timeline.refetch()} back={null} />;
 
   const points = timeline.data ?? [];
   const features = model.schema.features.map((f) => f.name);
@@ -58,9 +64,7 @@ export function MonitoringTab({
       id: "window",
       header: "Window",
       cell: (r) => (
-        <span className="text-muted-foreground">
-          {formatDate(r.window_start, "MMM d HH:mm")} → {formatDate(r.window_end, "HH:mm")}
-        </span>
+        <span className="text-muted-foreground">{formatWindow(r.window_start, r.window_end)}</span>
       ),
     },
     { id: "rows", header: "Rows", align: "right", cell: (r) => formatNumber(r.n_current) },
@@ -146,7 +150,7 @@ export function MonitoringTab({
             </PermissionGate>
           </CardHeader>
           <CardContent className="flex flex-1 flex-col">
-            {latest.isPending && latestId ? (
+            {reports.isPending || (latest.isPending && latestId) ? (
               <Skeleton className="h-40" />
             ) : lr ? (
               <>

@@ -26,7 +26,7 @@
       // Apply the persisted theme before first paint to avoid a flash.
       (function () {
         try {
-          var t = localStorage.getItem("driftwise.theme") || "dark";
+          var t = localStorage.getItem("driftwise.theme") || "system";
           var dark =
             t === "dark" ||
             (t === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);

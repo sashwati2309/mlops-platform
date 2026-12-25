@@ -47,9 +47,7 @@ describe("auth session", () => {
       ),
     );
     renderApp("/");
-    expect(
-      await screen.findByText("Database unavailable", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Database unavailable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Try again/ })).toBeInTheDocument();
   });
 });
@@ -96,6 +94,18 @@ describe("query client", () => {
 });
 
 describe("theme", () => {
+  it("defaults to the system preference when nothing is stored", () => {
+    window.matchMedia = vi.fn().mockImplementation(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    localStorage.removeItem("driftwise.theme");
+    const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
+    expect(result.current.theme).toBe("system");
+    expect(result.current.resolvedTheme).toBe("light");
+  });
+
   it("follows the system preference and persists explicit choices", async () => {
     const listeners: ((e: { matches: boolean }) => void)[] = [];
     window.matchMedia = vi.fn().mockImplementation(() => ({

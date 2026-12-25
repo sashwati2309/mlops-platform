@@ -1,21 +1,55 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { getDb } from "@/mocks/db";
+import { server } from "@/mocks/server";
 import { renderApp } from "@/test/utils";
 
 describe("Settings", () => {
   it("shows the profile and role cards", async () => {
     renderApp("/settings", { as: "editor" });
-    expect(
-      await screen.findByText("Jordan Patel", { selector: "h2" }, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Jordan Patel", { selector: "h2" })).toBeInTheDocument();
     expect(screen.getByText("editor@driftwise.dev", { selector: "p" })).toBeInTheDocument();
     expect(screen.getByText("Your role")).toBeInTheDocument();
   });
 
+  it("changes the own password and keeps the session on the fresh token", async () => {
+    const { user } = renderApp("/settings/profile", { as: "editor" });
+    await screen.findByRole("heading", { name: "Change password" });
+    const current = screen.getByLabelText("Current password");
+    const next = screen.getByLabelText("New password");
+    const confirm = screen.getByLabelText("Confirm new password");
+    // Client-side checks first: too short, same as current, mismatch.
+    await user.type(current, "driftwise");
+    await user.type(next, "short");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("At least 8 characters")).toBeInTheDocument();
+    await user.clear(next);
+    await user.type(next, "correct-Horse-battery-9");
+    expect(screen.getByText("Strong.")).toBeInTheDocument();
+    await user.type(confirm, "something-else");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("Passwords don't match")).toBeInTheDocument();
+    // A wrong current password is reported on its field (API: 400 invalid_password).
+    await user.clear(confirm);
+    await user.type(confirm, "correct-Horse-battery-9");
+    await user.clear(current);
+    await user.type(current, "not-my-password");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("That isn't your current password")).toBeInTheDocument();
+    await user.clear(current);
+    await user.type(current, "driftwise");
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect(await screen.findByText("Password changed")).toBeInTheDocument();
+    expect(getDb().users.find((u) => u.id === 2)!.password).toBe("correct-Horse-battery-9");
+    // The stored token was swapped for the fresh one and still works.
+    expect(localStorage.getItem("driftwise.token")).toMatch(/^mock\.2\..+\.1$/);
+    expect(screen.getByLabelText("Current password")).toHaveValue("");
+    expect(screen.getByText("Jordan Patel", { selector: "h2" })).toBeInTheDocument();
+  });
+
   it("changes theme and density", async () => {
     const { user } = renderApp("/settings/appearance");
-    await user.click(await screen.findByRole("radio", { name: /Light/ }, { timeout: 8000 }));
+    await user.click(await screen.findByRole("radio", { name: /Light/ }));
     await waitFor(() => expect(document.documentElement).not.toHaveClass("dark"));
     await user.click(screen.getByRole("radio", { name: "Compact" }));
     expect(document.documentElement.dataset.density).toBe("compact");
@@ -23,9 +57,7 @@ describe("Settings", () => {
 
   it("creates an API key, shows it once, and revokes keys", async () => {
     const { user } = renderApp("/settings/api-keys", { as: "admin" });
-    expect(
-      await screen.findByText("ci-pipeline", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("ci-pipeline")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Create key/ }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: "Create key" }));
@@ -51,16 +83,20 @@ describe("Settings", () => {
     );
   });
 
-  it("blocks API keys for viewers", async () => {
+  it("blocks API keys for viewers without asking the API (no 403)", async () => {
+    const paths: string[] = [];
+    const listener = ({ request }: { request: Request }) =>
+      paths.push(new URL(request.url).pathname);
+    server.events.on("request:start", listener);
     renderApp("/settings/api-keys", { as: "viewer" });
-    expect(
-      await screen.findByText("API keys need the Editor role", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("API keys need the Editor role")).toBeInTheDocument();
+    server.events.removeListener("request:start", listener);
+    expect(paths).not.toContain("/api/v1/api-keys");
   });
 
   it("lets admins add users and change roles", async () => {
     const { user } = renderApp("/settings/users", { as: "admin" });
-    expect(await screen.findByText("Sam Okafor", undefined, { timeout: 8000 })).toBeInTheDocument();
+    expect(await screen.findByText("Sam Okafor")).toBeInTheDocument();
     await user.click(screen.getByRole("combobox", { name: "Role for Sam Okafor" }));
     await user.click(await screen.findByRole("option", { name: "Editor" }));
     await waitFor(() =>
@@ -86,19 +122,40 @@ describe("Settings", () => {
     );
   });
 
+  it("lets admins reset another user's password after confirming", async () => {
+    const { user } = renderApp("/settings/users", { as: "admin" });
+    expect(await screen.findByText("Sam Okafor")).toBeInTheDocument();
+    // Admins change their own password on the profile page instead.
+    expect(screen.getByRole("link", { name: /Change yours/ })).toHaveAttribute(
+      "href",
+      "/settings/profile",
+    );
+    await user.click(screen.getByRole("button", { name: "Reset password for Sam Okafor" }));
+    const dialog = await screen.findByRole("dialog", { name: /Reset password for Sam Okafor/ });
+    await user.click(within(dialog).getByRole("button", { name: "Reset password" }));
+    expect(await within(dialog).findByText("At least 8 characters")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: /Generate/ }));
+    const input = within(dialog).getByLabelText("New password");
+    expect(input).toHaveAttribute("type", "text");
+    const generated = (input as HTMLInputElement).value;
+    expect(generated).toHaveLength(16);
+    await user.click(within(dialog).getByRole("button", { name: "Reset password" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const sam = getDb().users.find((u) => u.name === "Sam Okafor")!;
+    expect(sam.password).toBe(generated);
+    expect(sam.tokenVersion).toBe(1);
+    expect(await screen.findByText("Password reset for Sam Okafor")).toBeInTheDocument();
+  });
+
   it("hides user management from non-admins", async () => {
     renderApp("/settings/users", { as: "editor" });
-    expect(
-      await screen.findByText("Admins only", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Admins only")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Users/ })).not.toBeInTheDocument();
   });
 
   it("shows system health and platform links", async () => {
     renderApp("/settings/system");
-    expect(
-      await screen.findByText("Application database", undefined, { timeout: 8000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Application database")).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: /MLflow UI/ })).toHaveAttribute(
       "href",
       "http://localhost:5000",

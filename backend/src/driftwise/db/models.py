@@ -22,6 +22,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from driftwise.core.promotion import DEFAULT_GUARDRAIL_METRICS
 from driftwise.db.base import Base, UTCDateTime, utcnow
 
 ROLES = ("viewer", "editor", "admin")
@@ -50,6 +51,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Spec addition (P6-01): access tokens issued before this instant are rejected, so a
+    # password reset signs the user out everywhere.
+    password_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
     api_keys: Mapped[list[ApiKey]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -130,7 +134,8 @@ class Prediction(Base):
     source: Mapped[str] = mapped_column(String(20), default="api")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    label_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Indexed for the "labelled in the last 24 h" KPI (P6-02).
+    label_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
 
 
 class Job(Base):
@@ -184,11 +189,14 @@ class Event(Base):
     """Audit/activity log entry shown in the console's activity feed."""
 
     __tablename__ = "events"
+    # The per-model activity feed filters by model and pages newest first (P6-02); the composite
+    # index also serves plain model lookups, so it replaces the single-column one.
+    __table_args__ = (Index("ix_events_model_created", "model_name", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     type: Mapped[str] = mapped_column(String(60), index=True)
     severity: Mapped[str] = mapped_column(String(20), default="info")
-    model_name: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    model_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     title: Mapped[str] = mapped_column(String(300))
     message: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -214,6 +222,11 @@ class Policy(Base):
     auto_promote: Mapped[bool] = mapped_column(Boolean, default=True)
     promotion_metric: Mapped[str] = mapped_column(String(40), default="accuracy")
     promotion_min_delta: Mapped[float] = mapped_column(Float, default=0.005)
+    #: Secondary metrics a candidate may not regress on (migration 0004).
+    guardrail_metrics: Mapped[list[str]] = mapped_column(
+        JSON, default=lambda: list(DEFAULT_GUARDRAIL_METRICS)
+    )
+    guardrail_tolerance: Mapped[float] = mapped_column(Float, default=0.05)
     include_feedback: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)

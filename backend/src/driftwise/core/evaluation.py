@@ -23,25 +23,18 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
+from driftwise.core.metrics import METRIC_DIRECTIONS  # re-exported: direction of each metric
 from driftwise.core.schema import DatasetSchema
 
 __all__ = [
     "METRIC_DIRECTIONS",
     "compute_confusion_matrix",
+    "confusion_matrix_encoded",
     "evaluate",
     "feature_importance",
     "predict_proba_full",
+    "score_encoded",
 ]
-
-#: ``True`` when a larger value is better. Used by the promotion gate and the UI.
-METRIC_DIRECTIONS: dict[str, bool] = {
-    "accuracy": True,
-    "f1_macro": True,
-    "precision_macro": True,
-    "recall_macro": True,
-    "roc_auc_ovr": True,
-    "log_loss": False,
-}
 
 
 def _final_estimator(model: Any) -> Any:
@@ -92,8 +85,16 @@ def evaluate(model: Any, df: pd.DataFrame, schema: DatasetSchema) -> dict[str, f
     data = schema.validate_frame(df, require_target=True)
     if len(data) == 0:
         raise ValueError("cannot evaluate on an empty frame")
-    x = data[schema.feature_names]
-    y_true = data[schema.target].to_numpy(dtype=np.int64)
+    return score_encoded(
+        model, data[schema.feature_names], data[schema.target].to_numpy(dtype=np.int64), schema
+    )
+
+
+def score_encoded(
+    model: Any, x: pd.DataFrame, y_true: np.ndarray, schema: DatasetSchema
+) -> dict[str, float]:
+    """:func:`evaluate` on features and already-encoded class indices (no label parsing)."""
+    y_true = np.asarray(y_true, dtype=np.int64)
     y_pred = np.asarray(model.predict(x)).astype(np.int64)
     labels = np.union1d(y_true, y_pred)
 
@@ -123,9 +124,19 @@ def compute_confusion_matrix(
 ) -> list[list[int]]:
     """Confusion matrix over *all* schema classes: rows = true, columns = predicted."""
     data = schema.validate_frame(df, require_target=True)
-    y_true = data[schema.target].to_numpy(dtype=np.int64)
-    y_pred = np.asarray(model.predict(data[schema.feature_names])).astype(np.int64)
-    matrix = confusion_matrix(y_true, y_pred, labels=list(range(schema.n_classes)))
+    return confusion_matrix_encoded(
+        model, data[schema.feature_names], data[schema.target].to_numpy(dtype=np.int64), schema
+    )
+
+
+def confusion_matrix_encoded(
+    model: Any, x: pd.DataFrame, y_true: np.ndarray, schema: DatasetSchema
+) -> list[list[int]]:
+    """:func:`compute_confusion_matrix` on features and already-encoded class indices."""
+    y_pred = np.asarray(model.predict(x)).astype(np.int64)
+    matrix = confusion_matrix(
+        np.asarray(y_true, dtype=np.int64), y_pred, labels=list(range(schema.n_classes))
+    )
     return [[int(v) for v in row] for row in matrix]
 
 

@@ -4,6 +4,7 @@ import { Logo } from "@/components/common/logo";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip } from "@/components/ui/tooltip";
 import { useJobs, useSystemInfo } from "@/lib/api/hooks";
+import { IS_MOCK } from "@/lib/env";
 import { cn } from "@/lib/utils";
 import { NAV, type NavItem } from "./nav";
 
@@ -92,7 +93,7 @@ export function SidebarNav({
       {NAV.map((group, gi) => (
         <div key={gi} className="flex flex-col gap-0.5">
           {group.label && !collapsed && (
-            <p className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-muted-foreground/70 uppercase">
+            <p className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
               {group.label}
             </p>
           )}
@@ -139,7 +140,9 @@ export function EnvironmentBadge({ collapsed }: { collapsed?: boolean }) {
       </div>
       {info.data.demo_mode && (
         <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-          Seeded data, resets on reload.
+          {IS_MOCK
+            ? "Simulated in your browser, resets on reload."
+            : "Sample models and traffic, seeded at start-up."}
         </p>
       )}
     </div>
