@@ -189,3 +189,27 @@ cases incl. retrain and unknown names, none queued; a valid LR `C` still works),
 `Traceback` in the job log, traceback in the server log record), `test_job_logs_hide_install_paths`.
 Full run: ruff/format/mypy clean; `pytest --cov` → 621 passed, 2 skipped, 97 %.
 **Docs:** `docs/api.md` §2/§7, OpenAPI regenerated (filter descriptions, 422 on `GET /jobs`).
+
+### R-13, R-14, R-38 — Traffic buckets that add up, null latency, percentile in Postgres  (2026-12-25)
+**What:**
+- `services.predictions.rolling_window(now, hours)` is the one definition of "last N hours":
+  `[now - hours, now]`, both ends inclusive. `predictions_24h` (overview KPI and per-model
+  summary) and the traffic series use it, so `sum(traffic.count) == predictions_24h` on the
+  overview and on `/models/{name}/traffic` (W4 contract item 3). The series' first bucket is the
+  one containing `now - hours` (partial: only rows from that instant), the last is the current
+  bucket — a 24 h hourly series usually has 25 points. Rows stamped in the future (clock skew)
+  count nowhere.
+- Empty buckets: `avg_latency_ms` / `p95_latency_ms` are `null` (schemas `float | None`).
+- `overview.latency_kpis()`: on Postgres one query with `count`, `avg` and
+  `percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)` (same linear interpolation as numpy);
+  SQLite keeps the Python fallback.
+**Why:** review R-13 (latency charts dipped to 0 ms on empty hours), R-14 (KPI 1001 vs chart sum
+977), R-38 (all 24 h latencies loaded into Python per overview request).
+**Tests:** written first, seen failing: `test_series_sum_to_the_rolling_kpis` (rows just before /
+exactly at / inside / at the end of / after the window; fleet and per-model sums equal the KPIs;
+25 buckets; null exactly for empty buckets), `test_traffic_buckets` (partial first bucket, null
+latency), `test_latency_kpis_empty_window`, and `test_overview` now asserts the sum over HTTP.
+The aggregation tests also run against Postgres (see the final verification entry).
+Full run: ruff/format/mypy clean; `pytest --cov` → 623 passed, 2 skipped, 97 %.
+**Docs:** `docs/api.md` §5 (traffic notes), §10 (KPI window), OpenAPI regenerated (nullable
+latencies, descriptions).

@@ -150,7 +150,9 @@ def test_overview(env: Env) -> None:
     body = env.client.get(f"{API}/overview", headers=env.auth.viewer).json()
     assert body["kpis"]["models"] >= 1
     assert body["kpis"]["predictions_24h"] >= 1
-    assert len(body["traffic"]) == 24
+    # the last 24 h start mid-hour, so they span 25 hourly buckets (24 when exactly on the hour)
+    assert len(body["traffic"]) in (24, 25)
+    assert sum(p["count"] for p in body["traffic"]) == body["kpis"]["predictions_24h"]
     assert any(m["name"] == env.model for m in body["models"])
     assert body["recent_events"]
     assert "class_counts" not in body["traffic"][0]

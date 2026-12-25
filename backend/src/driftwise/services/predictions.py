@@ -186,9 +186,18 @@ def latency_stats(values: Sequence[float]) -> tuple[float, float]:
     return round(float(np.mean(values)), 4), _p95(values)
 
 
+def rolling_window(now: datetime, hours: int = 24) -> tuple[datetime, datetime]:
+    """``(start, end)`` of the rolling window behind every "last N hours" figure.
+
+    KPIs (``predictions_24h``) and traffic series both count predictions with
+    ``start <= created_at <= end``, so a chart's buckets always add up to the KPI next to it.
+    """
+    return now - timedelta(hours=hours), now
+
+
 def _bucket_latencies(
     seconds: np.ndarray, latencies: np.ndarray, step: int
-) -> dict[int, tuple[int, float, float]]:
+) -> dict[int, tuple[int, float | None, float | None]]:
     """``{bucket_start: (count, mean, p95)}`` for rows grouped into ``step``-second buckets."""
     if seconds.size == 0:
         return {}
@@ -196,7 +205,7 @@ def _bucket_latencies(
     order = np.argsort(keys, kind="stable")
     keys, latencies = keys[order], latencies[order]
     starts, first, counts = np.unique(keys, return_index=True, return_counts=True)
-    out: dict[int, tuple[int, float, float]] = {}
+    out: dict[int, tuple[int, float | None, float | None]] = {}
     for start, index, count in zip(starts, first, counts, strict=True):
         group = latencies[index : index + count]
         out[int(start)] = (
@@ -216,7 +225,14 @@ def traffic(
     now: datetime | None = None,
     class_counts: bool = True,
 ) -> list[dict[str, Any]]:
-    """Request counts and latency per time bucket, oldest first, with empty buckets filled in."""
+    """Request counts and latency per time bucket, oldest first, with empty buckets filled in.
+
+    The series covers exactly the rolling window ``[now - hours, now]`` (:func:`rolling_window`):
+    the first bucket is the one containing ``now - hours`` and only counts predictions from that
+    instant on, the last one is the current, still-filling bucket. So ``sum(count)`` equals the
+    matching "last N hours" KPI. Empty buckets report ``count: 0`` and ``null`` latencies (there
+    is no latency to show, and ``0`` would read as an improvement on a chart).
+    """
     if not 1 <= hours <= 24 * 90:
         raise ValidationFailedError("hours must be between 1 and 2160", code="invalid_range")
     if not 1 <= bucket_minutes <= 24 * 60:
@@ -225,14 +241,16 @@ def traffic(
         )
     if hours * 60 / bucket_minutes > 2000:
         raise ValidationFailedError("Too many buckets; widen bucket_minutes", code="invalid_range")
-    end = now or utcnow()
+    window_start, end = rolling_window(now or utcnow(), hours)
     bucket = timedelta(minutes=bucket_minutes)
     step = int(bucket.total_seconds())
-    start = _floor(end - timedelta(hours=hours), bucket) + bucket
+    start = _floor(window_start, bucket)  # first bucket: the one holding the window's start
     columns: list[Any] = [epoch_seconds(Prediction.created_at), Prediction.latency_ms]
     if class_counts:
         columns.append(Prediction.prediction)
-    query = select(*columns).where(Prediction.created_at >= start, Prediction.created_at <= end)
+    query = select(*columns).where(
+        Prediction.created_at >= window_start, Prediction.created_at <= end
+    )
     if model_name:
         query = query.where(Prediction.model_name == model_name)
     rows = session.execute(query).all()
@@ -249,7 +267,7 @@ def traffic(
     cursor = start
     while cursor <= end:
         key = _epoch(cursor)
-        count, avg, p95 = stats.get(key, (0, 0.0, 0.0))
+        count, avg, p95 = stats.get(key, (0, None, None))
         point: dict[str, Any] = {
             "ts": cursor,
             "count": count,
