@@ -203,3 +203,22 @@ out everywhere, and uploads must be CSV text (`.csv`/`.txt`/no extension, ≤ 1,
 proxying `/metrics` on the web port that link only works where the API port is reachable —
 `fix-web` / `fix-platform` should decide whether to keep it (then adjust this guide's Settings
 table).
+
+## Spec deviations
+None (documentation only).
+
+## Summary for the coordinator
+- Commits (one per task, `docs: …`): FD-01 demo.webp · FD-02 SECURITY.md · FD-03 CHANGELOG ·
+  FD-04 HANDOFF consolidation · FD-05 ROADMAP · FD-06 fresh numbers/URLs · FD-07 link check,
+  index, Windows notes · FD-08 user guide.
+- Final checks on the branch tip: strict link check 414 links/images/anchors in 47 files,
+  **0 broken**; 15/15 Mermaid blocks parse; 0 malformed table rows in owned files (two
+  pre-existing ones remain in files I do not own: `docs/design/SPEC.md:423`,
+  `docs/handoff/hardening.md:103` — unescaped `|` inside code spans in a table).
+- Measured: backend 526 passed / 2 skipped, 96.9 %; frontend 150 passed (lines 89.96 %) on the
+  second run — the first run hit the known `models.test.tsx` flake under load 15.
+- Follow-ups when other wave-3 branches land: `make dev-demo` (README no-Docker paragraph,
+  `setup-guide.md` §7.1); `/readyz` wording if it stays proxied; Settings → System metrics link
+  (`user-guide.md`); `testing.md` §2 flaky-test note and §8 integration-marker sentence
+  (`wip/fix-platform` `f901bc8` marks every integration module); CHANGELOG lines for wave-3
+  user-visible changes; ROADMAP W3 rows → ✅; a HANDOFF entry per wave-3 workstream.
