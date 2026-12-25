@@ -175,8 +175,10 @@ themes:
 SCREENSHOTS=1 SCREENSHOT_DIR=/tmp/shots npx playwright test screenshots --project=chromium
 ```
 
-The images under `docs/assets/screenshots/` and the demo GIF are generated
-this way, so they always show the current UI.
+The images under `docs/assets/screenshots/` and the hero image are generated
+this way, so they always show the current UI. The animated tour `docs/assets/demo.webp` is
+recorded by `npm run demo:record` (`e2e/demo-tour.spec.ts` plus an ffmpeg conversion); see
+[`docs/assets/README.md`](assets/README.md).
 
 ## 6. Platform checks and the compose smoke test
 

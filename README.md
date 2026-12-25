@@ -23,7 +23,7 @@
 [API](docs/api.md) ·
 [All docs](docs/README.md)
 
-<img src="docs/assets/demo.gif" alt="Driftwise demo: drift is detected, a retrain on production data is promoted, and live accuracy recovers" width="900">
+<img src="docs/assets/demo.webp" alt="Animated tour of the Driftwise console: sign in, overview, a drifting model, its drift report, a prediction in the playground, and promoting a challenger after review" width="900">
 
 </div>
 
