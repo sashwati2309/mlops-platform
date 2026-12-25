@@ -105,7 +105,7 @@ for the same e-mail from the same address within five minutes lock that combinat
 | 403 | `forbidden` (role too low), `account_disabled` |
 | 404 | `not_found` |
 | 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |
-| 422 | `validation_error`, `schema_error`, `schema_mismatch`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv` |
+| 422 | `validation_error`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
 | 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
 | 500 | `internal_error`, `untrusted_model` (a model artifact failed the skops-only integrity check) |
@@ -364,13 +364,19 @@ curl -s -X POST $B/models/breast-cancer-screening/predict -H "X-API-Key: $DRIFTW
 ```
 
 Rows that do not match the schema return **422 `schema_error`** listing every problem; a model
-without a champion returns **409 `no_champion`**:
+without a champion returns **409 `no_champion`**. Every feature value must be a JSON number (a
+numeric string is accepted) that is finite and within float32 range (±3.4e38, what the models can
+score). The `details` object always has the same keys, each a sorted list of feature names:
+`missing`, `non_numeric` (text, booleans, lists, objects), `null` (`null` or an empty string),
+`non_finite` (`NaN`, `Infinity`, `1e999`), `out_of_range` (e.g. `1e39`), plus `fields` (all of
+them) and `expected` (the model's features in order):
 
 ```json
 {"error": {"code": "schema_error",
-  "message": "Request does not match the model schema: missing columns: petal_length, petal_width; non-numeric columns: sepal_length",
-  "details": {"missing": ["petal_length", "petal_width"], "non_numeric": ["sepal_length"], "invalid_labels": [],
-              "fields": ["petal_length", "petal_width", "sepal_length"],
+  "message": "Request does not match the model schema (missing: petal_length, petal_width; not a number: sepal_length; beyond the float32 range (±3.4e38): sepal_width)",
+  "details": {"missing": ["petal_length", "petal_width"], "non_numeric": ["sepal_length"], "null": [],
+              "non_finite": [], "out_of_range": ["sepal_width"],
+              "fields": ["petal_length", "petal_width", "sepal_length", "sepal_width"],
               "expected": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
 ```
 
@@ -380,7 +386,10 @@ without a champion returns **409 `no_champion`**:
   "details": {"model": "wine-quality"}}}
 ```
 
-**Feedback** — the label may be a class name or a class index:
+**Feedback** — the label is a class name, or a class index when the class names are words.
+Labels are matched by name first: for a model whose classes are `1` and `2` (straight from a CSV),
+`{"label": 2}` means class `"2"`, and `0` is rejected (`422 invalid_label`). Booleans are never
+labels.
 
 ```bash
 curl -s -X POST $B/predictions/c6174ea2-9f2c-4e1a-811c-c3ba234c05e0/feedback -H "$H" \
@@ -616,13 +625,39 @@ need a valid target column):
               "expected_columns": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
 ```
 
-Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten. A model's
-reference data only changes through `POST /models/{name}/reference`.
+Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten, and an upload
+that fails at any step leaves no file behind. A model's reference data only changes through
+`POST /models/{name}/reference`.
+
+**A reference must be able to train a model.** Creating a model from an upload
+(`"dataset": "dataset:<id>"`) and `POST /models/{name}/reference` refuse a dataset with fewer than
+20 complete rows, fewer than two classes, a class with a single row, a feature column with no
+values, or infinite / beyond-float32 values — with every problem at once:
+
+```json
+{"error": {"code": "invalid_reference",
+  "message": "This dataset cannot be a reference: 5 complete rows (at least 20 are needed)",
+  "details": {"problems": ["too_few_rows"], "n_rows": 5, "n_complete_rows": 5, "min_rows": 20,
+              "min_rows_per_class": 2, "class_counts": {"setosa": 3, "versicolor": 2},
+              "rare_classes": [], "empty_features": [], "non_finite_features": [],
+              "out_of_range_features": []}}}
+```
+
+Problem codes: `too_few_rows`, `single_class`, `rare_classes`, `empty_features`,
+`non_finite_values`, `out_of_range_values`.
+
+A model created from an upload uses the numeric columns as features; `ignored_columns` in the
+model (on `POST /models` and `GET /models/{name}`) lists the columns it left out (text or boolean
+columns — categorical features are out of scope), e.g. `["color"]`. Class names come from the
+target values (`1.0` → `"1"`, numeric classes sorted numerically).
 
 Upload limits: UTF-8 CSV text (a leading byte-order mark is fine) with a `.csv`, `.txt` or no
 extension (`422 unsupported_file_type` otherwise), no binary content (`422 invalid_csv`), at most
-1,000,000 rows (`422 too_many_rows`) and 500 columns, and `MAX_UPLOAD_MB` (`413` while
-streaming). Any directory part of the client's file name is discarded.
+1,000,000 rows (`422 too_many_rows`) and 500 columns, unique column names
+(`422 duplicate_columns`, checked before parsing so `x` and `x.1` never appear), and
+`MAX_UPLOAD_MB` (`413` while streaming). Any directory part of the client's file name is
+discarded. Values pandas can read but statistics cannot bin (±1e308) still upload; their
+histogram is simply empty.
 
 ## 9. Policies
 

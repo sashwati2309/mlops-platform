@@ -64,3 +64,44 @@ merged feedback succeeds). Existing tests that asserted integer targets in
 `build_training_frame`/`generate_traffic` output now assert class names.
 Full run: ruff/format/mypy clean; `pytest --cov` → 568 passed, 2 skipped, 97 %.
 **Docs:** `docs/api/openapi.json` regenerated (feedback `label` description).
+
+### R-05, R-06, R-17 (features), R-18, R-20, R-21 — Input validation  (2026-12-25)
+**What:**
+- **R-05 references must be able to train.** `services.datasets.check_reference` runs on model
+  creation from an upload and on `POST /models/{name}/reference`: at least `MIN_REFERENCE_ROWS`
+  (20) complete rows, ≥ 2 classes with ≥ `MIN_ROWS_PER_CLASS` (2) rows each, no all-empty
+  feature, no infinite or beyond-float32 values. One `422 invalid_reference` lists every problem
+  (`problems`: `too_few_rows`, `single_class`, `rare_classes`, `empty_features`,
+  `non_finite_values`, `out_of_range_values`) with the counts behind them. A constant target is
+  caught before schema inference, so it is `invalid_reference` too (not `schema_mismatch`).
+- **R-06 float32 range.** `core.schema.MAX_FEATURE_MAGNITUDE` (float32 max): predict with `1e39`
+  is a 422, not a 500. Uploads with `±1e308` profile fine (the histogram is empty instead of
+  `np.histogram` raising; overflowing stats become `null`). `create_from_upload` profiles before
+  writing and deletes the file if the row/event/commit fails; `create_model` removes its
+  reference snapshot if its transaction fails — no orphan files on any failure path.
+- **R-17/R-18 one `schema_error` shape.** Predict validation classifies every value
+  (`classify_feature_value`) and reports all problems at once through `schema_error()`:
+  `details` always has `missing`, `non_numeric` (text, booleans, lists, objects), `null` (`null`,
+  empty string), `non_finite` (`NaN`, `Infinity`, `1e999`, also as strings), `out_of_range`,
+  `fields`, `expected`; the message lists the same groups. Booleans are no longer coerced to 1.
+  The fast path (all finite numbers within range) is unchanged in speed.
+- **R-20 `ignored_columns`** on `ModelDetail` (`POST /models`, `GET /models/{name}`): columns of the
+  source upload the model does not use (text/boolean). Computed from the source dataset's stored
+  columns, so it is empty for built-ins or when that upload was deleted.
+- **R-21 duplicate headers** are detected with the `csv` module before pandas renames them
+  (`422 duplicate_columns`, `details.columns`), including names that only differ by spaces.
+**Why:** review R-05, R-06, R-17, R-18, R-20, R-21.
+**Tests:** written first, seen failing: `test_references_that_cannot_train_are_rejected` (1 row,
+constant target, all-NaN column, single-row class, `1e39`, small reference via
+`POST /reference`), `test_model_lists_the_columns_it_ignores`,
+`test_duplicate_headers_are_rejected_before_parsing`,
+`test_extreme_values_upload_without_a_500_or_orphans`, `test_failed_upload_leaves_no_file`,
+`test_every_bad_value_gets_the_same_detail_shape` (17 values), `test_problems_are_grouped_across_rows`,
+`test_largest_float32_values_are_accepted`, predict with `1e39`/`"NaN"`/`true` over HTTP. The spy
+test for wide frames now checks the width of the frame handed to the model.
+Full run: ruff/format/mypy clean; `pytest --cov` → 597 passed, 2 skipped, 97 %.
+**Docs:** `docs/api.md` (error table, `schema_error` shape, `invalid_reference`, `ignored_columns`,
+duplicate headers, label matching), `backend/README.md` (untrusted input), OpenAPI regenerated.
+**Spec deviations:** `ModelDetail.ignored_columns` (W4 contract item 5); prediction
+`schema_error.details` no longer carries the unused `invalid_labels` key (it now has the fixed keys
+above).

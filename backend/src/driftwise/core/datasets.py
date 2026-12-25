@@ -406,6 +406,18 @@ def _finite_or_none(value: Any) -> float | None:
     return number if np.isfinite(number) else None
 
 
+def _histogram(values: np.ndarray, bins: int) -> tuple[np.ndarray, np.ndarray]:
+    """``np.histogram``, or no bins when the value range overflows float64 (e.g. ±1e308)."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        try:
+            counts, edges = np.histogram(values, bins=bins)
+        except ValueError:  # "Too many bins for data range"
+            return np.array([], dtype=np.int64), np.array([], dtype=np.float64)
+    if not np.isfinite(edges).all():
+        return np.array([], dtype=np.int64), np.array([], dtype=np.float64)
+    return counts, edges
+
+
 def profile(df: pd.DataFrame, schema: DatasetSchema, *, bins: int = 10) -> dict[str, Any]:
     """Summary statistics for a dataset, JSON-safe (``NaN`` becomes ``None``).
 
@@ -422,17 +434,19 @@ def profile(df: pd.DataFrame, schema: DatasetSchema, *, bins: int = 10) -> dict[
         values = values.where(np.isfinite(values))  # +/-inf counts as missing
         present = values.dropna().to_numpy()
         if present.size:
-            counts, edges = np.histogram(present, bins=bins)
-            quantiles = np.quantile(present, [0.25, 0.5, 0.75])
-            stats = {
-                "mean": _finite_or_none(present.mean()),
-                "std": _finite_or_none(present.std(ddof=1)) if present.size > 1 else None,
-                "min": _finite_or_none(np.min(present)),
-                "p25": _finite_or_none(quantiles[0]),
-                "p50": _finite_or_none(quantiles[1]),
-                "p75": _finite_or_none(quantiles[2]),
-                "max": _finite_or_none(np.max(present)),
-            }
+            counts, edges = _histogram(present, bins)
+            # Extreme magnitudes (1e308) overflow sums and spreads: those stats become None.
+            with np.errstate(over="ignore", invalid="ignore"):
+                quantiles = np.quantile(present, [0.25, 0.5, 0.75])
+                stats = {
+                    "mean": _finite_or_none(present.mean()),
+                    "std": _finite_or_none(present.std(ddof=1)) if present.size > 1 else None,
+                    "min": _finite_or_none(np.min(present)),
+                    "p25": _finite_or_none(quantiles[0]),
+                    "p50": _finite_or_none(quantiles[1]),
+                    "p75": _finite_or_none(quantiles[2]),
+                    "max": _finite_or_none(np.max(present)),
+                }
             histogram = {
                 "bin_edges": [float(e) for e in edges],
                 "counts": [int(c) for c in counts],
