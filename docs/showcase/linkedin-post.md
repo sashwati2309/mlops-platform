@@ -77,7 +77,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 > control plane with RBAC and hashed API keys, a React 19 + TypeScript console, Prometheus
 > metrics, and CI that boots the full Docker stack and smoke-tests it.
 >
-> 629 backend tests at 97 % coverage, 241 frontend tests, 118 Playwright end-to-end tests.
+> 637 backend tests at 97 % coverage, 241 frontend tests, 118 Playwright end-to-end tests.
 >
 > Repository with architecture docs and ADRs: [link]
 >

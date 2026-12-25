@@ -330,3 +330,25 @@ and `/metrics`, password management, guardrails, dataset delete, models from upl
 handoff file).
 **Docs updated:** see the handoff file.
 **Next / caveats:** Details: [`handoff/w4-docs.md`](handoff/w4-docs.md).
+
+### W5-01..W5-03 — Reliability fixes on the final stack  (2026-12-25, branch `release/05-docs-demo`)
+**What:** On top of `duet/05-docs-demo`:
+- **SQLite CI failure (PR #5):** SQLite 3.45 rounds fractional seconds, so rows at .9995 s fell
+  into the next traffic bucket and two aggregation tests failed in CI. Fractions are now cut off.
+- **Jobs and worker:** heartbeats during long jobs; jobs of killed workers are recovered without a
+  second restart; cancelling a finished job answers `409`; a cancel during the promotion decision
+  no longer hides a promotion.
+- **Promotion gate:** a champion that cannot be scored is no longer treated as "no champion".
+- **Auth:** the token of a deleted user no longer works for a later account with the same id
+  (SQLite reuses ids).
+- **Tooling:** `scripts/check-docs-links.py` runs in CI; `make setup` / `dev.ps1 setup` install
+  from `backend/requirements-dev.lock`.
+**Why:** Red CI on PR #5, and bugs found in a review of the auth, job queue and promotion code.
+**Tests / dry run:** every bug has a regression test that failed before its fix. Full run on this
+branch: backend 637 passed, 2 skipped, 96.80% coverage; frontend 241 passed, 91.2 % lines; Playwright 118 passed, 50 skipped (opt-in specs); `make demo` healthy
+and `make smoke` 6 of 6.
+**Docs updated:** `CHANGELOG.md`, `docs/ROADMAP.md`, `docs/testing.md`, this file.
+**Next / caveats:** found by reading, not fixed: two trainings of one model on two workers can both
+be judged against the same old champion; concurrent requests can remove the last two admins;
+parallel sign-ins can pass the rate limit before their failures are counted; creating the same
+user or model at the same moment may answer 500 instead of 409.

@@ -235,7 +235,7 @@ every pull request.
 
 | Suite | Size | Coverage |
 |---|---|---|
-| Backend — pytest unit + integration, including the full closed loop, an RBAC matrix over every endpoint and security tests for every route | **629** passing (2 skipped) | **97 %** (branch) |
+| Backend — pytest unit + integration, including the full closed loop, an RBAC matrix over every endpoint and security tests for every route | **637** passing (2 skipped) | **97 %** (branch) |
 | Frontend — Vitest utilities, components, pages against MSW, axe accessibility audit | **241** passing tests | **91 %** lines |
 | End-to-end — Playwright, desktop + mobile, mock API; axe checks on 16 pages in both themes, a console-clean sweep over 29 routes | **118** passing tests | — |
 | Security — `pip-audit`, `bandit`, `npm audit` | CI job | — |

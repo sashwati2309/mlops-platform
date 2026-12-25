@@ -205,7 +205,7 @@ R-01..R-39) fixed on top of wave 3, with the coordinator-approved API additions 
 | W4-17 | HANDOFF entries for waves 3 and 4; roadmap statuses | — | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
 | W4-18 | Review resolution table | R-01..R-39 | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
 | W4-19 | Accuracy pass over README, guides, SECURITY.md, CONTRIBUTING.md and the showcase kit (numbers, `make dev-demo`, internal-only probes, passwords, guardrails, no "open source" claim) | R-01 (docs), R-07 (docs), R-16 (docs), R-25, R-26 (docs) | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
-| W4-20 | Re-verify the integrated branch (backend, frontend, e2e, `make demo` + smoke, link check), push to a new branch, open draft PRs 4 and 5 | — | coordinator | ⬜ |
+| W4-20 | Re-verify the integrated branch (backend, frontend, e2e, `make demo` + smoke, link check), push to a new branch, open draft PRs 4 and 5 | — | coordinator | ✅ PRs #4 and #5; SQLite CI fix and reliability fixes follow on `release/05-docs-demo` |
 
 ## Phase 7 — Commercial readiness (last, `duet/06-commercial`, PR 6) — ⬜ not started
 

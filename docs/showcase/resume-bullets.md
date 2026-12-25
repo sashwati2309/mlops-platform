@@ -44,7 +44,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 6. **Delivered a product-grade React 19 + TypeScript console** (~20 screens, light/dark design
    system, command palette, mobile layout) with automated axe accessibility audits and a mock
    mode that runs the full UI without a backend.
-7. **Reached 97 % backend coverage across 629 pytest tests and 91 % frontend line coverage
+7. **Reached 97 % backend coverage across 637 pytest tests and 91 % frontend line coverage
    across 241 Vitest tests**, plus 118 Playwright end-to-end tests with accessibility and
    console-error checks, a CI security audit and a CI smoke test of the full Docker stack.
 8. **Packaged the platform for one-command setup on Windows, macOS and Linux** — non-root
@@ -60,7 +60,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 
 * Self-healing MLOps platform: drift detection → retraining on production data → gated promotion → hot reload.
 * FastAPI + MLflow 3 control plane; React/TypeScript console; Postgres; Docker; GitHub Actions CI.
-* 629 backend tests (97 % coverage), 241 frontend tests (91 % lines), 118 Playwright e2e tests.
+* 637 backend tests (97 % coverage), 241 frontend tests (91 % lines), 118 Playwright e2e tests.
 * Native drift engine (KS, PSI, JS); fair promotion gate; DB-backed job queue with atomic claims.
 
 ## Matching the job description

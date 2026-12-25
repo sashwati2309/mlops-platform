@@ -53,7 +53,7 @@ the same time:
 
 | Suite | Result | Coverage | Threshold |
 |---|---|---|---|
-| Backend (`pytest --cov`) | **629 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
+| Backend (`pytest --cov`) | **637 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
 | Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | **153 passed** — the database-sensitive subset (migrations `0001`–`0004` incl. the Postgres parity test, policies and events, SQL aggregates incl. `percentile_cont`, models, datasets, auth, RBAC, jobs, serving, seed, system), run by the w4-backend workstream on 2026-12-25 | — | — |
 | Frontend (`npm run test:coverage`) | **241 passed** in 25 files | lines **91 %** | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
 | E2E (`npm run test:e2e`) | **118 passed**, 0 failed (11 specs: axe on 16 pages × 2 themes, a console-clean sweep over 29 routes) in the Playwright Docker image; opt-in screenshot, demo-tour and real-stack specs are skipped by default | — | green in CI, traces on failure |
@@ -269,7 +269,7 @@ The owner's rule for this repository: **dry-run and test everything before every
 
    ```text
    Tests:
-   - pytest --cov → 629 passed, 2 skipped; coverage 97 %
+   - pytest --cov → 637 passed, 2 skipped; coverage 97 %
    - npm run test:coverage → 241 passed; lines 91 %
    - scripts/smoke.sh --base-url http://localhost:8000 → all checks passed
    ```
