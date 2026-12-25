@@ -205,3 +205,19 @@ is kept for older bandit); npm audit → 0 vulnerabilities, exit 0. `actionlint`
 audit". SECURITY.md: "Dependencies are audited in CI (`pip-audit`, `npm audit --omit=dev`,
 `bandit`); accepted advisories are listed with their reason in the workflow." CHANGELOG:
 "Added: CI security job (pip-audit, bandit, npm audit)."
+
+### FP-07 — ADR 0005 retitled and made coherent  (2026-12-25)
+**What:** `docs/adr/0005-postgres-and-minio.md` is now "ADR 0005: Postgres for state,
+S3-compatible object storage, SQLite for dev". Context/Decision/Consequences rewritten
+vendor-neutrally (Postgres 16 with `driftwise` + `mlflow` databases; artifacts via the plain S3
+API with a bundled `objectstore` service — MinIO originally, RustFS since the update; SQLite +
+local artifacts for `driftwise dev`), so the dated "Update (2026-12-20): RustFS replaces MinIO"
+section reads as an amendment instead of contradicting the body. The update section and its
+anchor are unchanged. The file name keeps its slug (comment in the file) because
+`docs/deployment.md`, `docs/configuration.md`, `docs/architecture.md` and `docs/README.md` link
+to it.
+**Tests:** throwaway link/anchor checker over the ADR, `docs/deployment.md`,
+`docs/configuration.md`, `docs/performance.md`, `backend/README.md`, `docs/architecture.md`,
+`docs/README.md` → 0 broken links/anchors (including `#update-2026-12-20-rustfs-replaces-minio`
+and `../configuration.md#object-storage`).
+**For fix-docs:** `docs/README.md` labels it "0005 Postgres + S3 storage" — already consistent.
