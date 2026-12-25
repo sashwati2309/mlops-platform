@@ -163,10 +163,10 @@ cmd_setup() {
     if command -v uv >/dev/null; then run uv venv "$VENV"; else run "$PYTHON" -m venv "$VENV"; fi
   fi
   if command -v uv >/dev/null; then
-    run uv pip install --python "$VENV_PY" -e "backend[dev]"
+    run uv pip install --python "$VENV_PY" -c backend/requirements-dev.lock -e "backend[dev]"
   else
     run "$VENV_PY" -m pip install --upgrade pip
-    run "$VENV_PY" -m pip install -e "backend[dev]"
+    run "$VENV_PY" -m pip install -c backend/requirements-dev.lock -e "backend[dev]"
   fi
   (cd frontend && run npm ci)
   ok "Setup complete — next: scripts/dev.sh dev"

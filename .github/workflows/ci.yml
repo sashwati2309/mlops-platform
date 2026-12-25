@@ -250,6 +250,11 @@ jobs:
       - name: Install tools
         run: pip install shellcheck-py actionlint-py ruff pytest "moto[s3]" boto3 check-jsonschema
 
+      - name: Documentation links
+        run: |
+          python3 scripts/check-docs-links.py --self-test
+          python3 scripts/check-docs-links.py
+
       - name: Compose files
         run: |
           docker compose config -q

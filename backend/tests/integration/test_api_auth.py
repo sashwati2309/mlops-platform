@@ -192,11 +192,18 @@ def test_api_key_flow(client: Any, auth: Any) -> None:
 
 # ------------------------------------------------------------------------- change password
 def _backdated_token(ctx: Any, user_id: int, role: str) -> dict[str, str]:
-    """A token issued 30 s ago (iat has one-second resolution, see security.token_predates)."""
+    """A token issued 30 s ago (iat has one-second resolution, see security.token_predates).
+
+    The account is backdated too: a token older than its account is always refused.
+    """
     from datetime import UTC, datetime, timedelta
 
+    from driftwise.db.models import User
     from driftwise.services import security
 
+    with ctx.db.session() as session:
+        session.get(User, user_id).created_at = datetime.now(UTC) - timedelta(hours=1)
+        session.commit()
     token, _ = security.create_access_token(
         user_id,
         role,

@@ -81,7 +81,7 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
   tests (`scripts/smoke.sh`, `scripts/smoke.ps1`).
 - **Production deployment** — non-root multi-stage images, nginx with security headers, a Caddy
   HTTPS overlay, configuration reference, deployment guide with backups and upgrades.
-- **Tests** — 631 backend tests (629 passed, 2 skipped, 97 % coverage: unit, integration, the
+- **Tests** — 639 backend tests (637 passed, 2 skipped, 97 % coverage: unit, integration, the
   full closed loop, an RBAC matrix over every route, SQLite and PostgreSQL), 241 frontend
   unit/component/page tests in 25 files with an axe audit (91 % line coverage), and a
   Playwright suite of 118 end-to-end tests (desktop and mobile, axe checks on 16 pages in both
@@ -220,6 +220,12 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
 - `MLFOW_REGISTRY_URI` typo in the legacy inference image.
 - Manual steps on a fresh install (exporting `.env` in PowerShell, creating the artifact bucket
   by hand in the MinIO console) are automated.
+- Workers send heartbeats during long jobs, and jobs of killed workers are recovered without
+  another restart.
+- Cancelling a training job never hides a promotion; cancelling a finished job answers `409`.
+- A champion that cannot be scored is no longer replaced automatically.
+- On SQLite, traffic and accuracy buckets no longer round rows into the next bucket, and the
+  token of a deleted user no longer works for a later account that reuses the id.
 
 [Unreleased]: https://github.com/sashwati2309/mlops-platform/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/sashwati2309/mlops-platform/releases/tag/v1.0.0

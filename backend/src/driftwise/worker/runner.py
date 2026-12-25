@@ -14,6 +14,8 @@ import socket
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +33,12 @@ if TYPE_CHECKING:
     from driftwise.services.context import AppContext
 
 logger = logging.getLogger(__name__)
+
+#: How often a worker refreshes its heartbeat while a job blocks its loop.
+HEARTBEAT_SECONDS = 10.0
+#: How often a worker looks for jobs of dead workers, and how long a silent worker counts as alive.
+RECOVER_SECONDS = 60.0
+ORPHAN_AFTER = timedelta(minutes=2)
 
 
 def default_worker_id() -> str:
@@ -56,6 +64,7 @@ class Worker:
         self.log_flush_interval = log_flush_interval
         self._stop = threading.Event()
         self._last_tick = 0.0
+        self._last_recover: float | None = None
         self._started_at = utcnow()
         self.jobs_run = 0
 
@@ -98,10 +107,43 @@ class Worker:
     def recover(self) -> int:
         """Fail jobs left ``running`` by workers that died."""
         with self.ctx.db.session() as session:
-            count = job_service.recover_orphans(session, stale_after=timedelta(minutes=2))
+            count = job_service.recover_orphans(session, stale_after=ORPHAN_AFTER)
         if count:
             logger.warning("Marked %d orphaned job(s) as failed", count)
         return count
+
+    def maybe_recover(self) -> int:
+        """Run :meth:`recover` at most every ``RECOVER_SECONDS``.
+
+        Once at start-up is not enough: a worker killed seconds ago still has a recent heartbeat
+        when its replacement starts, and its job would stay ``running`` and block the scheduler.
+        """
+        now = time.monotonic()
+        if self._last_recover is not None and now - self._last_recover < RECOVER_SECONDS:
+            return 0
+        self._last_recover = now
+        return self.recover()
+
+    @contextmanager
+    def _keep_alive(self, job_id: int) -> Iterator[None]:
+        """Refresh the heartbeat in the background while a job blocks the loop.
+
+        Otherwise a long job makes a healthy worker look dead: the health check reports it down
+        and another worker's :meth:`recover` fails its job.
+        """
+        done = threading.Event()
+
+        def beat() -> None:
+            while not done.wait(HEARTBEAT_SECONDS):
+                self.heartbeat(job_id)
+
+        thread = threading.Thread(target=beat, name=f"job-{job_id}-heartbeat", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join(timeout=5)
 
     def run_forever(self) -> None:
         """Loop until :meth:`stop` is called."""
@@ -112,9 +154,9 @@ class Worker:
             "on" if self.run_scheduler else "off",
         )
         self.heartbeat()
-        self.recover()
         while not self._stop.is_set():
             try:
+                self.maybe_recover()
                 self.maybe_tick()
                 ran = self.run_once()
             except Exception:  # pragma: no cover - never let the loop die
@@ -181,7 +223,8 @@ class Worker:
             if handler is None:
                 raise DriftwiseError(f"No handler for job type '{job.type}'")
             context.check_cancelled()
-            result = handler(context)
+            with self._keep_alive(job.id):
+                result = handler(context)
             status = "succeeded"
             context.logger.info("Job %s succeeded in %.1fs", job.id, time.perf_counter() - started)
         except JobCancelled as exc:

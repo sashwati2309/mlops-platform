@@ -79,6 +79,19 @@ def test_cancel_queued_and_running(session: Any) -> None:
         jobs.cancel(session, 9999)
 
 
+def test_cancel_loses_against_a_job_that_just_finished(ctx: Any, session: Any) -> None:
+    """The job was read as running, then its worker finished it: 409, and no stray cancel flag."""
+    job = jobs.enqueue(session, "train", model_name="m")
+    jobs.claim(session, job.id, "w")
+    assert jobs.get_job(session, job.id).status == "running"
+    with ctx.db.session() as worker_session:
+        jobs.finish(worker_session, job.id, status="succeeded")
+    with pytest.raises(ConflictError, match="already succeeded"):
+        jobs.cancel(session, job.id)
+    with ctx.db.session() as fresh:
+        assert jobs.get_job(fresh, job.id).cancel_requested is False
+
+
 def test_finish_and_logs(session: Any) -> None:
     job = jobs.enqueue(session, "train", model_name="m")
     jobs.claim(session, job.id, "w")

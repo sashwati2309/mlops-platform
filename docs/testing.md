@@ -53,7 +53,7 @@ the same time:
 
 | Suite | Result | Coverage | Threshold |
 |---|---|---|---|
-| Backend (`pytest --cov`) | **629 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
+| Backend (`pytest --cov`) | **637 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
 | Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | **153 passed** — the database-sensitive subset (migrations `0001`–`0004` incl. the Postgres parity test, policies and events, SQL aggregates incl. `percentile_cont`, models, datasets, auth, RBAC, jobs, serving, seed, system), run by the w4-backend workstream on 2026-12-25 | — | — |
 | Frontend (`npm run test:coverage`) | **241 passed** in 25 files | lines **91 %** | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
 | E2E (`npm run test:e2e`) | **118 passed**, 0 failed (11 specs: axe on 16 pages × 2 themes, a console-clean sweep over 29 routes) in the Playwright Docker image; opt-in screenshot, demo-tour and real-stack specs are skipped by default | — | green in CI, traces on failure |
@@ -204,6 +204,7 @@ recorded by `npm run demo:record` (`e2e/demo-tour.spec.ts` plus an ffmpeg conver
 | Stack smoke | `make demo && make smoke` (Windows: `.\scripts\dev.ps1 demo; .\scripts\smoke.ps1`) | Waits for `/healthz`, checks `/api/v1/system/info`, signs in, waits until the database and MLflow report `up` in `/api/v1/system/health`, lists models and makes a schema-driven prediction — public routes only, so it also works against a remote deployment |
 | Smoke against no-Docker mode | `scripts/smoke.sh --base-url http://localhost:8000` | Same checks against `driftwise dev` |
 | Smoke against a server | `scripts/smoke.sh --base-url https://driftwise.example.com` | Post-deploy verification |
+| Docs links | `python3 scripts/check-docs-links.py` | Every relative link, `#anchor` and image in the tracked Markdown files points at something that exists. Needs only Python 3.11+ and git, prints `file:line: message` and exits 1 when a link is broken; `--self-test` checks the checker itself |
 
 ## 7. Continuous integration
 
@@ -268,7 +269,7 @@ The owner's rule for this repository: **dry-run and test everything before every
 
    ```text
    Tests:
-   - pytest --cov → 629 passed, 2 skipped; coverage 97 %
+   - pytest --cov → 637 passed, 2 skipped; coverage 97 %
    - npm run test:coverage → 241 passed; lines 91 %
    - scripts/smoke.sh --base-url http://localhost:8000 → all checks passed
    ```

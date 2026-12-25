@@ -14,6 +14,7 @@ from typing import Any
 import jwt
 import pytest
 
+from driftwise.db.models import User
 from driftwise.services import security
 from tests.conftest import PASSWORD
 
@@ -45,6 +46,13 @@ def _user_id(client: Any, auth: Any, role: str) -> int:
 
 def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _backdate_user(ctx: Any, user_id: int) -> None:
+    """Pretend the account was created an hour ago, so it can have older tokens."""
+    with ctx.db.session() as s:
+        s.get(User, user_id).created_at = datetime.now(UTC) - timedelta(hours=1)
+        s.commit()
 
 
 def test_role_comes_from_the_database_not_the_token(client: Any, auth: Any, ctx: Any) -> None:
@@ -81,6 +89,7 @@ def test_tokens_without_issued_at_are_rejected(client: Any, ctx: Any) -> None:
 
 def test_password_change_revokes_existing_tokens(client: Any, auth: Any, ctx: Any) -> None:
     viewer_id = _user_id(client, auth, "viewer")
+    _backdate_user(ctx, viewer_id)
     earlier, _ = security.create_access_token(
         viewer_id,
         "viewer",
@@ -100,6 +109,36 @@ def test_password_change_revokes_existing_tokens(client: Any, auth: Any, ctx: An
     assert revoked.status_code == 401
     assert revoked.json()["error"]["code"] == "token_revoked"
     fresh = auth.login("viewer@driftwise.dev", new_password)
+    assert client.get(f"{API}/auth/me", headers=fresh).status_code == 200
+
+
+def test_token_of_a_deleted_user_does_not_open_the_next_account(
+    client: Any, auth: Any, ctx: Any
+) -> None:
+    """SQLite gives the id of a deleted user to the next one; the old token must stay dead."""
+    viewer_id = _user_id(client, auth, "viewer")
+    _backdate_user(ctx, viewer_id)
+    stale, _ = security.create_access_token(
+        viewer_id,
+        "viewer",
+        secret=ctx.settings.jwt_secret,
+        expires_minutes=60,
+        now=datetime.now(UTC) - timedelta(seconds=30),
+    )
+    assert client.get(f"{API}/auth/me", headers=_bearer(stale)).status_code == 200
+    assert client.delete(f"{API}/users/{viewer_id}", headers=auth.admin).status_code == 204
+
+    successor = client.post(
+        f"{API}/users",
+        json={"email": "boss@driftwise.dev", "password": PASSWORD, "role": "admin"},
+        headers=auth.admin,
+    ).json()
+    if ctx.db.dialect == "sqlite":
+        assert successor["id"] == viewer_id  # the reuse this test is about
+    r = client.get(f"{API}/auth/me", headers=_bearer(stale))
+    assert r.status_code == 401
+    assert r.json()["error"]["code"] == "invalid_token"
+    fresh = auth.login("boss@driftwise.dev")
     assert client.get(f"{API}/auth/me", headers=fresh).status_code == 200
 
 

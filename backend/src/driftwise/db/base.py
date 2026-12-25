@@ -84,6 +84,7 @@ def _epoch_seconds_default(element: epoch_seconds, compiler: Any, **kw: Any) -> 
 
 @compiles(epoch_seconds, "sqlite")
 def _epoch_seconds_sqlite(element: epoch_seconds, compiler: Any, **kw: Any) -> str:
-    # UTCDateTime stores naive UTC text ("YYYY-MM-DD HH:MM:SS.ffffff"); %s truncates the fraction.
+    # UTCDateTime stores naive UTC text ("YYYY-MM-DD HH:MM:SS.ffffff"). Cut the fraction off first:
+    # SQLite (seen with 3.45) rounds it to milliseconds, so 11:59:59.9996 would become noon.
     (column,) = element.clauses
-    return f"CAST(strftime('%s', {compiler.process(column, **kw)}) AS INTEGER)"
+    return f"CAST(strftime('%s', substr({compiler.process(column, **kw)}, 1, 19)) AS INTEGER)"

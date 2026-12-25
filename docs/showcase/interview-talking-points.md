@@ -17,7 +17,7 @@ code; file references point to where to look if asked to go deeper.
    FastAPI API, a background worker and a CLI; MLflow 3 as the registry using aliases; Postgres
    (SQLite in dev mode); a React + TypeScript console; Docker Compose for one-command setup.
 4. **How I know it works.** An integration test runs the whole loop and checks that the retrained
-   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 629
+   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 637
    backend tests at 97 % coverage, 241 frontend tests, 118 Playwright end-to-end tests, a CI job
    that boots the real stack and smoke-tests it, and an independent review whose findings were
    fixed and tracked.
@@ -120,7 +120,7 @@ event/notification abstraction before the UI, since alerting is the most request
 
 ## Numbers to remember
 
-* 629 backend tests · 97 % coverage · 241 frontend tests · 91 % line coverage · 118 Playwright tests
+* 637 backend tests · 97 % coverage · 241 frontend tests · 91 % line coverage · 118 Playwright tests
 * Security review: 13 findings fixed (1 high — model loading no longer trusts MLflow artifacts)
 * Independent review: 39 findings — 36 fixed, 2 partly (the licence is the owner's choice;
   models cannot be archived yet), 1 owner decision
