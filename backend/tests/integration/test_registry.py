@@ -425,3 +425,65 @@ def test_experiment_creation_race(
     monkeypatch.setattr(registry.client, "create_experiment", failing_create)
     with pytest.raises(MlflowException):
         registry._ensure_experiment("race/never-created")
+
+
+def test_concurrent_promotions_leave_exactly_one_champion(
+    registry: RegistryClient, rf_result: TrainResult, iris_data: tuple[pd.DataFrame, DatasetSchema]
+) -> None:
+    """R-03: eight racing promote calls must never leave two versions tagged ``champion``."""
+    import threading
+
+    name = "iris-race"
+    _, schema = iris_data
+    for _ in range(3):
+        registry.log_training_run(name, rf_result, schema)
+    start = threading.Barrier(8)
+    errors: list[BaseException] = []
+
+    def promote(version: int) -> None:
+        start.wait()
+        try:
+            registry.promote(name, version, actor=f"t{version}", reason="race")
+        except BaseException as exc:  # pragma: no cover - reported below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=promote, args=(1 + i % 3,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not errors
+    versions = registry.list_versions(name)
+    champions = [v.version for v in versions if v.status == reg.STATUS_CHAMPION]
+    holders = [v.version for v in versions if CHAMPION in v.aliases]
+    assert len(holders) == 1
+    assert champions == holders
+    # the stored tags agree with the alias as well (the lock serialises the read-modify-write)
+    tagged = [v.version for v in versions if v.tags.get(reg.TAG_STATUS) == reg.STATUS_CHAMPION]
+    assert tagged == holders
+
+
+def test_status_is_derived_from_the_champion_alias(
+    registry: RegistryClient, rf_result: TrainResult, iris_data: tuple[pd.DataFrame, DatasetSchema]
+) -> None:
+    """A stale ``champion`` tag (another process, a manual edit) never contradicts the alias."""
+    name = "iris-derived"
+    _, schema = iris_data
+    registry.log_training_run(name, rf_result, schema)
+    registry.log_training_run(name, rf_result, schema)
+    registry.promote(name, 2, actor="a", reason="r")
+    registry.client.set_model_version_tag(name, "1", reg.TAG_STATUS, reg.STATUS_CHAMPION)
+    assert registry.get_version(name, 1).status == reg.STATUS_ARCHIVED
+    statuses = {v.version: v.status for v in registry.list_versions(name)}
+    assert statuses == {2: reg.STATUS_CHAMPION, 1: reg.STATUS_ARCHIVED}
+    # and a version holding the alias reads as champion even if its tag says otherwise
+    registry.client.set_model_version_tag(name, "2", reg.TAG_STATUS, "candidate")
+    assert registry.get_version(name, 2).status == reg.STATUS_CHAMPION
+
+
+def test_promotion_lock_is_per_model_and_reentrant(registry: RegistryClient) -> None:
+    lock = registry.model_lock("a")
+    assert registry.model_lock("a") is lock
+    assert registry.model_lock("b") is not lock
+    with lock, registry.model_lock("a"):  # re-entrant: rollback -> promote nests
+        pass
