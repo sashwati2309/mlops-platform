@@ -37,7 +37,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { errorMessage } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/errors";
 import { useCreateModel, useModels, usePerformance } from "@/lib/api/hooks";
 import type { DriftStatus, ModelSummary } from "@/lib/api/types";
 import { STORAGE_KEYS } from "@/lib/constants";

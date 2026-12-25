@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ArrowRight, Eye, EyeOff, Info, LockKeyhole } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Info, LockKeyhole, TimerReset } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
@@ -10,10 +10,12 @@ import { Logo } from "@/components/common/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
-import { errorMessage } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/client";
+import { errorMessage, formatWait } from "@/lib/api/errors";
 import { useSystemInfo } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { APP_NAME, APP_TAGLINE, DEMO_ACCOUNTS } from "@/lib/constants";
+import { formatClock, useCountdown } from "@/lib/use-countdown";
 
 /** One-line summary of what each demo role can do (see lib/permissions.ts). */
 const ROLE_HINT: Record<string, string> = {
@@ -92,8 +94,12 @@ export default function LoginPage() {
   const info = useSystemInfo();
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const lockout = useCountdown();
+  const [lockoutTotal, setLockoutTotal] = useState(0);
   const next = safeNext(params.get("next"));
-  const expired = params.get("expired") === "1";
+  const expiredParam = params.get("expired");
+  const revoked = expiredParam === "revoked";
+  const expired = expiredParam === "1" || revoked;
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -110,6 +116,12 @@ export default function LoginPage() {
       await login(values);
       navigate(next, { replace: true });
     } catch (err) {
+      if (err instanceof ApiError && err.code === "rate_limited" && err.retryAfter) {
+        // The API paused sign-in for this account and address: count down Retry-After.
+        setLockoutTotal(err.retryAfter);
+        lockout.start(err.retryAfter);
+        return;
+      }
       setServerError(errorMessage(err));
     }
   });
@@ -135,16 +147,34 @@ export default function LoginPage() {
             </p>
           </div>
 
-          {expired && !serverError && (
+          {expired && !serverError && !lockout.active && (
             <div
               role="status"
               className="mb-5 flex gap-2.5 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2.5 text-[13px] text-foreground"
             >
               <Info className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
-              Your session expired. Sign in again to pick up where you left off.
+              {revoked
+                ? "Your password was changed, so you were signed out everywhere. Sign in with the new password."
+                : "Your session expired. Sign in again to pick up where you left off."}
             </div>
           )}
-          {serverError && (
+          {lockout.active && (
+            <div
+              role="alert"
+              className="mb-5 flex gap-2.5 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-[13px] text-foreground"
+            >
+              <TimerReset className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden />
+              <p>
+                Too many failed sign-in attempts. For your security, sign-in is paused — try again
+                in{" "}
+                <span aria-hidden className="tabular font-medium">
+                  {formatClock(lockout.remaining)}
+                </span>
+                <span className="sr-only">{formatWait(lockoutTotal)}</span>.
+              </p>
+            </div>
+          )}
+          {serverError && !lockout.active && (
             <div
               role="alert"
               className="mb-5 flex gap-2.5 rounded-lg border border-danger/30 bg-danger-soft px-3 py-2.5 text-[13px] text-foreground"
@@ -194,8 +224,13 @@ export default function LoginPage() {
               size="lg"
               className="w-full"
               loading={isSubmitting}
+              disabled={lockout.active}
             >
-              Sign in {!isSubmitting && <ArrowRight />}
+              {lockout.active ? (
+                <span className="tabular">Try again in {formatClock(lockout.remaining)}</span>
+              ) : (
+                <>Sign in {!isSubmitting && <ArrowRight />}</>
+              )}
             </Button>
           </form>
 

@@ -40,7 +40,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { errorMessage } from "@/lib/api/client";
+import { errorMessage } from "@/lib/api/errors";
+import { toastError } from "@/lib/notify";
 import { useCreateUser, useUpdateUser, useUsers } from "@/lib/api/hooks";
 import type { Role, User } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
@@ -151,7 +152,7 @@ function UserRow({ u, self }: { u: User; self: boolean }) {
       await update.mutateAsync({ id: u.id, ...body });
       toast.success(msg);
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't update the user" });
     }
   };
   return (

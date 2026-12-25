@@ -42,3 +42,51 @@ and audits a dozen pages in one test, also crossed the old 15 s test timeout.
   mobile project).
 
 **Docs** — none needed (test infrastructure only).
+
+---
+
+## 3 · Friendly handling of the backend's error codes
+
+**What**
+- `src/lib/api/errors.ts` (new): the central map — error `code` → `{ title, message }`
+  (`describeError()`, `errorMessage()`), with an HTTP-status fallback for unknown codes. Covers the
+  hardening codes `rate_limited`, `payload_too_large`, `token_revoked`, `unsupported_file_type`,
+  `too_many_rows`, `untrusted_model`, plus `file_too_large`, `token_expired`, `invalid_token`,
+  `registry_unavailable`, `network_error`, `internal_error`, `account_disabled` and the domain
+  codes (server wording kept where it carries detail). `errorMessage` moved here from `client.ts`.
+- `ApiError.retryAfter` from `Retry-After` (seconds or HTTP date; falls back to
+  `details.retry_after`) — `parseRetryAfter()` in `client.ts`. The 401 handler now receives the
+  error.
+- `src/lib/notify.ts` (new) `toastError(err, { title })`: mapped title + message, silent on 401,
+  and **one toast per error object** — a failed mutation used to toast twice (global
+  `MutationCache.onError` + the caller's `catch`, same text); all 12 call sites now use it with
+  an action title ("Upload failed", "Prediction failed", …).
+- Login: `429 rate_limited` pauses the form with a live `Retry-After` countdown in the alert and on
+  the disabled button (`src/lib/use-countdown.ts`), then re-enables itself.
+  `token_revoked` → `/login?expired=revoked` → "Your password was changed, so you were signed out
+  everywhere…"; other 401s keep `expired=1`.
+- `ErrorState` titles come from the map.
+- Mock layer: `src/mocks/errors.ts` (new) — API-worded responses for every code
+  (`mockErrorResponse(code)` for `server.use`), `localStorage["driftwise.mock.fail"]` forces a code
+  per `"<METHOD> <path suffix>"`, tokens ending `.revoked`/`.expired` get the 401 codes. The login
+  handler throttles like the API (5 failures / 300 s → 429 + Retry-After, success resets) and the
+  upload handler applies the API's extension/size/row limits (`UPLOAD_LIMITS` in
+  `lib/constants.ts`).
+
+**Why** — RESUME.md §4 step 2 and `docs/handoff/hardening.md`: the API gained these codes, but the
+console showed raw developer messages ("Request body is larger than 51 MB") and had no lockout or
+password-change flow.
+
+**Tests / dry run**
+- New: `lib/api/errors.test.ts` (7), `lib/notify.test.tsx` (3), `lib/use-countdown.test.ts` (3),
+  client tests (revoked 401 reaches the handler, Retry-After parsing), handler contract tests
+  (throttling, 401 codes, upload limits, forced failures, canned envelopes), login page tests
+  (lockout after 5 failures, countdown re-enables the form, friendly 500, revoked notice),
+  playground toast for `untrusted_model`. e2e `auth.spec.ts`: lockout countdown ticks, revoked
+  notice.
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 19 files,
+  **176 passed** (statements 88.62 %, branches 79.30 %, functions 83.83 %, lines 90.28 %) ·
+  `build` / `build:demo` OK · Playwright (Docker, :5491) **76 passed, 0 failed** (48 skipped).
+
+**Docs** — `docs/frontend.md` (Error messages section, auth flow, mock hooks),
+`frontend/README.md` (e2e table, mock error hooks).

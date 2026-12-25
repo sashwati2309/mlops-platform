@@ -26,7 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tooltip } from "@/components/ui/tooltip";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { useFeedback, usePredictions } from "@/lib/api/hooks";
 import type { ModelDetail, Prediction } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
@@ -117,7 +117,7 @@ function LabelCell({
             { description: `Ground truth "${label}" recorded for ${p.id.slice(0, 8)}.` },
           );
         } catch (err) {
-          toast.error(errorMessage(err));
+          toastError(err, { title: "Couldn't record the label" });
         }
       }}
     >

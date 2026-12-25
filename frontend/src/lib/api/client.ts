@@ -7,20 +7,25 @@ export const API_PREFIX = "/api/v1";
 
 export class ApiError extends Error {
   readonly status: number;
+  /** Stable machine-readable code from the error envelope, e.g. `rate_limited` (SPEC §7). */
   readonly code: string;
   readonly details: Record<string, unknown>;
+  /** Seconds until a retry may succeed (`Retry-After` on 429/503), or null. */
+  readonly retryAfter: number | null;
 
   constructor(
     status: number,
     code: string,
     message: string,
     details: Record<string, unknown> = {},
+    retryAfter: number | null = null,
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfter = retryAfter;
   }
 
   get isUnauthorized(): boolean {
@@ -55,10 +60,13 @@ export const tokenStore = {
   },
 };
 
-type UnauthorizedHandler = () => void;
+type UnauthorizedHandler = (error: ApiError) => void;
 let onUnauthorized: UnauthorizedHandler | null = null;
 
-/** Registered by the AuthProvider: clears session state and redirects to /login. */
+/**
+ * Registered by the AuthProvider: clears session state and redirects to /login. It receives the
+ * 401 so the sign-in page can say why (expired vs revoked by a password change).
+ */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   onUnauthorized = handler;
 }
@@ -90,6 +98,27 @@ export interface RequestOptions {
   skipAuthRedirect?: boolean;
 }
 
+/**
+ * `Retry-After` as seconds: either delta-seconds ("299") or an HTTP date. Falls back to the
+ * envelope's `details.retry_after` (the backend sends both).
+ */
+export function parseRetryAfter(
+  header: string | null,
+  details: Record<string, unknown> = {},
+  now = Date.now(),
+): number | null {
+  if (header) {
+    const trimmed = header.trim();
+    if (/^\d+$/.test(trimmed)) return Number(trimmed);
+    const at = Date.parse(trimmed);
+    if (!Number.isNaN(at)) return Math.max(0, Math.ceil((at - now) / 1000));
+  }
+  const fromBody = details.retry_after;
+  return typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody >= 0
+    ? Math.ceil(fromBody)
+    : null;
+}
+
 async function parseError(res: Response): Promise<ApiError> {
   let code = `http_${res.status}`;
   let message = res.statusText || "Request failed";
@@ -106,7 +135,13 @@ async function parseError(res: Response): Promise<ApiError> {
   } catch {
     // non-JSON body — keep defaults
   }
-  return new ApiError(res.status, code, message, details);
+  return new ApiError(
+    res.status,
+    code,
+    message,
+    details,
+    parseRetryAfter(res.headers.get("Retry-After"), details),
+  );
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -137,7 +172,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (!res.ok) {
     const error = await parseError(res);
-    if (error.isUnauthorized && !skipAuthRedirect) onUnauthorized?.();
+    if (error.isUnauthorized && !skipAuthRedirect) onUnauthorized?.(error);
     throw error;
   }
   if (res.status === 204) return undefined as T;
@@ -156,10 +191,3 @@ export const http = {
   patch: <T>(path: string, body?: unknown) => request<T>(path, { body, method: "PATCH" }),
   delete: <T = void>(path: string) => request<T>(path, { method: "DELETE" }),
 };
-
-/** Human-readable message for any thrown value (toasts, error states). */
-export function errorMessage(err: unknown): string {
-  if (err instanceof ApiError) return err.message;
-  if (err instanceof Error) return err.message;
-  return "Something went wrong.";
-}

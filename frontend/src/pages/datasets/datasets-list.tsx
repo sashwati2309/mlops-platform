@@ -37,7 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { useDatasets, useModel, useModels, useUploadDataset } from "@/lib/api/hooks";
 import type { Dataset, DatasetKind } from "@/lib/api/types";
 import { formatBytes, formatNumber } from "@/lib/format";
@@ -107,7 +107,7 @@ function UploadForm({ onDone }: { onDone: () => void }) {
       onDone();
       navigate(`/datasets/${ds.id}`);
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Upload failed" });
     }
   };
 

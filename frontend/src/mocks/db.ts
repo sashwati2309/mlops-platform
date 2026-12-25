@@ -297,6 +297,8 @@ export class MockDb {
   events: T.Event[] = [];
   runs: RunRec[] = [];
   datasets: DatasetRec[] = [];
+  /** Failed sign-in timestamps per lower-cased email (login rate limiting). */
+  loginFailures: Record<string, number[]> = {};
   private seq = { job: 0, report: 0, event: 0, user: 0, key: 0, dataset: 0 };
   private pendingEvents: Omit<T.Event, "id">[] = [];
 
