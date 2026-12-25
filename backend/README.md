@@ -225,8 +225,14 @@ pytest -m "not integration"                   # fast unit tests only (~10 s)
 pytest -m integration                         # everything under tests/integration
 ruff check src tests && ruff format --check src tests && mypy
 bandit -r src -q                              # security lint (pip install bandit); 0 issues
-pip-audit                                     # known CVEs in the installed environment
+pip-audit --skip-editable --ignore-vuln CVE-2026-137940   # known CVEs in the installed env
 ```
+
+CI's `security` job runs the same `bandit` and `pip-audit` (against the `[dev,postgres]`
+environment, tools isolated with `uvx`) plus `npm audit --omit=dev --audit-level=high` for the
+console. The one ignored advisory is documented next to the flag in
+`.github/workflows/ci.yml` (Pillow `ImageMath`, no fixed release; Pillow arrives only via
+matplotlib and Driftwise never opens images).
 
 Every test under `tests/integration` carries the `integration` marker (added by that directory's
 `conftest.py`), so the two `-m` selections above partition the suite exactly. Each test gets a
