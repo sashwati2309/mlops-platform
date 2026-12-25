@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 
 from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer
 from driftwise.api.schemas.common import error_responses
@@ -44,7 +45,12 @@ async def upload_dataset(
     """
     limit = ctx.settings.max_upload_mb * 1024 * 1024
     content = await file.read(limit + 1)
-    dataset = dataset_service.create_from_upload(
+    # Parsing, profiling and storing a CSV of up to MAX_UPLOAD_MB is CPU and disk bound (seconds
+    # for a large file). Run it in the threadpool so the event loop keeps answering other
+    # requests (health probes, predictions) meanwhile; this handler stays async only to await the
+    # multipart body, whose size BodySizeLimitMiddleware has already capped.
+    dataset = await run_in_threadpool(
+        dataset_service.create_from_upload,
         ctx,
         session,
         filename=file.filename or "upload.csv",

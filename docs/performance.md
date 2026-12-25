@@ -94,6 +94,25 @@ model lookup, one INSERT + commit and JSON (de)serialisation.
   `MLFLOW_HTTP_REQUEST_MAX_RETRIES=2` (MLflow's defaults are 120 s and 7 retries with backoff,
   which can stall a worker for many minutes).
 
+## Large uploads and the event loop
+
+`POST /api/v1/datasets` reads the multipart body asynchronously, then parses, profiles and stores
+the CSV in the threadpool (`run_in_threadpool`). Before this change the parsing ran inside the
+`async def` handler and blocked uvicorn's event loop, so every other request — health probes,
+predictions — waited for it. Measured on 2026-12-25 with a 48 MB, 950,000-row CSV (just under the
+50 MB `MAX_UPLOAD_MB` default), one uvicorn worker on SQLite, `/healthz` polled every 50 ms during
+the upload (three runs each):
+
+| | upload | `/healthz` p50 | `/healthz` p95 | `/healthz` worst |
+|---|---:|---:|---:|---:|
+| Before (parse on the event loop) | 4.2 s | 2.3 ms | 7–51 ms | **3,930–3,970 ms** |
+| After (parse in the threadpool) | 4.7 s | 14 ms | 37 ms | **48–65 ms** |
+
+The probe now answers throughout; the remaining tens of milliseconds are GIL contention with
+pandas. `tests/integration/test_api_concurrency.py` guards this with a real uvicorn server (a probe
+must answer in < 750 ms while an upload is being processed) and fails if a new `async def` route
+appears without review — sync `def` routes run in the threadpool automatically.
+
 ## Known limits and next steps
 
 * **Random-forest inference** (~9–10 ms for 200 trees) is scikit-learn's per-tree dispatch; a
