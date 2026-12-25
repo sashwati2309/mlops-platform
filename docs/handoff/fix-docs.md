@@ -167,3 +167,24 @@ link check → 0 broken (the `use-cases.md` link to `ROADMAP.md#post-v10-backlog
 **Next / caveats:** when `fix-platform` lands `make dev-demo`, replace the `make dev` + seed
 sentence in the README and `docs/setup-guide.md` §7.1; when `fix-web` fixes the flaky test,
 drop the note in `docs/testing.md` §2.
+
+### FD-07 — Link check, docs index completeness, Windows notes  (2026-12-25)
+**What:** Ran the strict link checker over all Markdown (0 broken throughout this branch; every
+commit was checked). A reachability check of `docs/**/*.md` against `docs/README.md` found five
+unlinked documents: `performance.md` (now in *Reference*, and in the README docs matrix) and the
+wave-2/3 handoffs `platform`, `e2e`, `hardening`, `fix-docs` (now listed by wave). The *Images*
+paragraph names `npm run screenshots` / `npm run demo:record` and links `assets/README.md`.
+`docs/setup-guide.md` gained §7.5 *Windows notes* from the text the hardening workstream proposed
+for P6-03 (PowerShell env vars, forward-slash SQLite URLs, UTF-8/LF output, Excel CSV UTF-8
+uploads, client paths), which the roadmap's P6-03 acceptance criterion ("documented in setup
+guide") required.
+**Why:** Task 7 (0 broken links) and discoverability of every document.
+**Tests / dry run:** `python3 /tmp/fix-docs-tools/check_links.py .` → 0 broken (counts in the
+final summary below); docs-index reachability script → every `docs/**/*.md` linked;
+`check_tables.py` → 0 bad rows in the touched files; claims in §7.5 checked against
+hardening P6-03 (`to_csv(..., lineterminator="\n")`, `export-openapi` with `newline="\n"`,
+`upload_basename()` via `PureWindowsPath`, `utf-8-sig` reads) and `ci.yml` (`smoke.ps1` in
+compose-smoke).
+**Docs updated:** `docs/README.md`, `README.md`, `docs/setup-guide.md`.
+**Next / caveats:** if `fix-platform` renames `docs/adr/0005-postgres-and-minio.md` (rather than
+only retitling it), update the links in `docs/README.md` and `docs/architecture.md`.
