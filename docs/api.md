@@ -466,7 +466,11 @@ curl -s "$B/models/iris-classifier/traffic?hours=3&bucket_minutes=60" -H "$H"   
  "class_counts": {"virginica": 8, "setosa": 10, "versicolor": 9}}
 ```
 
-Empty buckets are included with `count: 0`, so charts need no gap filling.
+Empty buckets are included with `count: 0` and `null` latencies (draw them as gaps — `0 ms`
+would read as an improvement). The series covers exactly the rolling window `[now - hours, now]`:
+the first bucket is the one containing `now - hours` and counts only predictions from that instant
+on, the last one is the current, still-filling bucket. A 24 h series therefore usually has 25
+hourly buckets, and its counts add up to the model's `predictions_24h`.
 
 ## 6. Monitoring and drift
 
@@ -747,13 +751,18 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 ## 10. Overview, events, experiments
 
 ```bash
-curl -s $B/overview -H "$H"       # kpis shown; also models[], recent_events[], traffic[] (24 hourly points)
+curl -s $B/overview -H "$H"       # kpis shown; also models[], recent_events[], traffic[] (hourly, last 24 h)
 ```
 
 ```json
 {"models": 2, "predictions_24h": 981, "avg_latency_ms_24h": 4.0267, "p95_latency_ms_24h": 16.1489,
  "drift_alerts_7d": 1, "jobs_running": 0, "live_accuracy_7d": 0.9205, "labeled_24h": 312}
 ```
+
+`predictions_24h` and the latency KPIs cover the rolling window `[now - 24 h, now]`, the same
+window as `traffic[]`, so the traffic buckets add up to `predictions_24h` (see the traffic notes in
+§5 for bucket alignment and `null` latencies). On Postgres the p95 is computed in the database
+(`percentile_cont(0.95)`); SQLite computes it in Python.
 
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,

@@ -219,11 +219,13 @@ def latest_reports(session: Session, names: Iterable[str] | None = None) -> dict
 
 
 def _prediction_stats(session: Session, now: datetime) -> tuple[dict[str, int], dict[str, float]]:
-    day_ago = now - timedelta(hours=24)
+    from driftwise.services.predictions import rolling_window
+
+    day_ago, now = rolling_window(now, 24)  # the window /models/{name}/traffic sums up to
     counts = dict(
         session.execute(
             select(Prediction.model_name, func.count())
-            .where(Prediction.created_at >= day_ago)
+            .where(Prediction.created_at >= day_ago, Prediction.created_at <= now)
             .group_by(Prediction.model_name)
         ).all()
     )

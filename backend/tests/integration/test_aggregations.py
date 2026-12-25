@@ -61,17 +61,19 @@ def rows(session: Any) -> Any:
 
 def test_traffic_buckets(rows: Any) -> None:
     series = predictions.traffic(rows, model_name="m", hours=3, bucket_minutes=60, now=NOW)
+    # the window is 09:30-12:30: its first bucket (09:00) only counts rows from 09:30 on
     assert [p["ts"] for p in series] == [
+        datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
         datetime(2026, 12, 20, 10, 0, tzinfo=UTC),
         datetime(2026, 12, 20, 11, 0, tzinfo=UTC),
         datetime(2026, 12, 20, 12, 0, tzinfo=UTC),
     ]
-    empty, full, current = series
-    assert empty == {
+    _, empty, full, current = series
+    assert empty == {  # R-13: no latency to report, so null (not a 0 ms dip on charts)
         "ts": empty["ts"],
         "count": 0,
-        "avg_latency_ms": 0.0,
-        "p95_latency_ms": 0.0,
+        "avg_latency_ms": None,
+        "p95_latency_ms": None,
         "class_counts": {},
     }
     assert full["count"] == 3
@@ -114,3 +116,44 @@ def test_kpis(rows: Any) -> None:
     assert kpis["labeled_24h"] == 1
     assert kpis["live_accuracy_7d"] == round(2 / 3, 4)
     assert kpis["p95_latency_ms_24h"] > kpis["avg_latency_ms_24h"] > 0
+
+
+def test_series_sum_to_the_rolling_kpis(session: Any) -> None:
+    """R-14: the overview chart and the per-model chart add up to the KPIs shown beside them."""
+    from driftwise.services import models as model_service
+
+    now = datetime(2026, 12, 20, 12, 34, 56, 789000, tzinfo=UTC)
+    start = now - timedelta(hours=24)
+    stamps = [
+        start - timedelta(microseconds=1),  # just outside
+        start,  # first instant of the window (in the partial first bucket)
+        start + timedelta(minutes=10),
+        now - timedelta(hours=5),
+        now,  # last instant of the window
+        now + timedelta(seconds=1),  # clock skew: in the future, counted nowhere
+    ]
+    for i, ts in enumerate(stamps):
+        _add(session, ts, float(i + 1), model="m" if i % 2 else "other")
+    session.commit()
+
+    kpis = overview.kpis(session, now=now)
+    fleet = predictions.traffic(
+        session, model_name=None, hours=24, bucket_minutes=60, now=now, class_counts=False
+    )
+    assert kpis["predictions_24h"] == 4
+    assert sum(p["count"] for p in fleet) == kpis["predictions_24h"]
+    assert fleet[0]["ts"] == datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+    assert fleet[-1]["ts"] == datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+    assert len(fleet) == 25  # 24 h starting mid-bucket span 25 hourly buckets
+
+    counts, _ = model_service._prediction_stats(session, now)
+    for name in ("m", "other"):
+        series = predictions.traffic(session, model_name=name, hours=24, now=now)
+        assert sum(p["count"] for p in series) == counts.get(name, 0)
+    assert all(
+        (p["avg_latency_ms"] is None) == (p["count"] == 0) for p in fleet
+    )  # null exactly for empty buckets
+
+
+def test_latency_kpis_empty_window(session: Any) -> None:
+    assert overview.latency_kpis(session, start=NOW - timedelta(hours=1), end=NOW) == (0, 0.0, 0.0)

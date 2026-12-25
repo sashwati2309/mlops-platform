@@ -18,18 +18,38 @@ if TYPE_CHECKING:
     from driftwise.services.context import AppContext
 
 
+def latency_kpis(session: Session, *, start: datetime, end: datetime) -> tuple[int, float, float]:
+    """``(count, mean ms, p95 ms)`` of predictions in ``[start, end]`` (zeros when empty).
+
+    Postgres aggregates in the database (``percentile_cont(0.95) WITHIN GROUP``, the same linear
+    interpolation as ``numpy.percentile``); SQLite has no percentile function, so there the
+    latencies are fetched and aggregated with numpy (fine at the scale of a dev database).
+    """
+    window = (Prediction.created_at >= start, Prediction.created_at <= end)
+    if session.get_bind().dialect.name == "postgresql":
+        count, avg, p95 = session.execute(
+            select(
+                func.count(),
+                func.avg(Prediction.latency_ms),
+                func.percentile_cont(0.95).within_group(Prediction.latency_ms),
+            ).where(*window)
+        ).one()
+        if not count:
+            return 0, 0.0, 0.0
+        return int(count), round(float(avg), 4), round(float(p95), 4)
+    latencies = [
+        float(v or 0.0) for v in session.scalars(select(Prediction.latency_ms).where(*window))
+    ]
+    avg_ms, p95_ms = prediction_service.latency_stats(latencies)
+    return len(latencies), avg_ms, p95_ms
+
+
 def kpis(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
     now = now or utcnow()
-    day_ago = now - timedelta(hours=24)
+    day_ago, now = prediction_service.rolling_window(now, 24)
     week_ago = now - timedelta(days=7)
 
-    latencies = [
-        float(v)
-        for v in session.scalars(
-            select(Prediction.latency_ms).where(Prediction.created_at >= day_ago)
-        )
-    ]
-    avg, p95 = prediction_service.latency_stats(latencies)
+    count, avg, p95 = latency_kpis(session, start=day_ago, end=now)
     correct = func.sum(case((Prediction.label == Prediction.prediction, 1), else_=0))
     n_labeled, n_correct = session.execute(
         select(func.count(), correct).where(
@@ -38,7 +58,7 @@ def kpis(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
     ).one()
     return {
         "models": int(session.scalar(select(func.count()).select_from(MLModel)) or 0),
-        "predictions_24h": len(latencies),
+        "predictions_24h": count,
         "avg_latency_ms_24h": avg,
         "p95_latency_ms_24h": p95,
         "drift_alerts_7d": int(

@@ -6189,12 +6189,28 @@
             "title": "Count"
           },
           "avg_latency_ms": {
-            "type": "number",
-            "title": "Avg Latency Ms"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Latency Ms",
+            "description": "Null when the bucket is empty."
           },
           "p95_latency_ms": {
-            "type": "number",
-            "title": "P95 Latency Ms"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Latency Ms",
+            "description": "Null when the bucket is empty."
           }
         },
         "type": "object",
@@ -6204,7 +6220,8 @@
           "avg_latency_ms",
           "p95_latency_ms"
         ],
-        "title": "OverviewTrafficPoint"
+        "title": "OverviewTrafficPoint",
+        "description": "One hourly bucket of fleet traffic; the buckets sum to `kpis.predictions_24h`."
       },
       "Page_Event_": {
         "properties": {
@@ -7403,12 +7420,28 @@
             "title": "Count"
           },
           "avg_latency_ms": {
-            "type": "number",
-            "title": "Avg Latency Ms"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Latency Ms",
+            "description": "Null when the bucket is empty."
           },
           "p95_latency_ms": {
-            "type": "number",
-            "title": "P95 Latency Ms"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Latency Ms",
+            "description": "Null when the bucket is empty."
           },
           "class_counts": {
             "additionalProperties": {
@@ -7425,7 +7458,8 @@
           "avg_latency_ms",
           "p95_latency_ms"
         ],
-        "title": "TrafficPoint"
+        "title": "TrafficPoint",
+        "description": "One time bucket. The buckets of a series sum to the matching rolling-window KPI."
       },
       "User": {
         "properties": {
