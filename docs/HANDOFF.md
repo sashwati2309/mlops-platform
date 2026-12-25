@@ -200,19 +200,133 @@ together with hardening's new settings). On the integrated tree the backend suit
 **74 passed**.
 **Next / caveats:** wave 3 below works on top of `duet/05-docs-demo`.
 
-### Wave 3 — fixes, docs consolidation, review, commercial  (2026-12-25, in progress)
-**What:** Parallel workstreams on top of the integrated product (planned scope, taken from the
-wave-2 follow-up list; each workstream's handoff file records what actually landed):
-* `fix-platform` (`wip/fix-platform`) — nginx stops proxying `/metrics` and `/readyz` on the
-  web port, `FORWARDED_ALLOW_IPS` behind nginx, a seeded no-Docker start (`make dev-demo`),
-  `pytest -m integration` marker on every integration module, ADR 0005 retitle, optional
-  `bandit`/`pip-audit` in CI.
-* `fix-web` (`wip/fix-web`) — the load-sensitive `models.test.tsx` timeout, upload
-  `accept=".csv,.txt"`, friendly messages for the new error codes, regenerated
-  `settings-system-*.png`, mobile tab overflow.
-* `fix-docs` (`wip/fix-docs`) — `demo.webp` references, SECURITY.md, CHANGELOG, this log,
-  ROADMAP statuses, fresh numbers, link check ([`handoff/fix-docs.md`](handoff/fix-docs.md)).
-* `review` (`wip/review`) — independent review of the integrated product.
-* `commercial` — Phase 7 files (`docs/commercial/`), last, on `duet/06-commercial`.
-**Next / caveats:** each wave-3 workstream logs its tasks in `docs/handoff/<name>.md`; add a
-consolidated entry here when it is integrated.
+## Consolidated workstream entries (waves 3 and 4)
+
+Wave 3 (fix-platform, fix-web, fix-docs, review) worked on top of the integrated wave-2 product
+(`duet/05-docs-demo` @ `e3bf2f3`); wave 4 (w4-backend, w4-web, w4-docs) fixed the review's
+findings on top of wave 3. All 47 wave-3/4 product commits are integrated into
+`duet/05-docs-demo` (`git log e3bf2f3..duet/05-docs-demo`: fix-platform 9, fix-web 8,
+fix-docs 9, review 1, w4-backend 12, w4-web 8), followed by the w4-docs commits. As before,
+each linked `docs/handoff/<name>.md` has one detailed entry per task with exact commands and
+results, and the `wip/*` branches must not be re-merged. Phase 7 (commercial) has not started.
+
+### W3-01..W3-04 — Platform follow-up fixes  (2026-12-25, workstream `fix-platform`, in `duet/05-docs-demo`)
+**What:** Dataset uploads are parsed off the event loop (worst `/healthz` gap during a 48 MB
+upload 3.9 s → 65 ms); every integration module carries the `integration` marker
+(`-m integration` 229 + `-m "not integration"` 302 = the whole suite); nginx answers `404` for
+`/readyz` and `/metrics` on the public port and derives `client_max_body_size` from
+`DRIFTWISE_MAX_UPLOAD_MB` + 1 MB; the login limiter sees real client IPs behind nginx
+(`driftwise api --forwarded-allow-ips`, `DRIFTWISE_FORWARDED_ALLOW_IPS`,
+`DRIFTWISE_TRUSTED_PROXIES`; nginx overwrites `X-Forwarded-For`); `make dev-demo` /
+`scripts/dev.sh dev-demo` / `.\scripts\dev.ps1 dev-demo`; a CI `security` job (pip-audit,
+bandit, npm audit); ADR 0005 retitled; the hardening settings reach the containers.
+**Why:** The wave-2 follow-up list (security review of the proxy setup, a seeded no-Docker
+start, enforced audits).
+**Tests / dry run:** `pytest --cov` → **531 passed, 2 skipped, 97 %**; live compose stacks
+(`-p fixplat`) with `smoke.sh`/`smoke.ps1` 6/6, `/readyz`/`/metrics` 404 through `:13000`,
+forged `X-Forwarded-For` does not reset the login budget (also through the Caddy overlay); the
+three `dev-demo` front doors run; pip-audit / bandit / npm audit exit 0; actionlint 0.
+**Docs updated:** `docs/deployment.md`, `docs/configuration.md`, `docs/performance.md`,
+`backend/README.md`, ADR 0005.
+**Next / caveats:** pip-audit ignores CVE-2026-137940 (Pillow, no fixed release, not reachable)
+— drop the ignore once Pillow ships a fix. Details:
+[`handoff/fix-platform.md`](handoff/fix-platform.md).
+
+### W3-05..W3-07 — Console follow-up fixes  (2026-12-25, workstream `fix-web`, in `duet/05-docs-demo`)
+**What:** The load-sensitive unit test fixed at its root (async-util timeout for lazy routes;
+185/185 in every run under CPU stress); every API error code mapped to a friendly title and
+message (one toast per error, a live `Retry-After` countdown on the sign-in form, a
+"signed out everywhere" notice for revoked tokens); uploads checked against the API's types and
+size before sending; the model tab bar scrolls inside itself on phones with faded edges; the
+compare table keeps its columns; stale screenshots regenerated; playground inputs hidden until
+their ranges load.
+**Why:** The wave-2 follow-up list and the hardening workstream's new error codes.
+**Tests / dry run:** `test:coverage` 21 files, **185 passed** (lines 90.55 %); Playwright
+**78 passed** twice in a row; `real-stack.spec.ts` 2 passed against `driftwise dev --demo`.
+**Docs updated:** `docs/frontend.md`, `frontend/README.md`, `docs/assets/README.md`.
+**Next / caveats:** none open (the `max_upload_mb` field it asked for landed in wave 4).
+Details: [`handoff/fix-web.md`](handoff/fix-web.md).
+
+### W3-08 — Docs consolidation  (2026-12-25, workstream `fix-docs`, in `duet/05-docs-demo`)
+**What:** `demo.webp` replaces every broken `demo.gif` reference; SECURITY.md rewritten against
+the hardened code; CHANGELOG `[1.0.0]` completed from every wave-1/2 handoff; the wave-1/2
+entries of this log; ROADMAP statuses and the real PR branches; fresh numbers and service URLs;
+every document linked from the docs index; Windows notes in the setup guide; the user guide
+describes lockout, revocation and upload rules.
+**Why:** The docs still described wave-1 numbers and the pre-hardening security model.
+**Tests / dry run:** strict link check (no allow-list) → 414 links, 0 broken; 15/15 Mermaid
+blocks parse; table check 0 bad rows in owned files; measured backend 526 passed / 2 skipped
+(96.9 %), frontend 150 passed.
+**Docs updated:** `README.md`, `SECURITY.md`, `CHANGELOG.md`, `docs/README.md`, this file,
+`docs/ROADMAP.md`, the user-facing guides and `docs/showcase/`.
+**Next / caveats:** its follow-ups (`dev-demo`, `/readyz` wording, metrics link, testing-guide
+notes, wave-3 CHANGELOG lines) were done by `w4-docs`. Details:
+[`handoff/fix-docs.md`](handoff/fix-docs.md).
+
+### W3-09 — Fresh-eyes staff and hiring-manager review  (2026-12-25, workstream `review`, in `duet/05-docs-demo`)
+**What:** A read-only review of the integrated product (API probes with 17 edge-case CSVs, mock
+and real console runs, static checks, history and licence scans): 39 findings R-01..R-39
+(1 blocker, 10 major, 15 minor, 13 polish), a list of what is correct and material for the
+showcase docs.
+**Why:** An independent check before the project is shown publicly.
+**Tests / dry run:** reproducible steps in the review file (backend 526 passed, 97 %; static
+checks clean). No product change.
+**Docs updated:** `docs/handoff/review.md` only; its *Resolution* section (added by `w4-docs`)
+records what became of every finding.
+**Next / caveats:** R-01 (licence) and R-02 (commit authorship) are the owner's decisions.
+Details: [`handoff/review.md`](handoff/review.md).
+
+### W4-01..W4-08 — Review fixes in the backend  (2026-12-25, workstream `w4-backend`, in `duet/05-docs-demo`)
+**What:** Promotions serialised per model with status derived from the alias (R-03); class
+labels matched by name first (R-04) with strict, non-boolean labels (R-17); references must be
+able to train, float32-range checks, one `schema_error` shape, `ignored_columns`, duplicate
+headers refused (R-05, R-06, R-18, R-20, R-21); `POST /auth/password`, admin reset and
+`driftwise reset-password` with `user.password_changed`, and session-only routes for API keys
+(R-07, R-11); guardrail metrics in the promotion gate with `guardrail_failed`, migration `0004`
+and one source of metric direction (R-09, R-34); hyperparameters validated at enqueue, path-free
+job logs, enum filters (R-12, R-19); traffic buckets that sum to the KPIs, null latency,
+`percentile_cont` on Postgres (R-13, R-14, R-38); `reference.changed`, `DELETE /datasets/{id}`,
+`max_upload_mb` (R-23, R-24); a fresh demo does not retrain at once and one seed timeline
+(R-16, R-35); pinned API docs assets with SRI and rollback toggling documented (R-33, R-36);
+locked dependencies used as constraints by the image and CI (R-10).
+**Why:** The review's backend findings and the coordinator-approved wave-4 API contract
+(recorded in `docs/design/SPEC.md` §11).
+**Tests / dry run:** every commit ran ruff, mypy and the full suite; final **629 passed,
+2 skipped, 97 %**; Postgres subset **153 passed**; a live `driftwise dev --demo` run exercised
+the new contract end to end; `driftwise/backend:w4` built from the lock.
+**Docs updated:** `docs/api.md`, `docs/design/SPEC.md` §7.10/§11, `backend/README.md`,
+OpenAPI regenerated.
+**Next / caveats:** contract deviations (the `user.password_changed` event, the guardrail
+policy field names, fixed `schema_error.details` keys, class names in training frames) are
+listed under [Spec deviations](handoff/w4-backend.md#spec-deviations). Details:
+[`handoff/w4-backend.md`](handoff/w4-backend.md).
+
+### W4-09..W4-15 — Review fixes in the console  (2026-12-25, workstream `w4-web`, in `duet/05-docs-demo`)
+**What:** No "open source" claim and no mock-only copy in the real UI; schedule and autopilot
+copy derived from policies; theme follows the OS (R-01 UI, R-08, R-39); change-password form
+and admin reset (R-07, R-11); guardrail table and the gate's own verdict apart from the manual
+reason, honest mock events (R-09 UI, R-37, R-26); time axes, gaps for missing data, clipped
+labels (R-13, R-15, R-30, R-31); models from uploads with a target picker and ignored columns,
+the current reference in the header, admin dataset delete (R-20, R-22, R-24); ways out of error
+states, viewer notes, a console-clean e2e sweep over 29 routes (R-27, R-28, R-29); a production
+bundle without mock or dev artefacts, 13 MB → 2.6 MB (R-32); screenshots and the demo tour
+regenerated.
+**Why:** The review's frontend findings and the console side of the wave-4 contract.
+**Tests / dry run:** `test:coverage` 25 files, **241 passed** (lines 91.22 %); Playwright
+**118 passed** twice in a row; demo build served by `vite preview` 39 passed; `check-dist`
+bites on the old bundle.
+**Docs updated:** `docs/frontend.md`, `frontend/README.md`, `docs/assets/README.md`.
+**Next / caveats:** re-run `E2E_REAL_STACK=1` against the wave-4 backend (its real-stack check
+ran against the wave-3 backend). Details: [`handoff/w4-web.md`](handoff/w4-web.md).
+
+### W4-16..W4-19 — Docs for waves 3 and 4  (2026-12-25, workstream `w4-docs`, in `duet/05-docs-demo`)
+**What:** CHANGELOG `[1.0.0]` gains the wave-3/4 changes; this section; ROADMAP W3/W4 rows;
+the review's *Resolution* table; accuracy pass over the README, guides, SECURITY.md,
+CONTRIBUTING.md and the showcase kit (new numbers, `make dev-demo`, internal-only `/readyz`
+and `/metrics`, password management, guardrails, dataset delete, models from uploads, no
+"open source" claim).
+**Why:** The wave-3/4 handoffs listed these doc follow-ups.
+**Tests / dry run:** link check 0 broken, table check 0 bad rows, Mermaid blocks parse (see the
+handoff file).
+**Docs updated:** see the handoff file.
+**Next / caveats:** Details: [`handoff/w4-docs.md`](handoff/w4-docs.md).

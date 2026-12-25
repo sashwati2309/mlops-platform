@@ -126,3 +126,55 @@ fixes), `docs/README.md`, `docs/api.md`, `docs/architecture.md`, `docs/glossary.
 `backend[dev]` without the lock file (scripts are not docs; worth a one-line change by a platform
 workstream). `docs/api.md` was reviewed only for the `/readyz`/`/metrics` note (w4-backend
 updated the rest).
+
+### W4-17 — HANDOFF entries for waves 3 and 4; roadmap statuses  (2026-12-25)
+**What:** `docs/HANDOFF.md`: the "Wave 3 — in progress" entry is replaced by a section
+*Consolidated workstream entries (waves 3 and 4)* with one entry per workstream (fix-platform
+W3-01..04, fix-web W3-05..07, fix-docs W3-08, review W3-09, w4-backend W4-01..08, w4-web
+W4-09..15, w4-docs W4-16..19), each linking its detailed handoff file. `docs/ROADMAP.md`: W3-01..09
+→ ✅ PR 5, W3-10 moved to the new W4-20 (coordinator: re-verify, push to a new branch, open draft
+PRs 4 and 5, ⬜); a *Wave 4 — Review fixes* table W4-01..W4-20 with the review IDs each task
+fixed; Phase 7 stays ⬜; the PR table names `duet/04-platform`, `duet/05-docs-demo` (now including
+waves 3 and 4) and `duet/06-commercial` (not started).
+**Why:** The coordinator consolidates per wave; fix-docs left "flip W3 rows" and "one HANDOFF
+entry per wave-3 workstream" as follow-ups.
+**Tests / dry run:** workstream composition from `git log --format='%h %s' e3bf2f3..duet/05-docs-demo`
+(47 commits: fix-platform 9, fix-web 8, fix-docs 9, review 1, w4-backend 12, w4-web 8); every
+number copied from the final entry of the corresponding handoff file; review severities counted
+from its table (1 blocker, 10 major, 15 minor, 13 polish); link check 0 broken (incl.
+`review.md#resolution-2026-12-25` and `w4-backend.md#spec-deviations`); table check 0 bad rows.
+**Docs updated:** `docs/HANDOFF.md`, `docs/ROADMAP.md`.
+**Next / caveats:** the coordinator flips W4-20 after pushing.
+
+---
+
+## Final checks (branch tip)
+
+- `python3 /tmp/fix-docs-tools/check_links.py .` → 0 broken (counts in the commit bodies).
+- `python3 /tmp/fix-docs-tools/check_tables.py` over every file this workstream touched → 0 bad
+  rows.
+- `node /tmp/fix-docs-tools/check-mermaid.mjs $(git ls-files '*.md')` → 15/15 blocks parse.
+- No test suite was run here (the coordinator was running them on the same commit); the numbers
+  are the coordinator's.
+
+## Spec deviations
+
+None (documentation only).
+
+## Summary for the coordinator
+
+| Task | Commit subject |
+|---|---|
+| W4-16 | docs(changelog): add the wave-3 and wave-4 changes to 1.0.0 |
+| W4-18 | docs(review): record the resolution of every review finding |
+| W4-19 | docs: refresh guides, policies and showcase for waves 3 and 4 |
+| W4-17 | docs: consolidate the wave-3/4 handoffs and roadmap statuses |
+
+Open items for the owner or later workstreams:
+- **R-01** choose a licence (then add `LICENSE`, `license` in `backend/pyproject.toml` and
+  `frontend/package.json`, and update the README licence line); **R-02** commit authorship.
+- **R-24** models cannot be archived or deleted yet.
+- `make setup` installs the backend without `requirements-dev.lock`.
+- If the coordinator's re-verification produces different numbers, update README (testing table,
+  "nearly 1,000"), `docs/testing.md` §2/§9, CHANGELOG *Tests*, the showcase kit and the review's
+  R-25 row.

@@ -21,8 +21,8 @@
 | 1 | `polish/01-foundation` | Research, roadmap, spec, handoff log, ADRs, repo hygiene baseline | `master` | Open as draft PR #1 |
 | 2 | `polish/02-backend` | ML core, control-plane API, worker, CLI, closed loop, backend tests; legacy `src/` removed | #1 | Open as draft PR #2 |
 | 3 | `polish/03-frontend` | Web console, mock mode, frontend tests | #2 | Open as draft PR #3 |
-| 4 | `duet/04-platform` | Docker, compose (RustFS object store), one-command setup, CI/CD, repo hygiene, real full-stack run (wave-1 `polish/04-platform` + wave-2 platform) | #3 | Integrated; PR to be opened after wave 3 |
-| 5 | `duet/05-docs-demo` | Hardening, E2E tests, screenshots and demo tour, README, guides, use cases (+ wave-3 fixes) | 4 | Integrated; wave 3 in progress |
+| 4 | `duet/04-platform` | Docker, compose (RustFS object store), one-command setup, CI/CD, repo hygiene, real full-stack run (wave-1 `polish/04-platform` + wave-2 platform) | #3 | Integrated; PR to be opened after the final re-verification (W4-20) |
+| 5 | `duet/05-docs-demo` | Hardening, E2E tests, screenshots and demo tour, README, guides, use cases, plus the wave-3 follow-up fixes, the independent review and the wave-4 review fixes | 4 | Integrated (waves 3 and 4 included); PR to be opened after the final re-verification (W4-20) |
 | 6 | `duet/06-commercial` | Licensing options, pitch, pricing (files only) | 5 | Not started (Phase 7) |
 
 `polish/04-platform` (pushed, no PR) is the wave-1 state of PR 4 and is superseded by
@@ -159,23 +159,53 @@ Merge in order 1 → 6. Each PR is reviewable on its own and keeps the build gre
 | P6-02 | Performance check: predict latency, list endpoints with 10k predictions | Indexed queries; documented numbers | ✅ PR 5 `duet/05-docs-demo` |
 | P6-03 | Cross-platform verification notes (Windows path handling, line endings, PowerShell scripts) | Documented in setup guide | ✅ PR 5 `duet/05-docs-demo` |
 
-## Wave 3 — Follow-up fixes and consolidation (`duet/05-docs-demo`, PR 5) — 🟦 in progress
+## Wave 3 — Follow-up fixes and consolidation (`duet/05-docs-demo`, PR 5) — ✅ done
 
 Findings from wave 2, worked on in parallel on top of the integrated product. Each workstream
 logs its tasks in `docs/handoff/<workstream>.md`.
 
 | ID | Task | Workstream | Status |
 |---|---|---|---|
-| W3-01 | nginx stops proxying `/metrics` and `/readyz` on the web port; `FORWARDED_ALLOW_IPS` behind nginx so login rate limiting sees client IPs; `client_max_body_size` ≥ `MAX_UPLOAD_MB` + 1 | `fix-platform` | 🟦 |
-| W3-02 | Seeded no-Docker start (`make dev-demo`) | `fix-platform` | 🟦 |
-| W3-03 | `pytest -m integration` selects every integration module | `fix-platform` | 🟦 |
-| W3-04 | ADR 0005 retitled to "S3-compatible object storage"; optional `bandit` + `pip-audit` in CI | `fix-platform` | 🟦 |
-| W3-05 | Load-sensitive `models.test.tsx` timeout | `fix-web` | 🟦 |
-| W3-06 | Upload `accept=".csv,.txt"`; friendly messages for `rate_limited`, `payload_too_large`, `token_revoked`, `unsupported_file_type`, `too_many_rows`, `untrusted_model` | `fix-web` | 🟦 |
-| W3-07 | Regenerate `settings-system-*.png` after the object-store rename; mobile model-detail tab overflow | `fix-web` | 🟦 |
-| W3-08 | Docs consolidation: `demo.webp` references, SECURITY.md, CHANGELOG, HANDOFF, roadmap statuses, fresh numbers, link check | `fix-docs` | 🟦 |
-| W3-09 | Independent review of the integrated product | `review` | 🟦 |
-| W3-10 | Re-verify the integrated branch (backend, frontend, e2e, `make demo` + smoke, link check), push, open draft PRs 4 and 5 | coordinator | ⬜ |
+| W3-01 | nginx stops proxying `/metrics` and `/readyz` on the web port; `FORWARDED_ALLOW_IPS` behind nginx so login rate limiting sees client IPs; `client_max_body_size` ≥ `MAX_UPLOAD_MB` + 1 | `fix-platform` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-02 | Seeded no-Docker start (`make dev-demo`) | `fix-platform` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-03 | `pytest -m integration` selects every integration module | `fix-platform` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-04 | ADR 0005 retitled to "S3-compatible object storage"; optional `bandit` + `pip-audit` in CI | `fix-platform` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-05 | Load-sensitive `models.test.tsx` timeout | `fix-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-06 | Upload `accept=".csv,.txt"`; friendly messages for `rate_limited`, `payload_too_large`, `token_revoked`, `unsupported_file_type`, `too_many_rows`, `untrusted_model` | `fix-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-07 | Regenerate `settings-system-*.png` after the object-store rename; mobile model-detail tab overflow | `fix-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-08 | Docs consolidation: `demo.webp` references, SECURITY.md, CHANGELOG, HANDOFF, roadmap statuses, fresh numbers, link check | `fix-docs` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-09 | Independent review of the integrated product | `review` | ✅ PR 5 `duet/05-docs-demo` |
+| W3-10 | Re-verify the integrated branch, push, open draft PRs 4 and 5 | coordinator | Moved to W4-20 (after wave 4) |
+
+## Wave 4 — Review fixes (`duet/05-docs-demo`, PR 5) — ✅ done
+
+The findings of the independent review ([`handoff/review.md`](handoff/review.md), IDs
+R-01..R-39) fixed on top of wave 3, with the coordinator-approved API additions recorded in
+[`SPEC.md` §11](design/SPEC.md). What became of every finding is in the review's
+[Resolution](handoff/review.md#resolution-2026-12-25) section.
+
+| ID | Task | Review findings | Workstream | Status |
+|---|---|---|---|---|
+| W4-01 | Serialise promotions per model; derive version status from the `champion` alias | R-03 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-02 | Class labels matched by name before index; strict, non-boolean labels | R-04, R-17 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-03 | Input validation: trainable references, float32 range, one `schema_error` shape, `ignored_columns`, duplicate headers | R-05, R-06, R-17, R-18, R-20, R-21 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-04 | Self-service password change, admin reset, `driftwise reset-password`; session-only routes for API keys | R-07, R-11 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-05 | Guardrail metrics in the promotion gate (`guardrail_failed`, migration `0004`); one source of metric direction | R-09, R-34 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-06 | Hyperparameters validated at enqueue, path-free job logs, enum filters; traffic buckets that sum to the KPIs, null latency, `percentile_cont` on Postgres | R-12, R-13, R-14, R-19, R-38 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-07 | `reference.changed`, `DELETE /datasets/{id}`, `max_upload_mb`; a fresh demo does not retrain at once; one seed timeline | R-16, R-23, R-24, R-35 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-08 | API docs assets pinned with SRI; rollback toggling documented; locked backend dependencies | R-10, R-33, R-36 | `w4-backend` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-09 | True copy in the real UI (no "open source", no mock-only notes), schedule and autopilot derived from policies, theme follows the OS | R-01 (UI), R-08, R-30, R-39 | `w4-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-10 | Change-password form and admin reset in the console | R-07, R-11 | `w4-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-11 | Guardrail table, the gate's own verdict apart from the manual reason, honest mock events | R-09, R-26, R-37 | `w4-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-12 | Time axes, gaps for missing data, unclipped chart labels | R-13, R-15, R-30, R-31 | `w4-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-13 | Models from uploads with a target picker and ignored columns; current reference in the header; admin dataset delete | R-20, R-22, R-24 | `w4-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-14 | Ways out of error states, viewer notes, a console-clean e2e sweep | R-27, R-28, R-29 | `w4-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-15 | Production bundle without mock or dev artefacts (13 MB → 2.6 MB); screenshots and demo tour regenerated | R-32, R-26 | `w4-web` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-16 | CHANGELOG `[1.0.0]` with the wave-3/4 changes | — | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-17 | HANDOFF entries for waves 3 and 4; roadmap statuses | — | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-18 | Review resolution table | R-01..R-39 | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-19 | Accuracy pass over README, guides, SECURITY.md, CONTRIBUTING.md and the showcase kit (numbers, `make dev-demo`, internal-only probes, passwords, guardrails, no "open source" claim) | R-01 (docs), R-07 (docs), R-16 (docs), R-25, R-26 (docs) | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
+| W4-20 | Re-verify the integrated branch (backend, frontend, e2e, `make demo` + smoke, link check), push to a new branch, open draft PRs 4 and 5 | — | coordinator | ⬜ |
 
 ## Phase 7 — Commercial readiness (last, `duet/06-commercial`, PR 6) — ⬜ not started
 
