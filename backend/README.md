@@ -217,13 +217,16 @@ overview is the slowest because it also asks MLflow), and a single-row predictio
 pip install -e ".[dev]"
 pytest                                        # unit + integration, ~1.5 min
 pytest --cov=driftwise --cov-report=term      # with branch coverage, ~3 min
-pytest tests/unit                             # fast unit tests only
+pytest -m "not integration"                   # fast unit tests only (~10 s)
+pytest -m integration                         # everything under tests/integration
 ruff check src tests && ruff format --check src tests && mypy
 bandit -r src -q                              # security lint (pip install bandit); 0 issues
 pip-audit                                     # known CVEs in the installed environment
 ```
 
-Each test gets a fresh SQLite app database and `DATA_DIR`; the MLflow store is shared per
+Every test under `tests/integration` carries the `integration` marker (added by that directory's
+`conftest.py`), so the two `-m` selections above partition the suite exactly. Each test gets a
+fresh SQLite app database and `DATA_DIR`; the MLflow store is shared per
 session, so tests use unique model names. Notable integration tests: `test_closed_loop_api.py`
 (the whole loop through the API and the worker), `test_api_rbac.py` (role matrix over every
 endpoint), `test_worker.py` (claim race, cancel, log streaming, scheduler), `test_seed.py` and

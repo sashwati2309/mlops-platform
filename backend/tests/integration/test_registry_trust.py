@@ -27,8 +27,6 @@ from driftwise.core.registry import (
 )
 from driftwise.core.schema import DatasetSchema
 
-pytestmark = pytest.mark.integration
-
 
 def _register(registry: RegistryClient, model: Any, **log_kwargs: Any) -> str:
     """Log ``model`` straight through MLflow (as an attacker with MLflow access could)."""

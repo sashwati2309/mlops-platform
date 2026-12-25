@@ -24,8 +24,6 @@ from driftwise.core.registry import (
 from driftwise.core.schema import DatasetSchema
 from driftwise.core.training import TrainResult
 
-pytestmark = pytest.mark.integration
-
 
 def _features(iris_data: tuple[pd.DataFrame, DatasetSchema]) -> pd.DataFrame:
     df, schema = iris_data
