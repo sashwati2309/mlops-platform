@@ -33,3 +33,37 @@ and all 12 gallery screenshots are verified to exist). The ffmpeg command uses t
 from `frontend/e2e/demo-tour.spec.ts` and `outputDir` in `frontend/playwright.config.ts`.
 **Docs updated:** `README.md`, `docs/README.md`, `docs/testing.md`, `docs/showcase/linkedin-post.md`.
 **Next / caveats:** none.
+
+### FD-02 — SECURITY.md matches the hardened code  (2026-12-25)
+**What:** Rewrote the *Security model* of `SECURITY.md` from the wording proposed in
+[`hardening.md`](hardening.md#proposed-securitymd-wording-for-workstream-platform), checking
+each claim in the code: bcrypt cost 12 + SHA-256 pre-hash + dummy check for unknown e-mails
+(`services/security.py`); login limiter 5 / 300 s → `429` + `Retry-After`
+(`config.py`, `services/ratelimit.py`); HS256-only JWTs with required `exp`/`iat`/`sub` and
+`password_changed_at` revocation (`security.decode_access_token`, `api/deps.py`,
+`services/users.py`, migration `0002`); API keys as SHA-256 digests re-checked with
+`hmac.compare_digest`, owner's current role; RBAC incl. editors managing their own API keys
+(`api/routers/*`); the exact public routes (`PUBLIC_ROUTES` in
+`tests/integration/test_security_auth.py`); streaming body limits (`BodySizeLimitMiddleware`,
+`MAX_REQUEST_MB` 10, `MAX_UPLOAD_MB` 50 + 1); upload rules (`services/datasets.py`: extensions,
+1,000,000 rows, 500 columns); API security headers and docs CSP (`SecurityHeadersMiddleware`);
+CORS without credentials (`api/app.py`); skops allow-list loading (`core/registry.py`
+`load_trusted_sklearn_model`, `SKOPS_TRUSTED_TYPES`); production refusals (`config.py`
+`secret_key_problem`, admin password ≥ 8, no `*` CORS); non-root `USER` in the backend and
+MLflow Dockerfiles plus `nginx-unprivileged`. Corrected three old claims: uploads were said to be
+limited by `DRIFTWISE_MAX_UPLOAD_SIZE` (that is only nginx's cap; the API enforces
+`MAX_UPLOAD_MB`), "all containers" run as non-root (only the Driftwise images are guaranteed),
+and "user changes" are audited (only user creation is). New sections: *Model artifacts*,
+*Known limitations* (token in `localStorage`, Swagger from jsDelivr, 1 s revocation granularity),
+*Supply chain*. `/metrics` and `/readyz` are described in the intended wave-3 state (not proxied
+by the web container — `fix-platform` is making that change — internal network only).
+Updated the matching security table in `docs/architecture.md` §9 and one "MinIO" mention in
+`docs/ml-core.md` §9.2.
+**Why:** Wave 2 hardened the backend, but `SECURITY.md` still described the pre-hardening state.
+**Tests / dry run:** every claim traced to the code paths above (grep/read, listed);
+`python3 /tmp/fix-docs-tools/check_links.py .` → 391 links in 47 files, 0 broken (incl. the new
+anchors `architecture.md#9-security-model`, `ml-core.md#92-logging-a-training-run`,
+`hardening.md#proposed-securitymd-wording-for-workstream-platform`). No Mermaid block changed.
+**Docs updated:** `SECURITY.md`, `docs/architecture.md`, `docs/ml-core.md`.
+**Next / caveats:** if `fix-platform` keeps `/readyz` on the web port, drop "and `/readyz`" from
+SECURITY.md's operator section and `architecture.md` §9 *Network*.
