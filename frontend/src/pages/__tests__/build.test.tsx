@@ -26,7 +26,7 @@ describe("Experiments", () => {
 describe("Datasets", () => {
   it("lists datasets and validates an upload against the schema", async () => {
     const { user } = renderApp("/datasets?upload=1", { as: "editor" });
-    const dialog = await screen.findByRole("dialog", undefined, { timeout: 8000 });
+    const dialog = await screen.findByRole("dialog");
     const bad = new File(["sepal_length,sepal_width\n1,2\n"], "partial.csv", { type: "text/csv" });
     await user.upload(within(dialog).getByLabelText("CSV file"), bad);
     expect(await within(dialog).findByText(/partial.csv/)).toBeInTheDocument();

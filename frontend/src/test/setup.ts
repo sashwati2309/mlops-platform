@@ -1,8 +1,17 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { resetDb } from "@/mocks/db";
 import { server } from "@/mocks/server";
+
+/**
+ * Async queries (findBy*, waitFor) default to a 1 s timeout. Every page is a lazy route module that
+ * Vite transforms (and V8 instruments, under coverage) the first time a test file imports it; on a
+ * loaded machine or CI runner that alone can take several seconds, so a 1 s wait after a navigation
+ * fails spuriously. 8 s matches the slowest first render we have measured under CPU stress and stays
+ * well inside the 30 s per-test timeout (vite.config.ts).
+ */
+configure({ asyncUtilTimeout: 8000 });
 
 // jsdom gaps used by Radix, Recharts and our components.
 class ResizeObserverStub {

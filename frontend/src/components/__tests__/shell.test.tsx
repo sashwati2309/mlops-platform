@@ -5,7 +5,7 @@ import { renderApp } from "@/test/utils";
 describe("App shell", () => {
   it("renders navigation, breadcrumbs, health and user menu", async () => {
     const { user } = renderApp("/models");
-    await screen.findByRole("navigation", { name: "Main" }, { timeout: 8000 });
+    await screen.findByRole("navigation", { name: "Main" });
     const nav = screen.getByRole("navigation", { name: "Main" });
     for (const label of [
       "Overview",
@@ -34,7 +34,7 @@ describe("App shell", () => {
 
   it("collapses the sidebar and persists the choice", async () => {
     const { user } = renderApp("/");
-    await screen.findByRole("navigation", { name: "Main" }, { timeout: 8000 });
+    await screen.findByRole("navigation", { name: "Main" });
     await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toHaveAttribute(
       "aria-expanded",
@@ -45,7 +45,7 @@ describe("App shell", () => {
 
   it("opens the command palette with Ctrl+K and navigates", async () => {
     const { user, router } = renderApp("/");
-    await screen.findByRole("navigation", { name: "Main" }, { timeout: 8000 });
+    await screen.findByRole("navigation", { name: "Main" });
     await user.keyboard("{Control>}k{/Control}");
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
     await user.type(within(dialog).getByRole("combobox"), "experiments");
@@ -55,7 +55,7 @@ describe("App shell", () => {
 
   it("switches theme from the palette and the theme menu", async () => {
     const { user } = renderApp("/");
-    await screen.findByRole("navigation", { name: "Main" }, { timeout: 8000 });
+    await screen.findByRole("navigation", { name: "Main" });
     expect(document.documentElement).toHaveClass("dark");
     await user.click(screen.getByRole("button", { name: /Search or jump to/ }));
     const dialog = await screen.findByRole("dialog", { name: "Command palette" });
@@ -69,7 +69,7 @@ describe("App shell", () => {
 
   it("opens the mobile navigation sheet", async () => {
     const { user, router } = renderApp("/");
-    await screen.findByRole("navigation", { name: "Main" }, { timeout: 8000 });
+    await screen.findByRole("navigation", { name: "Main" });
     await user.click(screen.getByRole("button", { name: "Open navigation" }));
     const sheet = await screen.findByRole("dialog", { name: "Navigation" });
     await user.click(within(sheet).getByRole("link", { name: /Jobs/ }));
@@ -78,7 +78,7 @@ describe("App shell", () => {
 
   it("signs out from the user menu", async () => {
     const { user, router } = renderApp("/");
-    await screen.findByRole("navigation", { name: "Main" }, { timeout: 8000 });
+    await screen.findByRole("navigation", { name: "Main" });
     await user.click(screen.getByRole("button", { name: /Account menu/ }));
     await user.click(await screen.findByRole("menuitem", { name: /Sign out/ }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
