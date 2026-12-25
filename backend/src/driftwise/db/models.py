@@ -22,6 +22,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from driftwise.core.promotion import DEFAULT_GUARDRAIL_METRICS
 from driftwise.db.base import Base, UTCDateTime, utcnow
 
 ROLES = ("viewer", "editor", "admin")
@@ -221,6 +222,11 @@ class Policy(Base):
     auto_promote: Mapped[bool] = mapped_column(Boolean, default=True)
     promotion_metric: Mapped[str] = mapped_column(String(40), default="accuracy")
     promotion_min_delta: Mapped[float] = mapped_column(Float, default=0.005)
+    #: Secondary metrics a candidate may not regress on (migration 0004).
+    guardrail_metrics: Mapped[list[str]] = mapped_column(
+        JSON, default=lambda: list(DEFAULT_GUARDRAIL_METRICS)
+    )
+    guardrail_tolerance: Mapped[float] = mapped_column(Float, default=0.05)
     include_feedback: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)

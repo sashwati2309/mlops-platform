@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 
 import pytest
 
-from driftwise.core.promotion import REASON_CODES, PromotionDecision, PromotionPolicy, decide
+from driftwise.core.promotion import (
+    DEFAULT_GUARDRAIL_METRICS,
+    DEFAULT_GUARDRAIL_TOLERANCE,
+    REASON_CODES,
+    Guardrail,
+    PromotionDecision,
+    PromotionPolicy,
+    decide,
+)
 
 
 def test_no_champion_promotes() -> None:
@@ -108,6 +117,11 @@ def test_all_reason_codes_covered() -> None:
         decide({"accuracy": 0.1}, None, PromotionPolicy(min_metric=0.5)).reason,
         decide({"accuracy": 0.9}, {"accuracy": 0.9}).reason,
         decide({}, None).reason,
+        decide(
+            {"accuracy": 0.99, "log_loss": 2.0},
+            {"accuracy": 0.9, "log_loss": 0.1},
+            PromotionPolicy(guardrails=(Guardrail.for_metric("log_loss"),)),
+        ).reason,
     }
     assert seen == set(REASON_CODES)
 
@@ -130,4 +144,94 @@ def test_decision_to_dict_is_json() -> None:
     d = decide({"accuracy": 0.95}, {"accuracy": 0.9})
     payload = d.to_dict()
     assert json.loads(json.dumps(payload))["reason"] == "beats_champion"
+    assert payload["guardrails"] == []
     assert PromotionDecision(**payload) == d
+
+
+# ------------------------------------------------------------------------------ guardrails
+DEFAULT_GUARDS = tuple(Guardrail.for_metric(m) for m in DEFAULT_GUARDRAIL_METRICS)
+
+
+def test_reported_case_is_rejected_by_the_guardrails() -> None:
+    """R-09: accuracy up 0.0375 but log loss 0.127 -> 2.399 (and ROC AUC 0.995 -> 0.926)."""
+    candidate = {"accuracy": 0.9625, "log_loss": 2.399, "roc_auc_ovr": 0.926}
+    champion = {"accuracy": 0.925, "log_loss": 0.127, "roc_auc_ovr": 0.995}
+    decision = decide(candidate, champion, PromotionPolicy(guardrails=DEFAULT_GUARDS))
+    assert decision.promote is False
+    assert decision.reason == "guardrail_failed"
+    assert decision.delta == pytest.approx(0.0375)
+    assert "log_loss 0.1270 -> 2.3990" in decision.message
+    assert "roc_auc_ovr 0.9950 -> 0.9260" in decision.message
+    assert [asdict(g) for g in decision.guardrails] == [
+        {
+            "metric": "log_loss",
+            "candidate": 2.399,
+            "champion": 0.127,
+            "tolerance": DEFAULT_GUARDRAIL_TOLERANCE,
+            "passed": False,
+        },
+        {
+            "metric": "roc_auc_ovr",
+            "candidate": 0.926,
+            "champion": 0.995,
+            "tolerance": DEFAULT_GUARDRAIL_TOLERANCE,
+            "passed": False,
+        },
+    ]
+    payload = decision.to_dict()
+    assert json.loads(json.dumps(payload))["guardrails"][0]["passed"] is False
+    # without guardrails the same numbers would have been promoted
+    assert decide(candidate, champion).reason == "beats_champion"
+
+
+def test_small_regressions_within_tolerance_pass() -> None:
+    decision = decide(
+        {"accuracy": 0.95, "log_loss": 0.16, "roc_auc_ovr": 0.97},
+        {"accuracy": 0.90, "log_loss": 0.12, "roc_auc_ovr": 0.99},
+        PromotionPolicy(guardrails=DEFAULT_GUARDS),
+    )
+    assert decision.reason == "beats_champion"
+    assert all(g.passed for g in decision.guardrails)
+    # exactly at the tolerance still passes (float noise included)
+    edge = decide(
+        {"accuracy": 0.95, "log_loss": 0.15},
+        {"accuracy": 0.90, "log_loss": 0.10},
+        PromotionPolicy(guardrails=(Guardrail.for_metric("log_loss", 0.05),)),
+    )
+    assert edge.promote is True
+
+
+def test_guardrails_are_reported_even_when_the_primary_metric_decides() -> None:
+    decision = decide(
+        {"accuracy": 0.80, "log_loss": 0.9},
+        {"accuracy": 0.90, "log_loss": 0.1},
+        PromotionPolicy(guardrails=DEFAULT_GUARDS),
+    )
+    assert decision.reason == "did_not_beat_champion"
+    log_loss, roc_auc = decision.guardrails
+    assert log_loss.passed is False
+    # a metric missing on either side cannot be compared: reported, and it passes
+    assert (roc_auc.candidate, roc_auc.champion, roc_auc.passed) == (None, None, True)
+    # no champion: nothing to compare, no guardrails
+    assert (
+        decide({"accuracy": 0.9}, None, PromotionPolicy(guardrails=DEFAULT_GUARDS)).guardrails == ()
+    )
+
+
+def test_guardrail_on_a_lower_is_better_primary_metric() -> None:
+    policy = PromotionPolicy.for_metric(
+        "log_loss", guardrails=(Guardrail.for_metric("accuracy", 0.01),)
+    )
+    decision = decide(
+        {"log_loss": 0.10, "accuracy": 0.80}, {"log_loss": 0.20, "accuracy": 0.90}, policy
+    )
+    assert decision.reason == "guardrail_failed"
+    assert Guardrail.for_metric("log_loss").higher_is_better is False
+
+
+@pytest.mark.parametrize("tolerance", [-0.1, float("nan"), float("inf")])
+def test_guardrail_validation(tolerance: float) -> None:
+    with pytest.raises(ValueError, match="tolerance"):
+        Guardrail("log_loss", tolerance)
+    with pytest.raises(ValueError, match="metric"):
+        Guardrail("")

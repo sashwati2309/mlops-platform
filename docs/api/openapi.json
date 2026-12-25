@@ -6392,6 +6392,28 @@
             "title": "Promotion Min Delta",
             "description": "Required improvement over the champion."
           },
+          "guardrail_metrics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Guardrail Metrics",
+            "description": "Secondary metrics a candidate may not regress on while it beats the champion on `promotion_metric` (decision `guardrail_failed` otherwise).",
+            "examples": [
+              [
+                "log_loss",
+                "roc_auc_ovr"
+              ]
+            ]
+          },
+          "guardrail_tolerance": {
+            "type": "number",
+            "title": "Guardrail Tolerance",
+            "description": "Largest allowed regression of each guardrail metric versus the champion, in the metric's own units (e.g. log loss may rise by at most this much).",
+            "examples": [
+              0.05
+            ]
+          },
           "include_feedback": {
             "type": "boolean",
             "title": "Include Feedback",
@@ -6428,6 +6450,8 @@
           "auto_promote",
           "promotion_metric",
           "promotion_min_delta",
+          "guardrail_metrics",
+          "guardrail_tolerance",
           "include_feedback",
           "updated_at"
         ],
@@ -6578,6 +6602,43 @@
               }
             ],
             "title": "Promotion Min Delta"
+          },
+          "guardrail_metrics": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "accuracy",
+                    "f1_macro",
+                    "precision_macro",
+                    "recall_macro",
+                    "roc_auc_ovr",
+                    "log_loss"
+                  ]
+                },
+                "type": "array",
+                "maxItems": 6
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Metrics",
+            "description": "An empty list switches guardrails off."
+          },
+          "guardrail_tolerance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guardrail Tolerance"
           },
           "include_feedback": {
             "anyOf": [

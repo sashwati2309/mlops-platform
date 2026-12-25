@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import asdict
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -61,7 +60,7 @@ def run_training(
 ) -> dict[str, Any]:
     """Train, register and gate a new version. Returns the ``train`` job result (SPEC §7.6)."""
     from driftwise.core.datasets import build_training_frame
-    from driftwise.core.promotion import PromotionPolicy, decide
+    from driftwise.core.promotion import decide
     from driftwise.core.registry import CHAMPION
     from driftwise.core.training import TrainConfig, train
 
@@ -144,11 +143,7 @@ def run_training(
         champion_metrics, champion_metrics_source = _champion_metrics(
             ctx, model, champion, result, schema
         )
-    gate = PromotionPolicy(
-        metric=policy.promotion_metric,
-        min_delta=policy.promotion_min_delta,
-        higher_is_better=policy.promotion_metric not in policies.LOWER_IS_BETTER,
-    )
+    gate = policies.promotion_policy(policy)
     decision = decide(result.metrics, champion_metrics, gate)
     logger.info(
         "Promotion decision for v%s: %s — %s", candidate.version, decision.reason, decision.message
@@ -195,7 +190,7 @@ def run_training(
             message=decision.message,
             severity="warning",
             model_name=model.name,
-            payload={"version": candidate.version, "decision": asdict(decision)},
+            payload={"version": candidate.version, "decision": decision.to_dict()},
             actor=actor,
             created_at=event_time,
         )
@@ -212,7 +207,7 @@ def run_training(
         "champion_version": champion.version if champion else None,
         "champion_metrics": _round_metrics(champion_metrics),
         "champion_metrics_source": champion_metrics_source,
-        "decision": asdict(decision),
+        "decision": decision.to_dict(),
         "promoted": promoted,
         "n_train": result.n_train,
         "n_test": result.n_test,
