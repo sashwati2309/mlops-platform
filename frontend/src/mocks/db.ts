@@ -122,6 +122,8 @@ interface DatasetRec extends T.Dataset {
 
 interface UserRec extends T.User {
   password: string;
+  /** Bumped by a password change or admin reset; older mock tokens are then revoked. */
+  tokenVersion?: number;
 }
 
 interface ApiKeyRec extends T.ApiKey {

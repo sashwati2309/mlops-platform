@@ -86,6 +86,66 @@ describe("auth & users (§7.1)", () => {
   });
 });
 
+describe("passwords and session-only routes (W4 contract §1–2)", () => {
+  it("changes the own password, returns a fresh token and revokes older ones", async () => {
+    asEditor();
+    await expect(
+      api.changePassword({ current_password: "wrong", new_password: "new-password-1" }),
+    ).rejects.toMatchObject({ status: 400, code: "invalid_password" });
+    await expect(
+      api.changePassword({ current_password: "driftwise", new_password: "short" }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      api.changePassword({ current_password: "driftwise", new_password: "driftwise" }),
+    ).rejects.toMatchObject({ status: 422 });
+    const res = await api.changePassword({
+      current_password: "driftwise",
+      new_password: "new-password-1",
+    });
+    expect(res.user.email).toBe("editor@driftwise.dev");
+    // The old token is revoked; the fresh one works.
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: "token_revoked" });
+    tokenStore.set(res.access_token);
+    expect((await api.me()).email).toBe("editor@driftwise.dev");
+    await expect(
+      api.login({ email: "editor@driftwise.dev", password: "driftwise" }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+    const login = await api.login({ email: "editor@driftwise.dev", password: "new-password-1" });
+    tokenStore.set(login.access_token);
+    expect((await api.me()).role).toBe("editor");
+  });
+
+  it("revokes a user's sessions when an admin resets their password", async () => {
+    const viewer = await api.login({ email: "viewer@driftwise.dev", password: "driftwise" });
+    asAdmin();
+    await api.updateUser(3, { password: "reset-by-admin" });
+    tokenStore.set(viewer.access_token);
+    await expect(api.me()).rejects.toMatchObject({ code: "token_revoked" });
+    const again = await api.login({ email: "viewer@driftwise.dev", password: "reset-by-admin" });
+    tokenStore.set(again.access_token);
+    expect((await api.me()).role).toBe("viewer");
+  });
+
+  it("refuses API keys on key, user and password routes with session_required", async () => {
+    tokenStore.clear();
+    const key = getDb().apiKeys.find((k) => !k.revoked_at && k.userId === 1)!.key;
+    for (const [method, path] of [
+      ["GET", "/api/v1/api-keys"],
+      ["POST", "/api/v1/api-keys"],
+      ["GET", "/api/v1/users"],
+      ["POST", "/api/v1/auth/password"],
+    ] as const) {
+      const res = await fetch(path, { method, headers: { "X-API-Key": key } });
+      expect(res.status, `${method} ${path}`).toBe(403);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe(
+        "session_required",
+      );
+    }
+    const ok = await fetch("/api/v1/models", { headers: { "X-API-Key": key } });
+    expect(ok.status).toBe(200);
+  });
+});
+
 describe("system & overview (§7.2–7.3)", () => {
   it("serves public info, health, liveness and metrics", async () => {
     expect((await api.systemInfo()).demo_mode).toBe(true);

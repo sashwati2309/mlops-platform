@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { pageHeading, startSignedIn } from "./support";
+import { pageHeading, signInWithForm, startSignedIn, USERS } from "./support";
 
 test.describe("settings", () => {
   test("creates an API key that is shown exactly once, then revokes it", async ({ page }) => {
@@ -49,6 +49,53 @@ test.describe("settings", () => {
       );
     expect(await status(key)).toBe(200);
     expect(await status("dw_not_a_real_key")).toBe(401);
+    // A key can't manage keys (a leaked key must not mint its successor).
+    const mint = await page.evaluate(
+      async (apiKey) =>
+        (await fetch("/api/v1/api-keys", { method: "POST", headers: { "X-API-Key": apiKey } }))
+          .status,
+      key,
+    );
+    expect(mint).toBe(403);
+  });
+
+  test("changes the own password, then signs in with it", async ({ page }) => {
+    await signInWithForm(page, "editor");
+    await page.goto("/settings/profile");
+    await page.getByLabel("Current password").fill("driftwise");
+    await page.getByLabel("New password", { exact: true }).fill("e2e-New-password-42");
+    await expect(page.getByText("Strong.")).toBeVisible();
+    await page.getByLabel("Confirm new password").fill("e2e-New-password-42");
+    await page.getByRole("button", { name: "Change password" }).click();
+    await expect(page.getByText("Password changed")).toBeVisible();
+    // Still signed in (fresh token): navigating works without a sign-in prompt.
+    await page.getByRole("link", { name: "Appearance" }).click();
+    await expect(page.getByRole("heading", { name: /Theme/ }).first()).toBeVisible();
+
+    // Sign out and back in with the new password (in-app, so the mock keeps its state).
+    await page.getByRole("button", { name: /Account menu/ }).click();
+    await page.getByRole("menuitem", { name: /Sign out/ }).click();
+    await page.getByLabel("Email").fill(USERS.editor.email);
+    await page.getByLabel("Password", { exact: true }).fill("driftwise");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByText("Incorrect email or password.")).toBeVisible();
+    await page.getByLabel("Password", { exact: true }).fill("e2e-New-password-42");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    // Back where the user signed out from (the login page keeps `next`).
+    await expect(pageHeading(page, "Settings")).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Theme/ }).first()).toBeVisible();
+  });
+
+  test("admins reset another user's password", async ({ page }) => {
+    await startSignedIn(page, "admin");
+    await page.goto("/settings/users");
+    await page.getByRole("button", { name: "Reset password for Jordan Patel" }).click();
+    const dialog = page.getByRole("dialog", { name: /Reset password for Jordan Patel/ });
+    await dialog.getByRole("button", { name: /Generate/ }).click();
+    await expect(dialog.getByLabel("New password")).toHaveValue(/^.{16}$/);
+    await dialog.getByRole("button", { name: "Reset password" }).click();
+    await expect(page.getByText("Password reset for Jordan Patel")).toBeVisible();
+    await expect(dialog).toBeHidden();
   });
 
   test("appearance and system pages render", async ({ page }) => {

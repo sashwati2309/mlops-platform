@@ -45,6 +45,25 @@ describe("request", () => {
     setUnauthorizedHandler(null);
   });
 
+  it("ignores a 401 for a token that was replaced while the request was in flight", async () => {
+    const handler = vi.fn();
+    setUnauthorizedHandler(handler);
+    tokenStore.set("mock.1.revoked");
+    server.use(
+      http.get("*/api/v1/auth/me", async () => {
+        // The password was changed meanwhile and a fresh token stored.
+        tokenStore.set("mock.1.fresh");
+        return HttpResponse.json(
+          { error: { code: "token_revoked", message: "Token revoked" } },
+          { status: 401 },
+        );
+      }),
+    );
+    await expect(api.me()).rejects.toMatchObject({ code: "token_revoked" });
+    expect(handler).not.toHaveBeenCalled();
+    setUnauthorizedHandler(null);
+  });
+
   it("does not redirect on a failed login", async () => {
     const handler = vi.fn();
     setUnauthorizedHandler(handler);

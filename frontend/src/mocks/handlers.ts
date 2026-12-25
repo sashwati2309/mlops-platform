@@ -20,6 +20,15 @@ const API = "*/api/v1";
 
 type Ctx = { db: MockDb; user: T.User; request: Request; params: PathParams };
 
+/** How the request authenticated: a console session (JWT) or an `X-API-Key`. */
+type Via = "session" | "api_key";
+
+/**
+ * Routes the API only accepts from a signed-in session, never from an API key (W4 contract §2): a
+ * leaked key must not be able to mint more keys, manage users or change a password.
+ */
+const SESSION_ONLY = /\/api\/v1\/(api-keys|users|auth\/password)(\/|$)/;
+
 function error(
   status: number,
   code: string,
@@ -31,8 +40,13 @@ function error(
 
 const notFound = (what: string) => error(404, "not_found", `${what} not found.`);
 
-function tokenFor(userId: number) {
-  return `mock.${userId}.${rngFor("tok", userId).hex(24)}`;
+/**
+ * `mock.<userId>.<random>[.<tokenVersion>]`. A password change bumps the user's `tokenVersion`, so
+ * every older token is revoked — like the API's `password_changed_at` check.
+ */
+function tokenFor(userId: number, version = 0) {
+  const base = `mock.${userId}.${rngFor("tok", userId, version).hex(24)}`;
+  return version ? `${base}.${version}` : base;
 }
 
 /**
@@ -48,13 +62,23 @@ function tokenProblem(request: Request): Response | null {
   return null;
 }
 
-function currentUser(db: MockDb, request: Request): T.User | null {
+/** A bearer token issued before the user's last password change. */
+function revokedByPasswordChange(db: MockDb, request: Request): boolean {
+  const auth = request.headers.get("authorization") ?? "";
+  if (!auth.startsWith("Bearer mock.")) return false;
+  const parts = auth.slice(7).split(".");
+  const user = db.users.find((u) => u.id === Number(parts[1]));
+  const version = Number(parts[3] ?? 0) || 0;
+  return !!user && version < (user.tokenVersion ?? 0);
+}
+
+function currentUser(db: MockDb, request: Request): { user: T.User; via: Via } | null {
   const auth = request.headers.get("authorization");
   if (auth?.startsWith("Bearer ")) {
     const parts = auth.slice(7).split(".");
     const id = Number(parts[1]);
     const user = db.users.find((u) => u.id === id && u.is_active);
-    if (parts[0] === "mock" && user) return stripPassword(user);
+    if (parts[0] === "mock" && user) return { user: stripPassword(user), via: "session" };
     return null;
   }
   const key = request.headers.get("x-api-key");
@@ -63,14 +87,14 @@ function currentUser(db: MockDb, request: Request): T.User | null {
     if (rec) {
       rec.last_used_at = new Date().toISOString();
       const user = db.users.find((u) => u.id === rec.userId);
-      return user ? stripPassword(user) : null;
+      return user ? { user: stripPassword(user), via: "api_key" } : null;
     }
   }
   return null;
 }
 
-function stripPassword(u: T.User & { password?: string }): T.User {
-  const { password: _p, ...rest } = u;
+function stripPassword(u: T.User & { password?: string; tokenVersion?: number }): T.User {
+  const { password: _p, tokenVersion: _v, ...rest } = u;
   return rest;
 }
 
@@ -104,8 +128,12 @@ function route<P extends PathParams = PathParams, B extends DefaultBodyType = De
     if (role !== null) {
       const problem = tokenProblem(request);
       if (problem) return problem;
-      user = currentUser(db, request);
-      if (!user) return error(401, "unauthorized", "Authentication required. Sign in again.");
+      if (revokedByPasswordChange(db, request)) return mockErrorResponse("token_revoked");
+      const auth = currentUser(db, request);
+      if (!auth) return error(401, "unauthorized", "Authentication required. Sign in again.");
+      user = auth.user;
+      if (auth.via === "api_key" && SESSION_ONLY.test(new URL(request.url).pathname))
+        return mockErrorResponse("session_required");
       if (ROLE_RANK[user.role] < ROLE_RANK[role]) {
         return error(
           403,
@@ -237,7 +265,7 @@ export const handlers = [
         return error(403, "inactive_user", "This account has been deactivated. Contact an admin.");
       user.last_login_at = new Date().toISOString();
       return HttpResponse.json<T.LoginResponse>({
-        access_token: tokenFor(user.id),
+        access_token: tokenFor(user.id, user.tokenVersion),
         token_type: "bearer",
         expires_in: 720 * 60,
         user: stripPassword(user),
@@ -247,6 +275,36 @@ export const handlers = [
   http.get(
     `${API}/auth/me`,
     route("viewer", ({ user }) => HttpResponse.json(user)),
+  ),
+  http.post(
+    `${API}/auth/password`,
+    route<PathParams, Partial<T.ChangePasswordRequest>>("viewer", ({ db, body, user }) => {
+      const rec = db.users.find((u) => u.id === user.id)!;
+      const next = String(body?.new_password ?? "");
+      if (body?.current_password !== rec.password)
+        return error(400, "invalid_password", "Current password is incorrect.");
+      if (next.length < 8)
+        return error(422, "validation_error", "Password must be at least 8 characters.", {
+          field: "new_password",
+        });
+      if (next === rec.password)
+        return error(
+          422,
+          "validation_error",
+          "The new password must differ from the current one.",
+          {
+            field: "new_password",
+          },
+        );
+      rec.password = next;
+      rec.tokenVersion = (rec.tokenVersion ?? 0) + 1;
+      return HttpResponse.json<T.LoginResponse>({
+        access_token: tokenFor(rec.id, rec.tokenVersion),
+        token_type: "bearer",
+        expires_in: 720 * 60,
+        user: stripPassword(rec),
+      });
+    }),
   ),
   http.get(
     `${API}/users`,
@@ -301,7 +359,11 @@ export const handlers = [
         ...(body.name !== undefined && { name: body.name }),
         ...(body.role && { role: body.role }),
         ...(body.is_active !== undefined && { is_active: body.is_active }),
-        ...(body.password && { password: body.password }),
+        ...(body.password && {
+          password: body.password,
+          // An admin reset revokes that user's existing sessions.
+          tokenVersion: (rec.tokenVersion ?? 0) + 1,
+        }),
       });
       return HttpResponse.json(stripPassword(rec));
     }),

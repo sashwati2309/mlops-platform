@@ -1,9 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ShieldAlert, UserPlus } from "lucide-react";
+import { KeyRound, ShieldAlert, UserPlus, Wand2 } from "lucide-react";
 import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import { z } from "zod";
+import { PasswordStrengthMeter } from "@/components/common/password-strength";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
 import { Avatar } from "@/components/ui/avatar";
@@ -45,12 +47,13 @@ import { toastError } from "@/lib/notify";
 import { useCreateUser, useUpdateUser, useUsers } from "@/lib/api/hooks";
 import type { Role, User } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
+import { generatePassword, MIN_PASSWORD_LENGTH } from "@/lib/password";
 import { ROLE_DESCRIPTIONS, ROLE_LABELS } from "@/lib/permissions";
 
 const schema = z.object({
   name: z.string().trim().min(1, "Name is required"),
   email: z.string().trim().email("Enter a valid email"),
-  password: z.string().min(8, "At least 8 characters"),
+  password: z.string().min(MIN_PASSWORD_LENGTH, `At least ${MIN_PASSWORD_LENGTH} characters`),
   role: z.enum(["viewer", "editor", "admin"]),
 });
 type Values = z.infer<typeof schema>;
@@ -145,7 +148,96 @@ function CreateUserForm({ onDone }: { onDone: () => void }) {
   );
 }
 
-function UserRow({ u, self }: { u: User; self: boolean }) {
+const resetSchema = z.object({
+  password: z.string().min(MIN_PASSWORD_LENGTH, `At least ${MIN_PASSWORD_LENGTH} characters`),
+});
+
+/** Admin action: set a new password for another user (`PATCH /users/{id}` with `password`). */
+function ResetPasswordForm({ u, onDone }: { u: User; onDone: () => void }) {
+  const update = useUpdateUser();
+  const [visible, setVisible] = useState(false);
+  const form = useForm<{ password: string }>({
+    resolver: zodResolver(resetSchema),
+    defaultValues: { password: "" },
+  });
+  const { errors } = form.formState;
+  const password = useWatch({ control: form.control, name: "password" });
+  const submit = form.handleSubmit(async ({ password: pw }) => {
+    try {
+      await update.mutateAsync({ id: u.id, password: pw });
+      toast.success(`Password reset for ${u.name}`, {
+        description: "They were signed out everywhere. Share the new password securely.",
+      });
+      onDone();
+    } catch (err) {
+      form.setError("root", { message: errorMessage(err) });
+    }
+  });
+  return (
+    <form onSubmit={submit} noValidate>
+      <DialogHeader>
+        <DialogTitle>Reset password for {u.name}?</DialogTitle>
+        <DialogDescription>
+          {u.email} is signed out of every session and has to sign in with the new password. Share
+          it with them securely; they can change it under Settings → Profile.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogBody className="space-y-3">
+        {errors.root && (
+          <p
+            role="alert"
+            className="rounded-md border border-danger/30 bg-danger-soft px-3 py-2 text-[13px]"
+          >
+            {errors.root.message}
+          </p>
+        )}
+        <Field label="New password" htmlFor="reset-password" error={errors.password?.message}>
+          <div className="flex gap-2">
+            <Input
+              id="reset-password"
+              type={visible ? "text" : "password"}
+              autoComplete="new-password"
+              className="font-mono"
+              aria-invalid={!!errors.password}
+              aria-describedby={errors.password ? "reset-password-error" : "reset-strength"}
+              {...form.register("password")}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                form.setValue("password", generatePassword(), { shouldValidate: true });
+                setVisible(true);
+              }}
+            >
+              <Wand2 /> Generate
+            </Button>
+          </div>
+        </Field>
+        {!errors.password && <PasswordStrengthMeter id="reset-strength" password={password} />}
+      </DialogBody>
+      <DialogFooter>
+        <Button type="button" variant="secondary" size="sm" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" variant="danger" size="sm" loading={update.isPending}>
+          Reset password
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+function UserRow({
+  u,
+  self,
+  onResetPassword,
+}: {
+  u: User;
+  self: boolean;
+  onResetPassword: (u: User) => void;
+}) {
   const update = useUpdateUser();
   const change = async (body: Partial<Pick<User, "role" | "is_active">>, msg: string) => {
     try {
@@ -211,6 +303,24 @@ function UserRow({ u, self }: { u: User; self: boolean }) {
           </span>
         </div>
       </TableCell>
+      <TableCell className="text-right">
+        {self ? (
+          <Button variant="ghost" size="xs" asChild>
+            <Link to="/settings/profile">
+              <KeyRound /> Change yours
+            </Link>
+          </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => onResetPassword(u)}
+            aria-label={`Reset password for ${u.name}`}
+          >
+            <KeyRound /> Reset password
+          </Button>
+        )}
+      </TableCell>
     </TableRow>
   );
 }
@@ -220,6 +330,7 @@ export default function UsersSettings() {
   const isAdmin = user?.role === "admin";
   const users = useUsers(isAdmin);
   const [open, setOpen] = useState(false);
+  const [resetFor, setResetFor] = useState<User | null>(null);
 
   if (!isAdmin) {
     return (
@@ -258,20 +369,30 @@ export default function UsersSettings() {
                 <TableHead>Role</TableHead>
                 <TableHead>Last sign-in</TableHead>
                 <TableHead>Access</TableHead>
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {users.isPending
                 ? Array.from({ length: 4 }).map((_, i) => (
                     <TableRow key={i}>
-                      {Array.from({ length: 4 }).map((__, j) => (
+                      {Array.from({ length: 5 }).map((__, j) => (
                         <TableCell key={j}>
                           <Skeleton className="h-4 w-24" />
                         </TableCell>
                       ))}
                     </TableRow>
                   ))
-                : users.data.map((u) => <UserRow key={u.id} u={u} self={u.id === user.id} />)}
+                : users.data.map((u) => (
+                    <UserRow
+                      key={u.id}
+                      u={u}
+                      self={u.id === user.id}
+                      onResetPassword={setResetFor}
+                    />
+                  ))}
             </TableBody>
           </Table>
         </TableContainer>
@@ -279,6 +400,11 @@ export default function UsersSettings() {
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent size="md">
           <CreateUserForm onDone={() => setOpen(false)} />
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!resetFor} onOpenChange={(o) => !o && setResetFor(null)}>
+        <DialogContent size="md">
+          {resetFor && <ResetPasswordForm u={resetFor} onDone={() => setResetFor(null)} />}
         </DialogContent>
       </Dialog>
     </Card>
