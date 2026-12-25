@@ -80,18 +80,22 @@ class BulkFeedbackResponse(Schema):
 
 
 class TrafficPoint(Schema):
+    """One time bucket. The buckets of a series sum to the matching rolling-window KPI."""
+
     ts: datetime = Field(description="Bucket start (UTC).")
     count: int
-    avg_latency_ms: float
-    p95_latency_ms: float
+    avg_latency_ms: float | None = Field(description="Null when the bucket is empty.")
+    p95_latency_ms: float | None = Field(description="Null when the bucket is empty.")
     class_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class OverviewTrafficPoint(Schema):
+    """One hourly bucket of fleet traffic; the buckets sum to `kpis.predictions_24h`."""
+
     ts: datetime
     count: int
-    avg_latency_ms: float
-    p95_latency_ms: float
+    avg_latency_ms: float | None = Field(description="Null when the bucket is empty.")
+    p95_latency_ms: float | None = Field(description="Null when the bucket is empty.")
 
 
 class PerformancePoint(Schema):
