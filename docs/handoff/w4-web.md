@@ -279,3 +279,75 @@ coordinator-approved API additions in `W4_CONTRACT.md`, which `w4-backend` imple
 
 **Docs** — `docs/frontend.md` (§6 production builds carry no mock code), `frontend/README.md`
 (scripts table).
+
+---
+
+## 8 · Screenshots and demo tour regenerated; R-26 caption note
+
+**What**
+- Every page changed (the sidebar note alone is on all of them), so the whole docs set was
+  re-captured in the Playwright image (`SCREENSHOTS=1`, `e2e/screenshots.spec.ts`, 43 shots: 20
+  pages × 2 themes, 2 phone shots, hero) and optimised with `scripts/optimize-images.mjs --changed`
+  (5.69 MB → 2.13 MB for the changed files). Reviewed: overview (derived autopilot "2 of 3 models",
+  "3 models · every 6h"), version detail (gate card + guardrail table + Promotion card), model
+  versions (v5 guardrail rejection), model detail (reference link, "drift checks every 6h"),
+  monitoring (time axis), dataset detail (Delete), login ("Self-hosted").
+- `docs/assets/demo.webp` re-recorded (`DEMO_TOUR=1` in the image, then
+  `npm run demo:record -- --convert-only`): **2.02 MB** (≤ 3 MB); frames checked (sign-in tiles,
+  overview badge, model monitoring time axis, drift report, playground, promote dialog).
+- `docs/assets/README.md`: a "Captured in mock demo mode" note (R-26, docs side) explaining the
+  three-model mock story vs `make demo`'s smaller real dataset, and asking captions to say "mock
+  data"; demo size updated. `docs/assets` total 4.3 MB.
+
+**Real-stack check (current backend, without the W4 changes)** — venv
+`/home/claude/venvs/w4web` (uv, Python 3.12, `-e backend`), `driftwise dev --demo --port 8693`
+in `/tmp/w4web-real`, `vite` real mode on :5693, Playwright image with `E2E_REAL_STACK=1`:
+`real-stack.spec.ts` **2 passed**, plus a throw-away spec (not committed) that signed in and
+visited 17 routes with a console listener: **0 console errors/warnings**. The UI tolerates the
+missing W4 fields (no guardrails → card without table; policy without guardrail fields → no
+guardrail settings; non-null latency); on real policies the badge reads "Autopilot on" and the
+schedule "every 1h–2h". Servers stopped.
+
+**Final verification (HEAD)**
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 25 files,
+  **241 passed** (statements 89.70 %, branches 81.17 %, functions 85.10 %, lines 91.22 %) ·
+  `build` (check-dist production OK) / `build:demo` (check-dist demo OK).
+- Playwright full suite (Docker, mock mode, :5691, `--retries=0`) twice in a row: **118 passed, 0
+  failed, 50 skipped** both times (skipped = opt-in screenshot/tour/real-stack specs and
+  desktop-only tests on the mobile project). e2e grew from 78 to 118 tests.
+- All servers and containers started by this workstream were stopped.
+
+---
+
+## Contract assumptions the backend must match
+
+| Item | Frontend assumes | Tolerates absence? |
+|---|---|---|
+| §1 `POST /auth/password` | body `{current_password, new_password}` → 200 `LoginResponse` with a fresh `access_token` + `user`; wrong current → **400 `invalid_password`**; 422 validation; old tokens → 401 `token_revoked` | n/a (form shows the mapped error) |
+| §1 admin reset | `PATCH /users/{id}` `{password}` revokes that user's tokens | yes |
+| §2 session-only | `403 {"error":{"code":"session_required"}}` | yes (falls back to 403 "Not allowed") |
+| §3 traffic | `avg_latency_ms` / `p95_latency_ms` are `null` when `count` is 0 | yes (non-null numbers still draw) |
+| §4 | `GET /system/info` → `max_upload_mb: number` | yes (50 MB default) |
+| §5 | `POST /models` response `ignored_columns: string[]`; optionally `Dataset.ignored_columns` on list/detail; `POST /models` accepts `dataset: "dataset:<id>"` + `target` | yes |
+| §6 | event type `reference.changed` (severity info) | yes (generic icon otherwise) |
+| §7 | reason `guardrail_failed`; `PromotionDecision.guardrails: [{metric, candidate, champion, tolerance, passed}]` in the train/retrain **job result**; `tolerance` = largest allowed regression in the metric's own units (rise for losses, drop otherwise) | yes |
+| §7 policy | **assumed names** `Policy.guardrail_metrics: string[]` and `guardrail_tolerance: number` (one tolerance for all guardrails), accepted by `PUT /models/{name}/policy` | yes: settings hidden and never sent when `guardrail_metrics` is absent |
+| §8 | `DELETE /datasets/{id}` admin → 204; 409 `dataset_in_use`; event `dataset.deleted` | n/a |
+| §9 | jobs list called with a single `status` (`succeeded`) and `model`; no comma lists | — |
+| other | `ModelDetail.reference_dataset_id` (already in the API); automatic promotions keep the `auto: ` reason prefix (stripped for display) | yes |
+
+## Spec deviations
+
+- `Policy.guardrail_metrics?` / `guardrail_tolerance?` are assumed field names (see above); if the
+  backend chooses others, only `lib/api/types.ts`, `policy-tab.tsx` and the mock need renaming.
+- Mock `drift_check_interval_minutes` stays 360 for the story models (the mock's reports are 6 h
+  apart); the UI derives the text from it rather than hard-coding it.
+
+## Known gaps / next
+
+- **Backend (w4-backend):** confirm the policy guardrail field names and the `tolerance` semantics,
+  and that `guardrails` is present on job results; then re-run `E2E_REAL_STACK=1` against the new
+  backend (and ideally the throw-away console route sweep) to verify contract §1–§8 end to end.
+- **Docs (coordinator):** frontend numbers for `docs/testing.md` / README — unit **241 tests / 25
+  files** (89.70 / 81.17 / 85.10 / 91.22 %), e2e **118**; production `dist/` 2.6 MB; README hero
+  and screenshots now explicitly "mock data" (see `docs/assets/README.md`).
