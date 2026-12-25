@@ -3,9 +3,14 @@
     Driftwise full-stack smoke test (PowerShell twin of scripts/smoke.sh).
 
 .DESCRIPTION
-    Waits for the stack to become healthy, logs in as the admin, lists models and
-    (when a model with a champion exists) makes a prediction. Exits with code 0
-    when every step passed, 1 otherwise.
+    Waits for the stack to become healthy, logs in as the admin, waits until the
+    database and MLflow are reachable, lists models and (when a model with a
+    champion exists) makes a prediction. Exits with code 0 when every step
+    passed, 1 otherwise.
+
+    Only public routes of the web port are used (/healthz and /api/v1/...): the
+    operator-only /readyz and /metrics are not proxied there, so readiness is
+    read from the authenticated GET /api/v1/system/health.
 
     Defaults come from DRIFTWISE_SMOKE_URL, DRIFTWISE_ADMIN_EMAIL and
     DRIFTWISE_ADMIN_PASSWORD and fall back to the docker compose dev defaults.
@@ -23,7 +28,7 @@
     Model to predict with (default: iris-classifier, else the first model with a champion).
 
 .PARAMETER TimeoutSeconds
-    How long to wait for /healthz and /readyz (default 180).
+    How long to wait for liveness and for readiness (default 180).
 
 .PARAMETER SkipCertificateCheck
     Accept self-signed TLS certificates (PowerShell 7+ only).
@@ -147,8 +152,6 @@ Write-Host "Driftwise smoke test -> $BaseUrl" -ForegroundColor White
 
 Wait-ForEndpoint '/healthz' 'API liveness'
 Write-Pass 'liveness   GET /healthz -> 200'
-Wait-ForEndpoint '/readyz' 'API readiness'
-Write-Pass 'readiness  GET /readyz -> 200 (database and MLflow reachable)'
 
 $info = Invoke-Api -Path '/api/v1/system/info'
 if ($info.Status -ne 200) { Stop-Smoke "GET /api/v1/system/info -> $($info.Status)" $info.Raw }
@@ -160,6 +163,21 @@ $script:Token = $login.Body.access_token
 $role = '?'
 if ($login.Body.PSObject.Properties['user'] -and $login.Body.user.PSObject.Properties['role']) { $role = $login.Body.user.role }
 Write-Pass "login      $Email ($role)"
+
+# Readiness: the components /readyz checks (database, MLflow), read through the
+# authenticated component-health endpoint. The worker is reported, not required.
+$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+while ($true) {
+    $health = Invoke-Api -Path '/api/v1/system/health'
+    if ($health.Status -eq 200 -and
+        $health.Body.components.database.status -eq 'up' -and
+        $health.Body.components.mlflow.status -eq 'up') { break }
+    if ((Get-Date) -ge $deadline) {
+        Stop-Smoke "database/MLflow not ready after ${TimeoutSeconds}s (GET /api/v1/system/health -> $($health.Status))" $health.Raw
+    }
+    Start-Sleep -Seconds 3
+}
+Write-Pass "readiness  database and MLflow up (worker: $($health.Body.components.worker.status))"
 
 $modelsResponse = Invoke-Api -Path '/api/v1/models'
 if ($modelsResponse.Status -ne 200) { Stop-Smoke "GET /api/v1/models -> $($modelsResponse.Status)" $modelsResponse.Raw }

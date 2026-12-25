@@ -48,3 +48,51 @@ removed (`test_registry.py`, `test_registry_trust.py`, `test_closed_loop.py`). N
 `ruff`, `ruff format --check`, `mypy` clean.
 **Docs updated:** `backend/README.md` (test commands).
 **Next / caveats:** `docs/testing.md` (fix-docs) may want the same two commands.
+
+### FP-01 — Keep `/readyz` and `/metrics` off the public web port; derive the body limit  (2026-12-25)
+**What:**
+- `docker/nginx/templates/default.conf.template`: the API location is now `^/(api/|healthz$)`;
+  `location = /readyz` and `location = /metrics` answer `404` (explicit, so they do not fall
+  through to the SPA shell with `200`).
+- `client_max_body_size` is derived at container start from `DRIFTWISE_MAX_UPLOAD_MB` (default 50,
+  the backend default) + 1 MB = `51m`, by the new sourced entrypoint hook
+  `docker/nginx/entrypoint.d/15-driftwise-env.envsh` (runs before the image's envsubst step;
+  invalid values fall back to 50 with a warning). `DRIFTWISE_MAX_UPLOAD_SIZE` remains an explicit
+  override. The Dockerfile copies the hook (`COPY --chmod=0755`) and drops its old
+  `DRIFTWISE_MAX_UPLOAD_SIZE=100m` default.
+- Compose: `DRIFTWISE_MAX_UPLOAD_MB` added to the shared backend env and to `web` (one variable
+  drives both); `DRIFTWISE_MAX_UPLOAD_SIZE` defaults to empty (= derived). `.env.example` updated
+  (the CI "`.env.example` = defaults" diff still passes).
+- `scripts/smoke.sh` / `smoke.ps1`: still 6 checks, but readiness is read from the authenticated
+  `GET /api/v1/system/health` (database + MLflow `up`, worker reported) after login instead of
+  `/readyz`, so smoke uses only public routes and works against a remote deployment.
+  Compose health checks already probed `127.0.0.1:8000/healthz` inside the `api` container.
+- CI infra job: `shellcheck -s sh docker/nginx/entrypoint.d/*.envsh`.
+- Caddyfile: comment updated; the commented "hide /metrics" block removed (nginx does it now).
+**Why:** `/readyz` tells outsiders which dependency is down and `/metrics` leaks model names and
+traffic without auth (hardening review). The nginx body limit (100m) was not tied to the API's.
+**Tests / dry run:** images built with `-p fixplat`, `DRIFTWISE_IMAGE_TAG=fixplat` (CA via a
+build-secret overlay outside the repo), host ports 13000/18000/15000/19000/19001;
+`docker compose --profile demo up -d --no-build --wait` → all healthy in 77 s.
+`scripts/smoke.sh` **6/6**, `pwsh scripts/smoke.ps1` **6/6**. Through :13000 — `/healthz` 200
+JSON, `/api/v1/system/info` 200, `/` 200 SPA, **`/readyz` 404, `/metrics` 404**
+(also `/metrics?x=1` and `--path-as-is /api/../metrics` → 404); directly on :18000 — `/readyz`
+200, `/metrics` 200. Web log: `driftwise-env: client_max_body_size 51m (MAX_UPLOAD_MB 50)`;
+rendered config has `client_max_body_size 51m;`. Uploads through nginx: 48.5 MB → 201;
+53.0 MB → API JSON `422 file_too_large`; 60 MB → nginx `413`. Hook unit-checked with `sh`
+(unset → 51m, 100 → 101m, `abc` → warning + 51m, explicit `7m` wins); shellcheck clean.
+Compose: `config -q` (default, demo, dev override, Caddy overlay) and the `.env.example`
+diff → OK; actionlint 0; `bash -n` + shellcheck `scripts/*.sh`; `check-powershell.ps1` OK.
+`docker compose -p fixplat down -v` afterwards.
+**Docs updated:** `docs/deployment.md` (diagram, "What is public", how to scrape `/metrics`:
+compose network `api:8000` with a sample `prometheus.yml`, host `127.0.0.1:8000`, tunnel/agent
+for remote; checklist; 413 troubleshooting), `docs/configuration.md` (§4 table:
+`DRIFTWISE_MAX_UPLOAD_MB`, derived `DRIFTWISE_MAX_UPLOAD_SIZE`), `backend/README.md` (security
+notes).
+**For fix-docs:** `SECURITY.md` line 57 still says uploads are limited by
+`DRIFTWISE_MAX_UPLOAD_SIZE` → "by `DRIFTWISE_MAX_UPLOAD_MB` (API, streaming) and the web
+container (that + 1 MB)"; `docs/setup-guide.md` troubleshooting row for 413 → "raise
+`DRIFTWISE_MAX_UPLOAD_MB` (nginx follows it)". CHANGELOG: "Changed: the web container no longer
+proxies `/readyz` and `/metrics` (404 on the public port; scrape `api:8000`). nginx's body limit
+now follows `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (was a fixed 100m). `smoke.sh`/`smoke.ps1` check
+readiness via `/api/v1/system/health`."
