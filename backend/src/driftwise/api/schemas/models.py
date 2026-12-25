@@ -10,6 +10,9 @@ from pydantic import Field
 from driftwise.api.schemas.common import Schema
 
 DriftStatus = Literal["healthy", "warning", "drifting", "unknown"]
+Metric = Literal[
+    "accuracy", "f1_macro", "precision_macro", "recall_macro", "roc_auc_ovr", "log_loss"
+]
 Algorithm = Literal["random_forest", "gradient_boosting", "logistic_regression"]
 
 
@@ -75,6 +78,16 @@ class Policy(Schema):
     auto_promote: bool = Field(description="Promote candidates that pass the gate automatically.")
     promotion_metric: str = Field(examples=["accuracy"])
     promotion_min_delta: float = Field(description="Required improvement over the champion.")
+    guardrail_metrics: list[str] = Field(
+        description="Secondary metrics a candidate may not regress on while it beats the "
+        "champion on `promotion_metric` (decision `guardrail_failed` otherwise).",
+        examples=[["log_loss", "roc_auc_ovr"]],
+    )
+    guardrail_tolerance: float = Field(
+        description="Largest allowed regression of each guardrail metric versus the champion, "
+        "in the metric's own units (e.g. log loss may rise by at most this much).",
+        examples=[0.05],
+    )
     include_feedback: bool = Field(description="Train on labelled production data too.")
     updated_at: datetime
     updated_by: str | None = None
@@ -92,13 +105,12 @@ class PolicyUpdate(Schema):
     psi_threshold: float | None = Field(default=None, ge=0.01, le=10.0)
     auto_retrain: bool | None = None
     auto_promote: bool | None = None
-    promotion_metric: (
-        Literal[
-            "accuracy", "f1_macro", "precision_macro", "recall_macro", "roc_auc_ovr", "log_loss"
-        ]
-        | None
-    ) = None
+    promotion_metric: Metric | None = None
     promotion_min_delta: float | None = Field(default=None, ge=0.0, le=0.5)
+    guardrail_metrics: list[Metric] | None = Field(
+        default=None, max_length=6, description="An empty list switches guardrails off."
+    )
+    guardrail_tolerance: float | None = Field(default=None, ge=0.0, le=1.0)
     include_feedback: bool | None = None
 
 

@@ -598,13 +598,26 @@ curl -s $B/jobs/38 -H "$H"
     "champion_metrics_source": "holdout",
     "decision": {"promote": false, "reason": "did_not_beat_champion",
                  "message": "Candidate accuracy 0.9000 vs champion 0.9375: improvement -0.0375 is below the required 0.0050 (higher is better).",
-                 "metric": "accuracy", "candidate_value": 0.9, "champion_value": 0.9375, "delta": -0.0375},
+                 "metric": "accuracy", "candidate_value": 0.9, "champion_value": 0.9375, "delta": -0.0375,
+                 "guardrails": [{"metric": "log_loss", "candidate": 0.195473, "champion": 0.227237, "tolerance": 0.05, "passed": true},
+                                {"metric": "roc_auc_ovr", "candidate": 0.98783, "champion": 0.98911, "tolerance": 0.05, "passed": true}]},
     "promoted": false, "n_train": 320, "n_test": 80, "n_production_rows": 219, "trigger": "drift", "retrained": true
   },
   "logs": "…\n16:31:48 INFO    driftwise.services.training: Registered iris-classifier v4 as challenger\n16:31:48 INFO    driftwise.services.training: Promotion decision for v4: did_not_beat_champion — …\n16:31:49 INFO    driftwise.job.retrain_pipeline: Job 38 succeeded in 1.5s\n",
   "progress": 1.0, "duration_s": 1.476, "…": "…"
 }
 ```
+
+**The promotion gate** (`decision.reason`): `no_champion` (first version, promoted),
+`beats_champion` (better by at least `promotion_min_delta` on `promotion_metric`, and every
+guardrail held), `did_not_beat_champion`, `below_floor`, `metric_missing`, and
+**`guardrail_failed`** — the candidate beat the champion on the primary metric but regressed on a
+guardrail metric by more than `guardrail_tolerance` (for example accuracy +0.04 while log loss went
+from 0.127 to 2.399: an overconfident, badly calibrated model). Whenever a champion exists,
+`decision.guardrails` reports each guardrail metric for both models (`candidate`/`champion` are
+`null` when either side lacks the metric, which then passes). The champion is always re-scored on
+the candidate's own hold-out (`champion_metrics_source: "holdout"`), so both sides of every
+comparison see the same rows.
 
 Launch jobs directly:
 
@@ -697,6 +710,7 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 {"model_name": "iris-classifier", "enabled": true, "drift_check_interval_minutes": 30, "window_hours": 24,
  "min_samples": 100, "drift_share_threshold": 0.5, "ks_pvalue_threshold": 0.01, "psi_threshold": 0.25,
  "auto_retrain": true, "auto_promote": true, "promotion_metric": "accuracy", "promotion_min_delta": 0.01,
+ "guardrail_metrics": ["log_loss", "roc_auc_ovr"], "guardrail_tolerance": 0.05,
  "include_feedback": true, "updated_at": "2026-12-20T16:33:08.181034Z", "updated_by": "admin@driftwise.dev"}
 ```
 
@@ -712,6 +726,8 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 | `auto_promote` | Promote candidates that pass the gate | — |
 | `promotion_metric` | `accuracy`, `f1_macro`, `precision_macro`, `recall_macro`, `roc_auc_ovr`, `log_loss` (lower is better) | — |
 | `promotion_min_delta` | Required improvement over the champion | 0 – 0.5 |
+| `guardrail_metrics` | Secondary metrics (same names as `promotion_metric`) a candidate may not regress on while it beats the champion; `[]` turns guardrails off. Default `["log_loss", "roc_auc_ovr"]` | no repeats |
+| `guardrail_tolerance` | Largest allowed regression of each guardrail metric, in its own units (log loss may rise, ROC AUC may drop, by at most this much). Default `0.05` | 0 – 1 |
 | `include_feedback` | Train on labelled production rows as well as the reference | — |
 
 ## 10. Overview, events, experiments

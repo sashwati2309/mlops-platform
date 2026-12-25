@@ -134,3 +134,35 @@ Full run: ruff/format/mypy clean; `pytest --cov` → 610 passed, 2 skipped, 97 %
 `backend/README.md` (CLI table, security notes), OpenAPI regenerated.
 **Spec deviations:** event type `user.password_changed` (not in the contract list; added because
 R-07 asks for events; SPEC §7.10 lists it).
+
+### R-09, R-34 — Guardrail metrics in the promotion gate; one source of metric direction  (2026-12-25)
+**What:**
+- `core.promotion`: `Guardrail(metric, tolerance, higher_is_better)` (`Guardrail.for_metric`),
+  `GuardrailResult(metric, candidate, champion, tolerance, passed)`,
+  `PromotionPolicy.guardrails`, `PromotionDecision.guardrails` and the reason code
+  `guardrail_failed`. `decide()` evaluates every guardrail whenever a champion exists; a candidate
+  that beats the champion on the primary metric but regresses a guardrail by more than its
+  tolerance (absolute, in the metric's units) is rejected. Missing metrics on either side are
+  reported with `null` values and pass. `PromotionDecision` also accepts its JSON form.
+- Policy fields `guardrail_metrics` (JSON list, default `["log_loss", "roc_auc_ovr"]`) and
+  `guardrail_tolerance` (default `0.05`, range 0–1); migration **0004** adds them with server
+  defaults, so existing policies get the guardrails on upgrade. `PUT /policy` validates names
+  and repeats (`[]` switches guardrails off); `services.policies.promotion_policy()` builds the
+  core gate from a stored policy (used by training).
+- R-34: `core/metrics.py` (`METRIC_DIRECTIONS`, `METRICS`, `higher_is_better`, no heavy
+  imports) is the single source; `core.evaluation` re-exports it, `services.policies` no longer
+  keeps its own `LOWER_IS_BETTER`.
+- `policy.updated` titles use the model's display name (part of R-35).
+**Why:** review R-09 (a forced retrain was promoted on +0.0375 accuracy while log loss went from
+0.127 to 2.399) and R-34.
+**Tests:** written first: `test_reported_case_is_rejected_by_the_guardrails` (exact reported
+numbers → `guardrail_failed`, both guardrails failed, promoted without guardrails),
+`test_small_regressions_within_tolerance_pass`, `test_guardrails_are_reported_even_when_the_primary_metric_decides`,
+`test_guardrail_on_a_lower_is_better_primary_metric`, `test_guardrail_validation`,
+`test_all_reason_codes_covered` (now incl. `guardrail_failed`), and the API test
+`test_guardrail_policy_and_decisions` (defaults, 4 invalid updates, zero-tolerance guardrail in a
+real training job's decision, `[]` disables, display-name event title). The Alembic
+autogenerate parity test covers migration 0004; the seed story is unchanged.
+**Docs:** `docs/api.md` §7 (gate reason codes, `decision.guardrails`), §9 (policy fields),
+OpenAPI regenerated.
+Full run: ruff/format/mypy clean (79 files); `pytest --cov` → 618 passed, 2 skipped, 97 %.
