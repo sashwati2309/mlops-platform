@@ -108,6 +108,12 @@ SKOPS_FORMAT = "skops"
 
 _SERVER_SCHEMES = frozenset({"http", "https", "databricks", "databricks-uc"})
 _FLUENT_LOCK = threading.RLock()
+#: One re-entrant lock per (registry, model): promote/rollback/reject are read-modify-write
+#: sequences over several MLflow calls, so concurrent callers in one process (API threads, the
+#: in-process worker) must not interleave them. Other processes cannot corrupt the outcome
+#: either: a version's status is derived from the ``champion`` alias (see ``_to_version_info``).
+_MODEL_LOCKS: dict[tuple[str, str], threading.RLock] = {}
+_MODEL_LOCKS_GUARD = threading.Lock()
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -208,6 +214,21 @@ def _wrap_errors(action: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
 
 
 # ------------------------------------------------------------------------ dataclasses
+def _derived_status(tags: Mapping[str, str], aliases: Sequence[str]) -> str:
+    """A version's status, with the ``champion`` alias as the single source of truth.
+
+    The alias moves atomically in MLflow; the status tag is written in a separate call. Whoever
+    holds the alias is the champion, and a version still *tagged* champion without the alias (a
+    promotion raced by another process, or a hand edit in the MLflow UI) reads as archived.
+    """
+    status = tags.get(TAG_STATUS, STATUS_CANDIDATE)
+    if CHAMPION in aliases:
+        return STATUS_CHAMPION
+    if status == STATUS_CHAMPION:
+        return STATUS_ARCHIVED
+    return status
+
+
 def _ms_to_datetime(ms: int | None) -> datetime | None:
     return None if ms is None else datetime.fromtimestamp(ms / 1000.0, tz=UTC)
 
@@ -379,6 +400,16 @@ class RegistryClient:
     def __repr__(self) -> str:
         return f"RegistryClient(tracking_uri={self.tracking_uri!r})"
 
+    def model_lock(self, name: str) -> threading.RLock:
+        """The process-wide re-entrant lock that serialises alias changes of model ``name``.
+
+        Held by :meth:`promote`, :meth:`rollback` and :meth:`reject`; callers that read the
+        current champion before promoting (to emit an event, say) hold it around both steps.
+        """
+        key = (self.registry_uri, name)
+        with _MODEL_LOCKS_GUARD:
+            return _MODEL_LOCKS.setdefault(key, threading.RLock())
+
     # ------------------------------------------------------------------ internals
     def _prepare_local_store(self) -> None:
         for uri in {self.tracking_uri, self.registry_uri}:
@@ -439,12 +470,13 @@ class RegistryClient:
         cache = cache or _Cache()
         run = self._get_run_cached(mv.run_id, cache)
         tags = {str(k): str(v) for k, v in (mv.tags or {}).items()}
+        alias_list = sorted(aliases if aliases is not None else list(mv.aliases or []))
         return ModelVersionInfo(
             name=str(mv.name),
             version=int(mv.version),
             run_id=mv.run_id or None,
-            aliases=sorted(aliases if aliases is not None else list(mv.aliases or [])),
-            status=tags.get(TAG_STATUS, STATUS_CANDIDATE),
+            aliases=alias_list,
+            status=_derived_status(tags, alias_list),
             tags=tags,
             metrics=dict(run.data.metrics) if run is not None else {},
             params=dict(run.data.params) if run is not None else {},
@@ -675,6 +707,12 @@ class RegistryClient:
         alias; ``challenger`` is cleared if it pointed at ``version``. Promoting the
         current champion again changes nothing (idempotent).
         """
+        with self.model_lock(name):
+            return self._promote_locked(name, version, actor=actor, reason=reason)
+
+    def _promote_locked(
+        self, name: str, version: int, *, actor: str, reason: str
+    ) -> ModelVersionInfo:
         target = self.client.get_model_version(name, str(version))  # raises if missing
         current = self._alias_version(name, CHAMPION)
         if current == int(version):
@@ -709,32 +747,39 @@ class RegistryClient:
     def rollback(
         self, name: str, *, actor: str, reason: str = "rollback", version: int | None = None
     ) -> ModelVersionInfo:
-        """Promote ``version`` (default: the version holding the ``previous`` alias)."""
-        if version is None:
-            version = self._alias_version(name, PREVIOUS)
+        """Promote ``version`` (default: the version holding the ``previous`` alias).
+
+        ``previous`` always names the champion that was replaced last, so two rollbacks in a row
+        swap the two versions back and forth rather than walking further back in history.
+        """
+        with self.model_lock(name):
             if version is None:
-                raise RegistryError(f"{name} has no 'previous' version to roll back to")
-        return self.promote(name, version, actor=actor, reason=reason)
+                version = self._alias_version(name, PREVIOUS)
+                if version is None:
+                    raise RegistryError(f"{name} has no 'previous' version to roll back to")
+            return self.promote(name, version, actor=actor, reason=reason)
 
     @_wrap_errors("reject model version")
     def reject(self, name: str, version: int, *, reason: str) -> ModelVersionInfo:
         """Mark a candidate ``rejected`` and clear ``challenger`` if it points at it."""
-        self.client.get_model_version(name, str(version))  # raises if missing
-        if self._alias_version(name, CHAMPION) == int(version):
-            raise RegistryError(
-                f"{name} v{version} is the champion; promote another version before rejecting it"
+        with self.model_lock(name):
+            self.client.get_model_version(name, str(version))  # raises if missing
+            if self._alias_version(name, CHAMPION) == int(version):
+                raise RegistryError(
+                    f"{name} v{version} is the champion; promote another version before "
+                    "rejecting it"
+                )
+            self._set_version_tags(
+                name,
+                version,
+                {
+                    TAG_STATUS: STATUS_REJECTED,
+                    TAG_REASON: reason,
+                    TAG_REJECTED_AT: datetime.now(tz=UTC).isoformat(),
+                },
             )
-        self._set_version_tags(
-            name,
-            version,
-            {
-                TAG_STATUS: STATUS_REJECTED,
-                TAG_REASON: reason,
-                TAG_REJECTED_AT: datetime.now(tz=UTC).isoformat(),
-            },
-        )
-        self._clear_alias_if(name, CHALLENGER, int(version))
-        return self.get_version(name, version)
+            self._clear_alias_if(name, CHALLENGER, int(version))
+            return self.get_version(name, version)
 
     def _clear_alias_if(self, name: str, alias: str, version: int) -> None:
         if self._alias_version(name, alias) == version:
