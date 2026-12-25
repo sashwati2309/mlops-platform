@@ -26,50 +26,78 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
   simulator with controllable drift. Optional Evidently HTML export (`[evidently]` extra).
 - **MLflow 3 registry integration** using model aliases (`champion`, `challenger`, `previous`)
   instead of the deprecated stages; models are logged in the skops format.
-- **Control-plane REST API** (FastAPI, 41 paths) — models and versions, compare, promote,
-  rollback, serving with hot reload of the champion, predictions and feedback, live accuracy,
-  drift reports and timelines, datasets with profiling, automation policies, jobs, activity log,
-  overview and traffic aggregates, OpenAPI docs (exported to `docs/api/openapi.json` and kept
-  current by a snapshot test), `/healthz`, `/readyz` and Prometheus `/metrics`.
+- **Control-plane REST API** (FastAPI, 42 paths, 51 operations) — models and versions, compare,
+  promote, rollback, serving with hot reload of the champion, predictions and feedback, live
+  accuracy, drift reports and timelines, datasets with profiling and deletion, automation
+  policies, jobs, activity log, overview and traffic aggregates, OpenAPI docs (exported to
+  `docs/api/openapi.json` and kept current by a snapshot test), `/healthz`, `/readyz` and
+  Prometheus `/metrics`.
 - **Accounts and access** — bcrypt-hashed passwords, JWT sessions, hashed API keys, role-based
   access control (viewer, editor, admin) and an audit trail of every lifecycle action.
+- **Password management** — self-service password change (`POST /api/v1/auth/password`;
+  Settings → Profile → *Change password* in the console, with a strength meter), an admin
+  *Reset password* action in Settings → Users with a password generator, and
+  `driftwise reset-password EMAIL` for operators. Every change revokes older sessions and is
+  recorded as `user.password_changed`.
+- **Guardrail metrics in the promotion gate** — a candidate must beat the champion on the
+  primary metric *and* not regress any guardrail metric (default `log_loss` and `roc_auc_ovr`)
+  by more than the policy's tolerance (default 0.05); otherwise the decision is
+  `guardrail_failed`. Policies gain `guardrail_metrics` and `guardrail_tolerance` (migration
+  `0004`; `[]` switches them off), job results and the console show every guardrail check, and
+  the version page shows the gate's own verdict apart from any manual promotion reason.
+- **Dataset lifecycle** — admins can delete uploads (`DELETE /api/v1/datasets/{id}`, refused
+  with `409 dataset_in_use` while a model uses it as its reference; event `dataset.deleted`),
+  a reference switch is recorded as its own event (`reference.changed`), and models can be
+  created from an uploaded CSV with a target-column picker; columns that are not numeric are
+  reported as `ignored_columns` instead of being dropped silently.
 - **Worker and scheduler** — database-backed job queue with atomic claiming, live job logs and
   progress, cancellation, orphan recovery, scheduled drift checks and automatic retraining with
   a cooldown.
 - **`driftwise` CLI** — `api`, `worker`, `dev [--demo]` (SQLite, local MLflow, in-process
   worker), `migrate`, `seed [--demo]`, `train`, `promote`, `drift`, `simulate [--forever]`,
-  `create-user`, `export-openapi`, `version`.
+  `create-user`, `reset-password`, `export-openapi`, `version`; `driftwise api
+  --forwarded-allow-ips` (env `FORWARDED_ALLOW_IPS`) names the proxies whose
+  `X-Forwarded-For` is trusted.
 - **Demo data** — `driftwise seed --demo` replays a 14-day story (iris drifts and recovers
   after an automatic retrain; breast-cancer screening shows a warning) with ~10k predictions,
   29 drift reports, jobs, events and demo users, in about 20 seconds.
-- **Database migrations** — Alembic `0001` (schema), `0002` (`users.password_changed_at`) and
-  `0003` (indexes for hot queries), applied on start-up under a Postgres advisory lock.
+- **Database migrations** — Alembic `0001` (schema), `0002` (`users.password_changed_at`),
+  `0003` (indexes for hot queries) and `0004` (policy guardrails), applied on start-up under a
+  Postgres advisory lock.
 - **Web console** (React 19 + TypeScript) — overview dashboard, models, version detail and
   comparison, experiments and runs, jobs with live logs, monitoring with drift heatmaps and
   feature histograms, prediction playground, datasets, activity log and settings; dark and
-  light themes, ⌘K command palette, mobile layout, a `/__ui` component gallery and a fully
-  mocked demo mode (MSW).
+  light themes that follow the operating system until you pick one, ⌘K command palette, mobile
+  layout with a scrolling model tab bar, a `/__ui` component gallery and a fully mocked demo
+  mode (MSW). API error codes become friendly messages (for example a live countdown on the
+  sign-in form while it is rate-limited, and a "signed out everywhere" notice after a password
+  change); detail pages that fail offer a way back; schedule and autopilot copy is derived from
+  the models' policies; charts draw real time axes and show gaps where there was no traffic.
 - **One-command setup** on Windows, macOS and Linux — Docker Compose stack (Postgres, RustFS
   object storage, MLflow, API, worker, web) with health-gated start-up, automatic bucket
   creation, a `demo` profile with seeded models and live traffic, `Makefile`, `scripts/dev.sh`
-  and `scripts/dev.ps1`, a `doctor` prerequisite check, a no-Docker dev mode and full-stack smoke
+  and `scripts/dev.ps1`, a `doctor` prerequisite check, a no-Docker dev mode (`make dev`, and
+  `make dev-demo` / `.\scripts\dev.ps1 dev-demo` with the demo data seeded) and full-stack smoke
   tests (`scripts/smoke.sh`, `scripts/smoke.ps1`).
 - **Production deployment** — non-root multi-stage images, nginx with security headers, a Caddy
   HTTPS overlay, configuration reference, deployment guide with backups and upgrades.
-- **Tests** — 500+ backend tests (unit, integration, the full closed loop, an RBAC matrix over
-  every route, SQLite and PostgreSQL), 150 frontend unit/component/page tests with an axe
-  audit, and a Playwright suite of 74 end-to-end tests (desktop and mobile, axe checks on
-  16 pages in both themes) plus an opt-in real-backend spec.
+- **Tests** — 631 backend tests (629 passed, 2 skipped, 97 % coverage: unit, integration, the
+  full closed loop, an RBAC matrix over every route, SQLite and PostgreSQL), 241 frontend
+  unit/component/page tests in 25 files with an axe audit (91 % line coverage), and a
+  Playwright suite of 118 end-to-end tests (desktop and mobile, axe checks on key pages in both
+  themes, a console-clean sweep over 29 routes) plus an opt-in real-backend spec.
 - **CI/CD** — GitHub Actions for lint, type checks, backend tests on Python 3.11/3.12 with
-  SQLite and PostgreSQL (85 % coverage floor), frontend tests and builds, Playwright e2e, infra
-  checks, Docker builds and a compose smoke test (Bash and PowerShell); a tag-triggered release
-  workflow that publishes multi-arch images to GHCR (prepared, not yet triggered).
+  SQLite and PostgreSQL (85 % coverage floor), frontend tests and builds, Playwright e2e, a
+  security job (`pip-audit`, `bandit`, `npm audit`), infra checks, Docker builds and a compose
+  smoke test (Bash and PowerShell); a tag-triggered release workflow that publishes multi-arch
+  images to GHCR (prepared, not yet triggered).
 - **Benchmarks** — `backend/benchmarks/` generates 50,000 predictions of synthetic history and
   measures 15 read endpoints and single-row predict latency; results in
   [`docs/performance.md`](docs/performance.md).
 - **Docs assets generated by script** — 42 screenshots (20 pages × dark/light plus phone
-  layouts), the README hero and an animated demo tour (`docs/assets/demo.webp`), via
-  `npm run screenshots` and `npm run demo:record` with a pinned clock for reproducible images.
+  layouts), the README hero and an animated demo tour (`docs/assets/demo.webp`), captured from
+  the console's built-in demo data via `npm run screenshots` and `npm run demo:record` with a
+  pinned clock for reproducible images.
 - **Project hygiene** — pre-commit hooks, Dependabot, issue and PR templates, contributing
   guide, security policy and code of conduct.
 - **Documentation** — setup guide, user guide with a 10-minute closed-loop tutorial, use cases,
@@ -97,6 +125,27 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
   simulator sends 20 predictions every 10 seconds instead of 200.
 - Every file Driftwise writes (stored CSVs, the exported OpenAPI document) is UTF-8 with LF
   line endings on every OS, and SQLite URLs are built portably from Windows or POSIX paths.
+- The web container no longer proxies `/readyz` and `/metrics` (they answer `404` on the public
+  port); probe and scrape the API on the internal network (`api:8000`) or `127.0.0.1:8000`.
+  `scripts/smoke.sh` / `smoke.ps1` read readiness from `GET /api/v1/system/health` instead.
+- nginx's request-body limit follows `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (it was a fixed `100m`;
+  `DRIFTWISE_MAX_UPLOAD_SIZE` is now an optional override), and `GET /api/v1/system/info`
+  reports `max_upload_mb` so the console checks uploads against the server's own limit.
+- The hardening settings (`DRIFTWISE_LOGIN_MAX_ATTEMPTS`, `DRIFTWISE_LOGIN_WINDOW_SECONDS`,
+  `DRIFTWISE_MAX_REQUEST_MB`, `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS`) set in `.env` reach the
+  containers.
+- Traffic series use the same rolling window as the KPIs, so the buckets of a 24 h chart add up
+  to `predictions_24h` (the first bucket is partial); empty buckets report `null` latency
+  instead of `0`.
+- A version's status is derived from the `champion` alias, and promotions of one model are
+  serialised, so concurrent promotions can never leave two champions.
+- Backend dependencies are locked (`backend/requirements.lock`, `requirements-dev.lock`) and
+  used as constraints by the Docker image and CI, so builds are reproducible.
+- The production web bundle carries no mock or development artefacts (no MSW worker or chunk,
+  no component gallery, no source maps): `dist/` shrank from 13 MB to 2.6 MB, and a build check
+  fails if any of them comes back.
+- A freshly seeded demo waits one policy interval before its first scheduled drift check, and
+  every seeded event and job sits on one consistent timeline (actor `seed`).
 
 ### Security
 
@@ -123,6 +172,23 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
   `pytest>=9.0.3`); `pip-audit`, `npm audit` and `bandit` are clean.
 - Tests enumerate every API route and fail if one answers without credentials or allows a role
   below the one in the specification.
+- API keys cannot use session-only routes: `/api-keys`, `/users` and `/auth/password` answer
+  `403 session_required` to any key, so a leaked key cannot mint its successor or manage users.
+- Login rate limiting sees the real client address behind the bundled nginx: nginx overwrites
+  `X-Forwarded-For`, the API trusts it only from private-network peers
+  (`DRIFTWISE_FORWARDED_ALLOW_IPS`), and proxies in front of nginx are listed in
+  `DRIFTWISE_TRUSTED_PROXIES`.
+- Stricter input validation, each with a clear `422`: references must be able to train
+  (`invalid_reference`), values beyond the float32 range are refused (`schema_error` with one
+  stable `details` shape), duplicate CSV headers are refused (`duplicate_columns`), booleans are
+  no longer read as numbers or labels, integer class labels are matched by name before being
+  read as indices, hyperparameters are validated when a job is queued (`invalid_params`; job
+  logs no longer contain tracebacks), and unknown `status` / `type` filters are refused
+  (`invalid_filter`).
+- The API docs pages load pinned `swagger-ui-dist` and `redoc` versions with Subresource
+  Integrity hashes (and no Google Fonts).
+- CI runs `pip-audit`, `bandit` and `npm audit --omit=dev` on every push; accepted advisories
+  are listed with their reason in the workflow.
 
 ### Performance
 
@@ -132,6 +198,10 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
   and 131 → 74 ms (Postgres), 14-day performance 101 → 55 ms (SQLite) on 50,000 predictions.
 - Predict fast path for all-numeric rows: logistic-regression single-row predict p50 25 → 7 ms
   in-process.
+- Dataset uploads are parsed off the event loop: during a 48 MB upload the worst `/healthz`
+  response gap went from 3.9 s to 65 ms, so health probes and predictions keep answering.
+- The overview's p95 latency is computed in SQL on Postgres (`percentile_cont`) instead of
+  loading every 24 h latency into Python.
 - Champion re-checks run in the background: a slow or unreachable MLflow delays at most one
   request by `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` (1 s) instead of blocking serving; MLflow
   HTTP calls get a 30 s timeout and two retries by default.
