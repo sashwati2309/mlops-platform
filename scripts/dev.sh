@@ -16,6 +16,7 @@
 # Local development (no Docker)
 #   setup           Create backend/.venv and install backend + frontend deps
 #   dev             API with in-process worker (SQLite) + Vite dev server
+#   dev-demo        Same as dev, with demo models, history and drift seeded
 #   dev-mock        Frontend only, with the mock API (no backend needed)
 #
 # Quality
@@ -171,12 +172,18 @@ cmd_setup() {
   ok "Setup complete — next: scripts/dev.sh dev"
 }
 
+# cmd_dev [--demo] — `driftwise dev` (API + in-process worker) plus the Vite dev server.
 cmd_dev() {
   need venv; need node_modules
   mkdir -p "$ROOT/.driftwise"
+  local api_args=(dev)
+  if [[ "${1:-}" == "--demo" ]]; then
+    api_args+=(--demo)
+    info "Seeding demo data first (≈ 15 s the first time, skipped once seeded)"
+  fi
   info "API + in-process worker on http://localhost:8000 (SQLite under .driftwise/)"
   info "Console with hot reload on http://localhost:5173 — Ctrl+C stops both"
-  "$VENV/bin/driftwise" dev &
+  "$VENV/bin/driftwise" "${api_args[@]}" &
   local api_pid=$!
   # shellcheck disable=SC2064  # expand api_pid now
   trap "kill $api_pid 2>/dev/null || true; wait $api_pid 2>/dev/null || true" EXIT INT TERM
@@ -254,6 +261,7 @@ case "$command" in
   smoke) cmd_smoke "$@" ;;
   setup) cmd_setup ;;
   dev) cmd_dev ;;
+  dev-demo) cmd_dev --demo ;;
   dev-mock) cmd_dev_mock ;;
   test) cmd_test ;;
   test-backend) cmd_test_backend "$@" ;;
