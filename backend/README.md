@@ -167,6 +167,12 @@ implementation details are:
   anything is buffered or spooled to disk. Every response carries `nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a deny-all CSP (the docs pages get
   one that lets Swagger UI/ReDoc render); `/api/v1` responses are `Cache-Control: no-store`.
+  The docs pages (`api/docs.py`) load `swagger-ui-dist` and `redoc` from jsDelivr pinned to exact
+  versions with SHA-384 Subresource Integrity, so a changed or tampered file is refused by the
+  browser (they still need internet access). To upgrade, update the version and its hash
+  together, computed from the npm package's file:
+  `npm pack swagger-ui-dist@<v>` then
+  `openssl dgst -sha384 -binary package/swagger-ui-bundle.js | openssl base64 -A`.
   CORS allows only `CORS_ORIGINS`, without credentials (tokens travel in headers, never cookies).
   Client `X-Request-ID` values are echoed only when they match `[A-Za-z0-9._:-]{1,64}`, and text
   logs escape line breaks in messages, so user input cannot forge log lines.
