@@ -309,6 +309,22 @@ Delete the folder (with the server stopped) to start from scratch. To use Postgr
 server instead, set `DRIFTWISE_DATABASE_URL` / `DRIFTWISE_MLFLOW_TRACKING_URI` and run
 `driftwise api` plus `driftwise worker` — see the [configuration reference](configuration.md).
 
+### 7.5 Windows notes (paths, encodings, line endings)
+
+* Set environment variables in PowerShell with `$env:DRIFTWISE_X = "value"` (they last for the
+  current window); `.env` files are read by Docker Compose and by the backend's settings.
+* Use **forward slashes** in SQLite URLs, including the drive letter:
+  `$env:DRIFTWISE_DATABASE_URL = "sqlite:///C:/Users/you/driftwise/app.db"`.
+* Every file Driftwise writes — stored datasets, reference CSVs, the exported
+  `docs/api/openapi.json` — is UTF-8 with LF line endings on every OS, so files are identical to
+  those written on Linux or macOS.
+* CSVs saved from Excel as *CSV UTF-8* (with a byte-order mark and CRLF line endings) upload
+  fine; a full client path such as `C:\Users\you\iris.csv` only contributes its file name.
+
+These behaviours are covered by tests that simulate Windows paths (`PureWindowsPath`) and CRLF
+line separators; the PowerShell scripts are parse-checked and the smoke test runs under `pwsh`
+in CI.
+
 ## 8. Verify the install
 
 **Smoke test.** With the Docker stack running:

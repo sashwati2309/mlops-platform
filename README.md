@@ -237,7 +237,7 @@ The backend suite also runs against PostgreSQL. Exact, dated numbers and how to 
 | [Setup guide](docs/setup-guide.md) | [User guide](docs/user-guide.md) | [REST API](docs/api.md) · [OpenAPI](docs/api/openapi.json) | [Architecture](docs/architecture.md) |
 | [10-minute tutorial](docs/user-guide.md#your-first-closed-loop-in-10-minutes) | [Use cases](docs/use-cases.md) | [Configuration](docs/configuration.md) | [ML core & drift maths](docs/ml-core.md) |
 | [Backend quick start](backend/README.md) | [Deployment](docs/deployment.md) | [CLI](backend/README.md#cli-reference) | [Design decisions (ADRs)](docs/adr/) |
-| [Console quick start](frontend/README.md) | [Testing](docs/testing.md) | [Glossary](docs/glossary.md) | [Frontend architecture](docs/frontend.md) |
+| [Console quick start](frontend/README.md) | [Testing](docs/testing.md) · [Performance](docs/performance.md) | [Glossary](docs/glossary.md) | [Frontend architecture](docs/frontend.md) |
 
 The full index, organised by purpose, is in [`docs/README.md`](docs/README.md).
 
