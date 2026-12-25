@@ -42,7 +42,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 > traffic; the retrained one ~96 %.
 >
 > Under the hood: FastAPI, MLflow 3 (aliases instead of the deprecated stages), scikit-learn,
-> PostgreSQL, a React + TypeScript console, Docker Compose — and 550+ automated tests.
+> PostgreSQL, a React + TypeScript console, Docker Compose — and 700+ automated tests.
 >
 > It runs locally with one command. Code and docs: [link to the repository]
 >
@@ -75,7 +75,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 > control plane with RBAC and hashed API keys, a React 19 + TypeScript console, Prometheus
 > metrics, and CI that boots the full Docker stack and smoke-tests it.
 >
-> 411 backend tests at 97 % coverage, 144 frontend tests, Playwright end to end.
+> 500+ backend tests at 97 % coverage, 150 frontend tests, 74 Playwright end-to-end tests.
 >
 > Repository with architecture docs and ADRs: [link]
 >

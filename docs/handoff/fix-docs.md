@@ -126,3 +126,44 @@ longer match the integration.
 link check → 0 broken (the `use-cases.md` link to `ROADMAP.md#post-v10-backlog-` still resolves).
 **Docs updated:** `docs/ROADMAP.md`.
 **Next / caveats:** flip W3 rows to ✅ as the wave-3 branches are integrated.
+
+### FD-06 — Accuracy pass with fresh numbers  (2026-12-25)
+**What:**
+- Measured the integrated tree myself (venv `/home/claude/venvs/fix-docs`, `pip install -e
+  "backend[dev]"`; `npm ci` in `frontend/`): backend `pytest -q --cov=driftwise` → **526 passed,
+  2 skipped**, total **96.9 %** (5,300 statements / 1,076 branches), 5 min 20 s at load ≈ 15;
+  collected 201 core unit + 100 API unit + 227 integration. Frontend `npm run test:coverage` →
+  first run **149 passed, 1 failed** (the known load-sensitive `models.test.tsx` create-model
+  test, load average 15), second run **150 passed**, statements 88.25 %, branches 78.32 %,
+  functions 83.53 %, lines 89.96 %. Playwright not re-run here (74 passed per the e2e handoff).
+- `docs/testing.md`: §2 table re-dated 2026-12-25 with the numbers above (Postgres 325 passed
+  from hardening; e2e 74 from e2e), a note on the flaky test, the CI matrix (3.11/SQLite,
+  3.12/SQLite, 3.12/Postgres, `--cov-fail-under=85`), the layer table (route guards, trust
+  boundary, aggregates, 10 Playwright specs with axe), three new notable tests, `PW_BASE_URL` +
+  the real-stack spec for e2e against a running stack, `npm run screenshots`, the CI Mermaid
+  diagram (database matrix, `smoke.ps1`), and the example `Tests:` section.
+- README: "more than 700 automated tests", testing table with "500+" backend (exact numbers stay
+  in `testing.md`), 150 frontend, 74 e2e; a service table (console :3000, Swagger :8000/api/docs,
+  MLflow :5000, RustFS console :9001/rustfs/console/ with `driftwise` / `driftwise-dev-password`),
+  smoke/stop commands; the scripts path for a seeded no-Docker start (`make dev` + `driftwise seed
+  --demo`, since `make dev-demo` is not on `wip/fix-platform` yet — only `314032d fix(api): parse
+  dataset uploads off the event loop` was committed there when checked); security highlights in
+  the feature grid; the license line no longer promises `docs/commercial/` ("not chosen yet").
+- Showcase kit: 411/144/550+ → 500+ backend, 150 frontend, 74 Playwright, 700+ total; a
+  *Security review* row in `project-summary.md` and a line in the interview numbers.
+**Why:** The docs quoted wave-1 numbers (411 / 144) and an e2e "smoke spec" that no longer exists.
+**Tests / dry run:**
+- README no-Docker block: `driftwise dev --demo --port 8797` in an empty temp dir → `/readyz`
+  ready after ~24 s (seed included), banner as documented, `/api/docs` 200;
+  `scripts/smoke.sh --base-url http://127.0.0.1:8797` → 6/6 passed; server stopped, temp dir
+  removed.
+- Service URLs: `docker compose -p fixdocs-check --profile demo config --format json` → ports
+  127.0.0.1:8000, 5000, 9000, 9001, 3000→8080; `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` =
+  `http://localhost:9001/rustfs/console/`, RustFS access key `driftwise` (secret from
+  `.env.example`). `make clean` asks first (Makefile help text).
+- `node /tmp/fix-docs-tools/check-mermaid.mjs $(git ls-files '*.md')` → 15/15 blocks parse
+  (self-test: a malformed block fails). Link check → 0 broken; table check → 0 bad rows.
+**Docs updated:** `README.md`, `docs/testing.md`, `docs/showcase/{interview-talking-points,linkedin-post,resume-bullets,project-summary}.md`.
+**Next / caveats:** when `fix-platform` lands `make dev-demo`, replace the `make dev` + seed
+sentence in the README and `docs/setup-guide.md` §7.1; when `fix-web` fixes the flaky test,
+drop the note in `docs/testing.md` §2.

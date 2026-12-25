@@ -45,7 +45,7 @@ audit log — driven from a polished web console, a REST API or a CLI.
   after human review), and one click rolls back to the previous champion.
 - **It is a product, not a notebook.** Role-based access, hashed API keys, an audit trail,
   Prometheus metrics, health probes, a one-command Docker setup on Windows, macOS and Linux,
-  and more than 550 automated tests behind it.
+  and more than 700 automated tests behind it.
 
 ## Features
 
@@ -54,7 +54,7 @@ audit log — driven from a polished web console, a REST API or a CLI.
 | **🧪 Training & registry** — three scikit-learn algorithms with tunable hyperparameters, deterministic runs, MLflow 3 tracking, and a registry driven by **aliases** (`champion`, `challenger`, `previous`) instead of deprecated stages. | **🚦 Promotion gate** — configurable metric, minimum improvement and absolute floor; the champion is re-scored on the candidate's hold-out so the comparison is fair; five explicit decision codes; manual promote and one-click rollback. |
 | **⚡ Serving** — `POST /models/{name}/predict` with batch input, class probabilities and schema validation; the champion is cached and hot-reloaded after a promotion; one database insert per request. | **🎯 Feedback & live accuracy** — attach ground-truth labels to predictions (single or bulk, by class name or index); daily live accuracy is computed from feedback and shown next to offline metrics. |
 | **📈 Drift monitoring** — a native engine computes **KS, PSI and Jensen–Shannon** per feature plus prediction drift, with stored history, a feature × time heatmap and reference-vs-current histograms. | **🔁 Automation policies** — per-model schedules, windows and thresholds; auto-retrain on drift (with a cooldown), auto-promote or human review, a learn-from-production toggle. |
-| **🧭 Web console** — overview dashboard, models, version detail and side-by-side compare, experiments, jobs with live logs, monitoring, prediction playground, datasets, activity log, settings; dark and light themes, ⌘K palette, mobile layout, axe-checked accessibility. | **🔐 Operable & secure** — JWT sessions, hashed API keys, viewer/editor/admin roles, an audit log of every lifecycle action, `/healthz`, `/readyz`, Prometheus `/metrics`, JSON logs, non-root containers, CI with image builds and a full-stack smoke test. |
+| **🧭 Web console** — overview dashboard, models, version detail and side-by-side compare, experiments, jobs with live logs, monitoring, prediction playground, datasets, activity log, settings; dark and light themes, ⌘K palette, mobile layout, axe-checked accessibility. | **🔐 Operable & secure** — JWT sessions revoked on password change, hashed API keys, viewer/editor/admin roles, login rate limiting, models loaded only through a skops allow-list, an audit log of every lifecycle action, `/healthz`, `/readyz`, Prometheus `/metrics`, JSON logs, non-root containers, CI with image builds and a full-stack smoke test. |
 
 ## Architecture
 
@@ -115,9 +115,21 @@ history and keeps simulated traffic flowing. Then open **<http://localhost:3000>
 | `admin@driftwise.dev` | `driftwise` | admin |
 | `editor@driftwise.dev` · `viewer@driftwise.dev` | `driftwise` | editor · viewer (demo data only) |
 
+Every service is published on localhost only (`DRIFTWISE_BIND_ADDRESS=127.0.0.1`):
+
+| Service | URL | Sign-in |
+|---|---|---|
+| Web console | <http://localhost:3000> | the accounts above |
+| API docs (Swagger UI) | <http://localhost:8000/api/docs> | bearer token or API key |
+| MLflow UI | <http://localhost:5000> | none — keep it private |
+| Object storage console (RustFS) | <http://localhost:9001/rustfs/console/> | `driftwise` / `driftwise-dev-password` |
+
+Check the stack with `make smoke` (Windows: `.\scripts\smoke.ps1`); stop it with `make down`
+(data is kept) or `make clean` (asks first, then deletes all data).
+
 > [!WARNING]
 > These are public development defaults. Change them before anyone else can reach the stack —
-> see the [configuration reference](docs/configuration.md).
+> see the [configuration reference](docs/configuration.md) and [SECURITY.md](SECURITY.md).
 
 **No Docker?** Run the backend on SQLite with an in-process worker, and the console with hot reload:
 
@@ -128,6 +140,11 @@ driftwise dev --demo         # API on http://localhost:8000, seeded in ~20 s
 # in a second terminal
 cd frontend && npm ci && npm run dev    # console on http://localhost:5173
 ```
+
+With the helper scripts, `make setup && make dev` (Windows: `.\scripts\dev.ps1 setup`, then
+`dev`) runs the same two servers but starts with an empty workspace; load the demo history with
+`backend/.venv/bin/driftwise seed --demo` from the repository root while it runs (Windows:
+`.\backend\.venv\Scripts\driftwise.exe seed --demo`).
 
 Or try the console with **no backend at all**: `cd frontend && npm ci && npm run dev:mock`.
 
@@ -205,12 +222,13 @@ every pull request.
 
 | Suite | Size | Coverage |
 |---|---|---|
-| Backend — pytest unit + integration, including the full closed loop and an RBAC matrix over every endpoint | **411** passing tests | **97 %** (branch) |
-| Frontend — Vitest utilities, components, pages against MSW, axe accessibility audit | **144** passing tests | **~89 %** lines |
-| End-to-end — Playwright, desktop + mobile, mock API | sign-in and core journeys | — |
+| Backend — pytest unit + integration, including the full closed loop, an RBAC matrix over every endpoint and security tests for every route | **500+** passing tests | **97 %** (branch) |
+| Frontend — Vitest utilities, components, pages against MSW, axe accessibility audit | **150** passing tests | **~90 %** lines |
+| End-to-end — Playwright, desktop + mobile, mock API; axe checks on 16 pages in both themes | **74** passing tests | — |
 | Platform — compose configs, shellcheck, PowerShell parse, workflow lint, compose smoke test | CI jobs | — |
 
-The backend suite also runs against PostgreSQL. How to run each suite: [testing guide](docs/testing.md).
+The backend suite also runs against PostgreSQL. Exact, dated numbers and how to run each suite:
+[testing guide](docs/testing.md).
 
 ## Documentation
 
@@ -240,7 +258,8 @@ v1.0 focuses on **classification on tabular data**. Highlights of what comes nex
   every commit — and the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Security:** please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 - **Changes:** [CHANGELOG.md](CHANGELOG.md).
-- **License:** to be decided by the owner — see `docs/commercial/` (coming).
+- **License:** not chosen yet — the owner will add one. Until a `LICENSE` file is present, the
+  default copyright rules apply (all rights reserved).
 
 ## Acknowledgements
 

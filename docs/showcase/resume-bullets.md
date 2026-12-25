@@ -20,7 +20,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 * Built **Driftwise**, a self-hosted MLOps platform that detects data drift in production,
   retrains models on labelled production data and promotes them only through a fair promotion gate.
 * Turned a collection of ML scripts into a full-stack MLOps product with a FastAPI control plane,
-  MLflow 3 registry, background job system and a React/TypeScript console, backed by 550+ tests.
+  MLflow 3 registry, background job system and a React/TypeScript console, backed by 700+ tests.
 
 ## Standard bullets (pick 3–5)
 
@@ -43,9 +43,9 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 6. **Delivered a product-grade React 19 + TypeScript console** (~20 screens, light/dark design
    system, command palette, mobile layout) with automated axe accessibility audits and a mock
    mode that runs the full UI without a backend.
-7. **Reached 97 % backend coverage across 411 pytest tests and ~90 % frontend line coverage
-   across 144 Vitest tests**, plus Playwright end-to-end tests and a CI smoke test of the full
-   Docker stack.
+7. **Reached 97 % backend coverage across 500+ pytest tests and ~90 % frontend line coverage
+   across 150 Vitest tests**, plus 74 Playwright end-to-end tests with accessibility checks and a
+   CI smoke test of the full Docker stack.
 8. **Packaged the platform for one-command setup on Windows, macOS and Linux** — non-root
    multi-stage Docker images, a health-gated Compose stack (Postgres, S3 storage, MLflow, API,
    worker, nginx), cross-platform scripts and a tag-triggered multi-arch release workflow.
@@ -59,7 +59,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 
 * Self-healing MLOps platform: drift detection → retraining on production data → gated promotion → hot reload.
 * FastAPI + MLflow 3 control plane; React/TypeScript console; Postgres; Docker; GitHub Actions CI.
-* 411 backend tests (97 % coverage), 144 frontend tests (~90 % lines), Playwright e2e.
+* 500+ backend tests (97 % coverage), 150 frontend tests (~90 % lines), 74 Playwright e2e tests.
 * Native drift engine (KS, PSI, JS); fair promotion gate; DB-backed job queue with atomic claims.
 
 ## Matching the job description
