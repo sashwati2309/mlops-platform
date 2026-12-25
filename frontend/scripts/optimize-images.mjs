@@ -3,11 +3,17 @@
  * Shrinks the documentation images in place with sharp (libvips + libimagequant palette PNGs).
  *
  *   node scripts/optimize-images.mjs [dir-or-file …]   (default: ../docs/assets)
+ *   node scripts/optimize-images.mjs --changed          only PNGs under ../docs/assets that git
+ *                                                       reports as modified or untracked
+ *
+ * `--changed` is what `npm run screenshots` uses, so re-capturing one page (`-g settings-system`)
+ * re-encodes just the files that were written instead of touching every committed image.
  *
  * Every PNG is re-encoded as a quantised palette PNG and only replaced when that is smaller.
  * Files with a budget (hero-dark.png ≤ 900 KB) are re-encoded with fewer colours until they fit.
  * Cross-platform: plain Node, no shell tools.
  */
+import { execFileSync } from "node:child_process";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,7 +64,27 @@ async function optimise(file) {
   return { before: input.length, after: best.length, over: !!over };
 }
 
-const targets = process.argv.slice(2);
+/** PNGs under `dir` that git reports as modified or untracked (absolute paths). */
+function changedPngs(dir) {
+  const out = execFileSync(
+    "git",
+    ["ls-files", "--modified", "--others", "--exclude-standard", "-z", "--", "."],
+    {
+      cwd: dir,
+      encoding: "utf8",
+    },
+  );
+  const files = out.split("\0").filter((f) => f.endsWith(".png"));
+  return [...new Set(files)].map((f) => path.resolve(dir, f));
+}
+
+const args = process.argv.slice(2);
+const changedOnly = args.includes("--changed");
+const targets = changedOnly ? changedPngs(DEFAULT) : args;
+if (changedOnly && targets.length === 0) {
+  console.log("no changed PNGs under docs/assets");
+  process.exit(0);
+}
 let before = 0;
 let after = 0;
 let failed = false;
