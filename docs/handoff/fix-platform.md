@@ -33,3 +33,18 @@ FastAPI's nested included routers, and fails when an unreviewed `async def` hand
 **Next / caveats:** CHANGELOG line for fix-docs: "Fixed: a large dataset upload no longer blocks
 the API's event loop (health probes and predictions kept answering; worst `/healthz` gap 3.9 s →
 65 ms)."
+
+### FP-04 — `integration` marker on every integration module  (2026-12-25)
+**What:** `tests/integration/conftest.py` gains a `pytest_collection_modifyitems` hook that adds
+`pytest.mark.integration` to every item whose path is under `tests/integration` (the hook sees
+all items, so it filters by path). The three per-module `pytestmark` lines it replaces were
+removed (`test_registry.py`, `test_registry_trust.py`, `test_closed_loop.py`). New guard
+`tests/unit/test_markers.py` asserts, for every collected item, marked ⇔ under
+`tests/integration`.
+**Why:** `pytest -m integration` selected only 3 of the (now 23) integration modules.
+**Tests:** collection — all 531; `-m integration` 229; `-m "not integration"` 302
+(229 + 302 = 531). Runs — `pytest -q -m integration` → 229 passed (130 s);
+`pytest -q -m "not integration"` → 300 passed, 2 skipped (11 s); sum = 531 = full suite.
+`ruff`, `ruff format --check`, `mypy` clean.
+**Docs updated:** `backend/README.md` (test commands).
+**Next / caveats:** `docs/testing.md` (fix-docs) may want the same two commands.
