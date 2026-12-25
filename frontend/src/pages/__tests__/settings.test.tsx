@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { getDb } from "@/mocks/db";
+import { server } from "@/mocks/server";
 import { renderApp } from "@/test/utils";
 
 describe("Settings", () => {
@@ -82,9 +83,15 @@ describe("Settings", () => {
     );
   });
 
-  it("blocks API keys for viewers", async () => {
+  it("blocks API keys for viewers without asking the API (no 403)", async () => {
+    const paths: string[] = [];
+    const listener = ({ request }: { request: Request }) =>
+      paths.push(new URL(request.url).pathname);
+    server.events.on("request:start", listener);
     renderApp("/settings/api-keys", { as: "viewer" });
     expect(await screen.findByText("API keys need the Editor role")).toBeInTheDocument();
+    server.events.removeListener("request:start", listener);
+    expect(paths).not.toContain("/api/v1/api-keys");
   });
 
   it("lets admins add users and change roles", async () => {

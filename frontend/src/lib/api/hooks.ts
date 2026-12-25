@@ -462,8 +462,9 @@ export function useUpdateUser() {
   });
 }
 
-export function useApiKeys() {
-  return useQuery({ queryKey: qk.apiKeys, queryFn: api.listApiKeys, staleTime: MINUTE });
+/** `enabled: false` for viewers, who can't list keys (the API would answer 403). */
+export function useApiKeys(enabled = true) {
+  return useQuery({ queryKey: qk.apiKeys, queryFn: api.listApiKeys, staleTime: MINUTE, enabled });
 }
 
 export function useCreateApiKey() {

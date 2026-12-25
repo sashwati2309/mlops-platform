@@ -2,7 +2,7 @@ import type { ComponentType } from "react";
 import { createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } from "react-router";
 import { AppShell } from "@/components/layout/app-shell";
 import type { RouteHandle } from "@/components/layout/topbar";
-import { RequireAuth } from "@/components/common/require-auth";
+import { FullPageLoader, RequireAuth } from "@/components/common/require-auth";
 import { RouteErrorBoundary } from "@/pages/error-boundary";
 import { IS_DEV, IS_MOCK } from "@/lib/env";
 
@@ -19,9 +19,13 @@ export const routes: RouteObject[] = [
     path: "/login",
     lazy: page(() => import("@/pages/login")),
     errorElement: <RouteErrorBoundary />,
+    // Shown while the first route's lazy module loads (also silences React Router's
+    // "No HydrateFallback element provided" warning on every initial load).
+    hydrateFallbackElement: <FullPageLoader />,
   },
   {
     path: "/",
+    hydrateFallbackElement: <FullPageLoader />,
     element: (
       <RequireAuth>
         <AppShell />
