@@ -10,6 +10,8 @@
 #                              DRIFTWISE_MAX_UPLOAD_MB + 1 MB (default 51m) by
 #                              /docker-entrypoint.d/15-driftwise-env.envsh
 #   DRIFTWISE_CSP              Content-Security-Policy header value (see Dockerfile)
+#   DRIFTWISE_REAL_IP_DIRECTIVES  set_real_ip_from … for DRIFTWISE_TRUSTED_PROXIES,
+#                              rendered by the same entrypoint hook
 #   NGINX_LOCAL_RESOLVERS      DNS servers from /etc/resolv.conf, filled in by the
 #                              entrypoint when NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 
@@ -51,6 +53,9 @@ server {
 
     client_max_body_size ${DRIFTWISE_MAX_UPLOAD_SIZE};
 
+    # Who is the client? Without trusted proxies in front, the TCP peer.
+    ${DRIFTWISE_REAL_IP_DIRECTIVES}
+
     # A variable in proxy_pass makes nginx use the resolver above.
     set $driftwise_api ${DRIFTWISE_API_UPSTREAM};
 
@@ -77,9 +82,14 @@ server {
         proxy_pass http://$driftwise_api;
         proxy_http_version 1.1;
 
+        # Overwrite (do not append to) X-Forwarded-For: the API trusts this
+        # header from nginx (FORWARDED_ALLOW_IPS) and keys login rate limiting
+        # on it, so a client must not be able to inject its own entries.
+        # $remote_addr is already the real client when a trusted proxy sits in
+        # front (real_ip above).
         proxy_set_header Host              $host;
         proxy_set_header X-Real-IP         $remote_addr;
-        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For   $remote_addr;
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
         proxy_set_header X-Forwarded-Host  $host;
         proxy_set_header Upgrade           $http_upgrade;

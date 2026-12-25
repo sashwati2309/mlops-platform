@@ -9,7 +9,6 @@ offloads that work to the threadpool.
 from __future__ import annotations
 
 import inspect
-import socket
 import threading
 import time
 from collections.abc import Iterable, Iterator
@@ -17,10 +16,10 @@ from typing import Any
 
 import httpx
 import pytest
-import uvicorn
 from fastapi.routing import APIRoute
 
 from tests.conftest import ADMIN_EMAIL, PASSWORD
+from tests.live_server import serve
 
 #: How long the (simulated) CSV processing blocks the thread that runs it.
 SLOW_SECONDS = 1.5
@@ -34,31 +33,11 @@ MAX_PROBE_MS = 750
 ASYNC_HANDLERS = {"upload_dataset"}
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 @pytest.fixture
 def live_server(app: Any) -> Iterator[str]:
     """The application served by a real uvicorn server (one event loop) in a thread."""
-    port = _free_port()
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, lifespan="on")
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 30
-    while not server.started:
-        if time.monotonic() > deadline or not thread.is_alive():  # pragma: no cover
-            pytest.fail("uvicorn did not start")
-        time.sleep(0.02)
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        server.should_exit = True
-        thread.join(timeout=15)
+    with serve(app, lifespan="on") as url:
+        yield url
 
 
 def test_healthz_answers_while_a_large_upload_is_processed(

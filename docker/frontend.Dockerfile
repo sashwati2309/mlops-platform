@@ -70,6 +70,7 @@ LABEL org.opencontainers.image.title="driftwise-frontend" \
 # docker/nginx/entrypoint.d/15-driftwise-env.envsh.
 ENV DRIFTWISE_API_UPSTREAM=api:8000 \
     DRIFTWISE_MAX_UPLOAD_MB=50 \
+    DRIFTWISE_TRUSTED_PROXIES="" \
     DRIFTWISE_CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     NGINX_ENTRYPOINT_WORKER_PROCESSES_AUTOTUNE=1

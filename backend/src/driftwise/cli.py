@@ -107,6 +107,18 @@ def api(
     port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
     reload: Annotated[bool, typer.Option(help="Auto-reload on code changes (dev).")] = False,
     workers: Annotated[int, typer.Option(help="Uvicorn worker processes.")] = 1,
+    forwarded_allow_ips: Annotated[
+        str,
+        typer.Option(
+            envvar="FORWARDED_ALLOW_IPS",
+            help=(
+                "Comma-separated proxy addresses or CIDR networks whose X-Forwarded-For / "
+                "X-Forwarded-Proto headers are trusted (the client IP then comes from the "
+                "header, e.g. for login rate limiting). '*' trusts everyone; only use it when "
+                "nothing but the proxy can reach the API."
+            ),
+        ),
+    ] = "127.0.0.1",
 ) -> None:
     """Run the HTTP API (FastAPI + uvicorn)."""
     import uvicorn
@@ -120,6 +132,7 @@ def api(
         workers=workers,
         log_config=None,
         proxy_headers=True,
+        forwarded_allow_ips=forwarded_allow_ips,
     )
 
 
