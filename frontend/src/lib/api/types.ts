@@ -87,6 +87,11 @@ export interface SystemInfo {
   demo_mode: boolean;
   mlflow_ui_url: string;
   object_store_console_url: string;
+  /**
+   * Largest accepted upload in MB. Not sent by the API yet (it is `DRIFTWISE_MAX_UPLOAD_MB`, default
+   * 50); the upload dialog uses it when present and falls back to `UPLOAD_LIMITS.maxMb`.
+   */
+  max_upload_mb?: number;
 }
 
 export type ComponentStatus = "up" | "down";

@@ -1,6 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { getDb } from "@/mocks/db";
+import { server } from "@/mocks/server";
 import { findHeading, renderApp } from "@/test/utils";
 
 describe("Experiments", () => {
@@ -46,6 +48,75 @@ describe("Datasets", () => {
     // The name defaults to the first file's name and is kept when the file is replaced.
     await findHeading("partial");
     expect(getDb().datasets.at(-1)!.n_rows).toBe(1);
+  });
+
+  it("checks file type, size and rows before uploading and shows the limits", async () => {
+    renderApp("/datasets?upload=1", { as: "editor" });
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByLabelText("CSV file");
+    // Matches the API's extension allow-list (services/datasets.py).
+    expect(input).toHaveAttribute("accept", ".csv,.txt");
+    expect(within(dialog).getByText(/up to 50 MB and 1,000,000 rows/)).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { files: [new File(["a,b\n1,2\n"], "sheet.xlsx")] } });
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "Only CSV files can be uploaded (.csv or .txt), not .xlsx",
+    );
+
+    const big = new File(["a,b\n1,2\n"], "big.csv");
+    Object.defineProperty(big, "size", { value: 60 * 1024 * 1024 });
+    fireEvent.change(input, { target: { files: [big] } });
+    expect(
+      await within(dialog).findByText(/This file is 60.0 MB; the server accepts up to 50 MB/),
+    ).toBeInTheDocument();
+
+    const rows = new File(["a,b\n" + "1,2\n".repeat(1_000_001)], "rows.csv");
+    fireEvent.change(input, { target: { files: [rows] } });
+    expect(
+      await within(dialog).findByText(/1,000,001 rows; one upload holds at most 1,000,000/),
+    ).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { files: [new File(["a,b\n1,2\n"], "ok.txt")] } });
+    expect(await within(dialog).findByText("ok.txt")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Name")).toHaveValue("ok");
+  });
+
+  it("uses the server's upload limit when /system/info reports one", async () => {
+    server.use(
+      http.get("*/api/v1/system/info", () =>
+        HttpResponse.json({
+          app_name: "Driftwise",
+          version: "1.0.0",
+          environment: "test",
+          demo_mode: false,
+          mlflow_ui_url: "",
+          object_store_console_url: "",
+          max_upload_mb: 5,
+        }),
+      ),
+    );
+    renderApp("/datasets?upload=1", { as: "editor" });
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(/up to 5 MB/)).toBeInTheDocument();
+  });
+
+  it("explains upload errors from the API", async () => {
+    localStorage.setItem(
+      "driftwise.mock.fail",
+      JSON.stringify({ "POST /datasets": "too_many_rows" }),
+    );
+    const { user } = renderApp("/datasets?upload=1", { as: "editor" });
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("CSV file"), {
+      target: { files: [new File(["a,b\n1,2\n"], "rows.csv")] },
+    });
+    await within(dialog).findByText("rows.csv");
+    await user.click(within(dialog).getByRole("button", { name: "Upload" }));
+    expect(await screen.findByText("Upload failed")).toBeInTheDocument();
+    expect(
+      screen.getByText(/at most 1,000,000\). Split it into smaller files/),
+    ).toBeInTheDocument();
   });
 
   it("shows a dataset profile and sets it as reference", async () => {
