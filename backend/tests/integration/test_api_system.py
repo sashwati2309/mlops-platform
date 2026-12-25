@@ -93,3 +93,9 @@ def test_openapi_document(client: Any) -> None:
     assert "/api/v1/auth/login" in spec["paths"]
     assert client.get("/api/docs").status_code == 200
     assert client.get("/api/redoc").status_code == 200
+
+
+def test_system_info_reports_the_upload_limit(client: Any, ctx: Any) -> None:
+    """W4 contract item 4: the console checks file sizes before uploading."""
+    info = client.get("/api/v1/system/info").json()
+    assert info["max_upload_mb"] == ctx.settings.max_upload_mb

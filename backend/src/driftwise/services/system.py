@@ -27,6 +27,7 @@ def info(ctx: AppContext) -> dict[str, Any]:
         "demo_mode": s.demo_mode,
         "mlflow_ui_url": s.mlflow_ui_url,
         "object_store_console_url": s.object_store_console_url,
+        "max_upload_mb": s.max_upload_mb,
     }
 
 

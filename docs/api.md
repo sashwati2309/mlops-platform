@@ -128,7 +128,7 @@ change is still accepted.
 | 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
 | 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
 | 404 | `not_found` |
-| 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |
+| 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
 | 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
 | 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
@@ -159,7 +159,7 @@ A request-validation error lists the offending fields:
 | GET | `/healthz` | public | Liveness: `{"status":"ok"}` |
 | GET | `/readyz` | public | Readiness: 200 when the database and MLflow answer, else 503 |
 | GET | `/metrics` | public | Prometheus metrics |
-| GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links |
+| GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links, upload limit (`max_upload_mb`) |
 | GET | `/api/v1/system/health` | viewer | Database, MLflow and worker status |
 
 ```bash
@@ -193,7 +193,8 @@ curl -s $B/system/info
 
 ```json
 {"app_name":"Driftwise","version":"1.0.0","environment":"development","demo_mode":false,
- "mlflow_ui_url":"http://localhost:5000","object_store_console_url":"http://localhost:9001/rustfs/console/"}
+ "mlflow_ui_url":"http://localhost:5000","object_store_console_url":"http://localhost:9001/rustfs/console/",
+ "max_upload_mb":50}
 ```
 
 `/metrics` (excerpt) — HTTP metrics use route templates, so label cardinality stays bounded; job and
@@ -657,6 +658,7 @@ checks `schedule`, automatic retrains `drift`.
 | GET | `/datasets?model=` | viewer | Datasets, newest first |
 | POST | `/datasets` (multipart: `file`, `name?`, `model_name?`, `kind?`) | editor | Upload a CSV |
 | GET | `/datasets/{id}` | viewer | Metadata + profile + first 50 rows |
+| DELETE | `/datasets/{id}` | admin | Delete the dataset and its file → 204 (`409 dataset_in_use` while it is a model's reference) |
 | POST | `/models/{name}/reference` | editor | Make a dataset the model's reference (`{dataset_id}`) |
 
 ```bash
@@ -682,7 +684,17 @@ need a valid target column):
 
 Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten, and an upload
 that fails at any step leaves no file behind. A model's reference data only changes through
-`POST /models/{name}/reference`.
+`POST /models/{name}/reference`, which records a `reference.changed` event
+(`payload: {dataset_id, previous_dataset_id}`; setting the current reference again is a no-op).
+
+`DELETE /datasets/{id}` (admin) removes the row and its file under `DATA_DIR` and records
+`dataset.deleted`. A dataset that is any model's current reference is refused:
+
+```json
+{"error": {"code": "dataset_in_use",
+  "message": "Dataset 3 is the reference of iris-classifier; point those models at another reference first",
+  "details": {"models": ["iris-classifier"]}}}
+```
 
 **A reference must be able to train a model.** Creating a model from an upload
 (`"dataset": "dataset:<id>"`) and `POST /models/{name}/reference` refuse a dataset with fewer than
@@ -767,8 +779,8 @@ window as `traffic[]`, so the traffic buckets add up to `predictions_24h` (see t
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
 `model.rejected`, `model.rolled_back`, `drift.detected`, `drift.cleared`, `retrain.triggered`,
-`job.failed`, `dataset.uploaded`, `policy.updated`, `api_key.created`, `api_key.revoked`,
-`user.created`.
+`job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
+`api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"

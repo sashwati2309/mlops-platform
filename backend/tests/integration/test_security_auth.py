@@ -308,6 +308,7 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("GET", f"{API}/datasets"): "viewer",
     ("POST", f"{API}/datasets"): "editor",
     ("GET", f"{API}/datasets/{{dataset_id}}"): "viewer",
+    ("DELETE", f"{API}/datasets/{{dataset_id}}"): "admin",
 }
 ROLE_LEVELS = ["viewer", "editor", "admin"]
 

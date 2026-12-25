@@ -320,3 +320,69 @@ def test_failed_upload_leaves_no_file(env: Env, monkeypatch: Any) -> None:
     with __import__("pytest").raises(RuntimeError):
         upload(env, b"a,b\n1,2\n3,4\n", name="doomed")
     assert set(data_dir.glob("*")) - before == set()
+
+
+def test_delete_dataset(env: Env) -> None:
+    """R-24: admins delete datasets (row and file); a model's reference is protected."""
+    from driftwise.services import datasets as dataset_service
+
+    ds = upload(env, iris_frame().head(30), name="junk").json()
+    with env.ctx.db.session() as session:
+        path = dataset_service.dataset_path(env.ctx, dataset_service.get_dataset(session, ds["id"]))
+    assert path.exists()
+    url = f"{API}/datasets/{ds['id']}"
+    assert env.client.delete(url, headers=env.auth.editor).status_code == 403
+    r = env.client.delete(url, headers=env.auth.admin)
+    assert r.status_code == 204, r.text
+    assert not path.exists()
+    assert env.client.get(url, headers=env.auth.viewer).status_code == 404
+    assert env.client.delete(url, headers=env.auth.admin).status_code == 404
+    event = env.client.get(f"{API}/events?type=dataset.deleted", headers=env.auth.viewer).json()
+    assert event["items"][0]["payload"] == {"dataset_id": ds["id"], "kind": "upload"}
+
+    model = env.client.get(f"{API}/models/{env.model}", headers=env.auth.viewer).json()
+    in_use = env.client.delete(
+        f"{API}/datasets/{model['reference_dataset_id']}", headers=env.auth.admin
+    )
+    assert in_use.status_code == 409
+    assert in_use.json()["error"]["code"] == "dataset_in_use"
+    assert in_use.json()["error"]["details"]["models"] == [env.model]
+
+
+def test_reference_change_has_its_own_event(env: Env) -> None:
+    """R-23: switching a reference is ``reference.changed``, not ``dataset.uploaded``."""
+    before = env.client.get(f"{API}/models/{env.model}", headers=env.auth.viewer).json()
+    ds = upload(env, iris_frame().sample(60, random_state=7), model_name=env.model).json()
+    r = env.client.post(
+        f"{API}/models/{env.model}/reference",
+        json={"dataset_id": ds["id"]},
+        headers=env.auth.editor,
+    )
+    assert r.status_code == 200, r.text
+    events = env.client.get(
+        f"{API}/events?model={env.model}&type=reference.changed", headers=env.auth.viewer
+    ).json()["items"]
+    assert events[0]["severity"] == "info"
+    assert events[0]["payload"] == {
+        "dataset_id": ds["id"],
+        "previous_dataset_id": before["reference_dataset_id"],
+    }
+    total = len(events)
+    again = env.client.post(
+        f"{API}/models/{env.model}/reference",
+        json={"dataset_id": ds["id"]},
+        headers=env.auth.editor,
+    )
+    assert again.status_code == 200
+    assert (
+        env.client.get(
+            f"{API}/events?model={env.model}&type=reference.changed", headers=env.auth.viewer
+        ).json()["total"]
+        == total
+    )  # setting the same reference again changes nothing
+    # restore the module's original reference for the other tests
+    env.client.post(
+        f"{API}/models/{env.model}/reference",
+        json={"dataset_id": before["reference_dataset_id"]},
+        headers=env.auth.editor,
+    )
