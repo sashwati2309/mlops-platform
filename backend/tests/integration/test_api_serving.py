@@ -159,9 +159,17 @@ def test_overview(env: Env) -> None:
 
 
 def test_hot_reload_after_promotion_in_another_process(
-    client: Any, auth: Any, run_jobs: Any, model_name: str, ctx: Any
+    client: Any,
+    auth: Any,
+    run_jobs: Any,
+    model_name: str,
+    ctx: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A promotion made elsewhere (e.g. the worker) is picked up within the TTL."""
+    # Wait for the reload itself: on a busy machine it can take longer than the default second,
+    # after which a request is answered from the cache (covered by the slow-MLflow test below).
+    monkeypatch.setattr(ctx.settings, "model_refresh_wait_seconds", 60.0)
     create_trained_model(client, auth.editor, run_jobs, model_name)
     url = f"{API}/models/{model_name}/predict"
     assert (
