@@ -17,9 +17,9 @@ code; file references point to where to look if asked to go deeper.
    FastAPI API, a background worker and a CLI; MLflow 3 as the registry using aliases; Postgres
    (SQLite in dev mode); a React + TypeScript console; Docker Compose for one-command setup.
 4. **How I know it works.** An integration test runs the whole loop and checks that the retrained
-   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 411
-   backend tests at 97 % coverage, 144 frontend tests, Playwright journeys, and a CI job that boots
-   the real stack and smoke-tests it.
+   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 500+
+   backend tests at 97 % coverage, 150 frontend tests, 74 Playwright end-to-end tests, and a CI job
+   that boots the real stack and smoke-tests it.
 5. **Demo.** `make demo`, open the overview, show the drifting model, the drift report, a retrain
    job's promotion decision, and the compare view.
 
@@ -112,7 +112,8 @@ event/notification abstraction before the UI, since alerting is the most request
 
 ## Numbers to remember
 
-* 411 backend tests · 97 % coverage · 144 frontend tests · ~90 % line coverage
+* 500+ backend tests · 97 % coverage · 150 frontend tests · ~90 % line coverage · 74 Playwright tests
+* Security review: 13 findings fixed (1 high — model loading no longer trusts MLflow artifacts)
 * Retrained champion ≈ 96 % vs old champion ≈ 56 % on drifted traffic (integration test)
 * 41 REST paths · 3 roles · 6 ADRs · ~20 console screens
 * Demo seed: 2 models, 6 versions, ~10,000 predictions in ~20 s
