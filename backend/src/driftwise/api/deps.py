@@ -79,7 +79,9 @@ def get_principal(
     except jwt.PyJWTError as exc:
         raise AuthenticationError("Invalid access token", code="invalid_token") from exc
     user = session.get(User, token.user_id)
-    if user is None:
+    # SQLite gives the id of a deleted user to the next new one: a token older than the account
+    # belonged to somebody else.
+    if user is None or security.token_predates(token.issued_at, user.created_at):
         raise AuthenticationError("Invalid access token", code="invalid_token")
     if not user.is_active:
         raise PermissionDeniedError("This account is disabled", code="account_disabled")
