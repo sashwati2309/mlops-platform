@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import inspect, select
 
 from driftwise.db import migrate
-from driftwise.db.base import Base, UTCDateTime
+from driftwise.db.base import Base, UTCDateTime, epoch_seconds
 from driftwise.db.models import Event, User
 from driftwise.db.session import Database
 from tests.conftest import POSTGRES_URL, app_database
@@ -21,6 +21,20 @@ def db(tmp_path: Path) -> Database:
     database = Database(f"sqlite:///{(tmp_path / 'db.sqlite').as_posix()}")
     yield database
     database.dispose()
+
+
+def test_epoch_seconds_truncates_the_fraction(db: Database) -> None:
+    """SQLite's strftime rounds to milliseconds; 11:59:59.9996 must still count as 11:59:59."""
+    Base.metadata.create_all(db.engine)
+    second = datetime(2026, 12, 20, 11, 59, 59, tzinfo=UTC)
+    with db.session() as s:
+        for micros in (0, 499_999, 999_499, 999_500, 999_999):
+            stamp = second.replace(microsecond=micros)
+            s.add(Event(type="t", title=str(micros), created_at=stamp))
+        s.commit()
+        found = {e.title: v for e, v in s.execute(select(Event, epoch_seconds(Event.created_at)))}
+    assert len(found) == 5
+    assert set(found.values()) == {int(second.timestamp())}
 
 
 EXPECTED_TABLES = {
