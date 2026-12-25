@@ -90,3 +90,31 @@ password-change flow.
 
 **Docs** — `docs/frontend.md` (Error messages section, auth flow, mock hooks),
 `frontend/README.md` (e2e table, mock error hooks).
+
+---
+
+## 2 · Dataset upload: accepted types and limits checked before sending
+
+**What** — The upload dialog's file input is `accept=".csv,.txt"` (the API's extension allow-list;
+files without an extension stay accepted, as by the API). `checkUploadFile()`
+(`src/pages/datasets/csv.ts`) refuses other extensions and files over the size limit before
+anything is read or sent; after the header preview the row count is checked against
+`MAX_ROWS` (1,000,000). The drop zone shows the limits (".csv or .txt · up to 50 MB and 1,000,000
+rows"). Limits live in `UPLOAD_LIMITS` (`lib/constants.ts`, shared with the mock handler). The size
+limit comes from `/system/info.max_upload_mb` when present, else 50 MB (the API's
+`DRIFTWISE_MAX_UPLOAD_MB` default) — `SystemInfo.max_upload_mb?` is optional and **not sent by the
+API yet**; exposing it there would make the client check follow a changed server setting.
+Server-side refusals still show the mapped message (`Upload failed` + e.g. "…Split it into smaller
+files or upload a sample.").
+
+**Why** — RESUME.md §4 step 2: the input accepted only `.csv`/`text/csv` (so `.txt`, which the API
+accepts, couldn't be picked) and the client size check was a hard-coded 50 with no row check.
+
+**Tests / dry run** — new `csv.test.ts` (2), dataset page tests: accept attribute and limit text,
+`.xlsx` refused, 60 MB refused, 1,000,001 rows refused, `.txt` accepted (name defaults to "ok"),
+`max_upload_mb` from system info, API `too_many_rows` toast. `npm run lint` 0 · `typecheck` clean ·
+`format:check` clean · `test:coverage` 20 files, **181 passed** (statements 88.76 %, branches
+79.56 %, functions 83.84 %, lines 90.43 %) · `build` / `build:demo` OK · Playwright (Docker,
+:5491) **76 passed, 0 failed** (48 skipped).
+
+**Spec deviations** — `SystemInfo.max_upload_mb?` (optional, read only if the API sends it).
