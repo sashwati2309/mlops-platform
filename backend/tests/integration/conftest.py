@@ -25,6 +25,20 @@ from driftwise.core.registry import RegistryClient
 from driftwise.core.schema import DatasetSchema
 from driftwise.core.training import TrainConfig, TrainResult, train
 
+_INTEGRATION_DIR = Path(__file__).resolve().parent
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Mark every test under ``tests/integration`` with ``integration``.
+
+    ``pytest -m integration`` / ``-m "not integration"`` then split the suite by directory, with no
+    per-module ``pytestmark`` to forget. pytest calls this hook with *all* collected items, so it
+    filters by path.
+    """
+    for item in items:
+        if _INTEGRATION_DIR in item.path.resolve().parents:
+            item.add_marker(pytest.mark.integration)
+
 
 def sqlite_uri(path: Path) -> str:
     return "sqlite:///" + path.resolve().as_posix()

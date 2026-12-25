@@ -7,7 +7,6 @@ ground truth -> retrain on reference + production -> fair gate -> promote.
 from __future__ import annotations
 
 import pandas as pd
-import pytest
 
 from driftwise.core import (
     CHAMPION,
@@ -24,8 +23,6 @@ from driftwise.core import (
     load_builtin,
     train,
 )
-
-pytestmark = pytest.mark.integration
 
 
 def test_closed_loop_recovers_from_drift(registry: RegistryClient) -> None:
