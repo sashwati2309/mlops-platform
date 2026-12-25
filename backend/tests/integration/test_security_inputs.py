@@ -86,7 +86,7 @@ def test_upload_row_limit(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # ---------------------------------------------------------------------------- predictions
-@pytest.mark.parametrize("value", [float("inf"), float("-inf"), "1e999"])
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), "1e999", 1e39, "NaN", True])
 def test_predict_rejects_non_finite_values(env: Env, value: Any) -> None:
     import json
 
@@ -105,17 +105,17 @@ def test_predict_rejects_non_finite_values(env: Env, value: Any) -> None:
 def test_predict_ignores_unknown_keys_without_building_huge_frames(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Extra keys are dropped before the DataFrame is built (no 1M-column frame from one body)."""
-    from driftwise.core.schema import DatasetSchema
+    """Only the model's features are read: no 5000-column frame from one body."""
+    from driftwise.services.serving import PredictionService
 
     widths: list[int] = []
-    original = DatasetSchema.validate_frame
+    original = PredictionService.infer
 
-    def spy(self: DatasetSchema, df: Any, **kwargs: Any) -> Any:
-        widths.append(df.shape[1])
-        return original(self, df, **kwargs)
+    def spy(self: PredictionService, loaded: Any, schema: Any, features: Any) -> Any:
+        widths.append(features.shape[1])
+        return original(self, loaded, schema, features)
 
-    monkeypatch.setattr(DatasetSchema, "validate_frame", spy)
+    monkeypatch.setattr(PredictionService, "infer", spy)
     junk = {f"junk_{i}": i for i in range(5000)}
     # A numeric string forces the validating path (the all-numbers fast path builds no wide
     # frame by construction).

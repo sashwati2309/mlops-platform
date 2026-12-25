@@ -5372,6 +5372,19 @@
             ],
             "title": "Reference Dataset Id"
           },
+          "ignored_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ignored Columns",
+            "description": "Columns of the source upload the model does not use (non-numeric or boolean). Empty for built-in datasets or when the upload was deleted.",
+            "examples": [
+              [
+                "color"
+              ]
+            ]
+          },
           "initial_job_id": {
             "anyOf": [
               {

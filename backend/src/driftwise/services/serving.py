@@ -28,6 +28,7 @@ import pandas as pd
 from sqlalchemy.orm import Session
 
 from driftwise import metrics
+from driftwise.core.schema import MAX_FEATURE_MAGNITUDE
 from driftwise.db.base import utcnow
 from driftwise.db.models import PREDICTION_SOURCES, MLModel, Prediction
 from driftwise.errors import ConflictError, ServiceUnavailableError, ValidationFailedError
@@ -39,6 +40,66 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_INSTANCES = 1000
+
+#: Kinds of invalid feature input, in the order they are reported (``schema_error`` details).
+PROBLEM_KINDS = ("missing", "non_numeric", "null", "non_finite", "out_of_range")
+_PROBLEM_LABELS = {
+    "missing": "missing",
+    "non_numeric": "not a number",
+    "null": "null",
+    "non_finite": "NaN or infinite",
+    "out_of_range": "beyond the float32 range (±3.4e38)",
+}
+
+
+def classify_feature_value(value: Any) -> tuple[str | None, float]:
+    """``(problem kind or None, value as float)`` for one feature value from a request.
+
+    JSON numbers and numeric strings are accepted. ``null`` and empty strings are ``null``;
+    booleans, other strings, lists and objects are ``non_numeric``; ``NaN``/``Infinity`` (as
+    numbers or strings, and ``1e999``) are ``non_finite``; finite values whose magnitude exceeds
+    :data:`~driftwise.core.schema.MAX_FEATURE_MAGNITUDE` are ``out_of_range``.
+    """
+    if value is None:
+        return "null", 0.0
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return "non_numeric", 0.0
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return "null", 0.0
+        try:
+            number = float(text)
+        except ValueError:
+            return "non_numeric", 0.0
+    else:
+        try:
+            number = float(value)
+        except OverflowError:  # an integer literal beyond float64
+            return "out_of_range", 0.0
+    if not np.isfinite(number):
+        return "non_finite", 0.0
+    if abs(number) > MAX_FEATURE_MAGNITUDE:
+        return "out_of_range", 0.0
+    return None, number
+
+
+def schema_error(problems: dict[str, set[str]], expected: list[str]) -> ValidationFailedError:
+    """The single ``schema_error`` shape for invalid prediction input.
+
+    ``details`` always has the keys ``missing``, ``non_numeric``, ``null``, ``non_finite`` and
+    ``out_of_range`` (each a sorted list of feature names, possibly empty), ``fields`` (all of
+    them, sorted) and ``expected`` (the model's features, in order).
+    """
+    details: dict[str, Any] = {kind: sorted(problems.get(kind, ())) for kind in PROBLEM_KINDS}
+    parts = [f"{_PROBLEM_LABELS[k]}: {', '.join(details[k])}" for k in PROBLEM_KINDS if details[k]]
+    details["fields"] = sorted({name for kind in PROBLEM_KINDS for name in details[kind]})
+    details["expected"] = list(expected)
+    return ValidationFailedError(
+        "Request does not match the model schema (" + "; ".join(parts) + ")",
+        code="schema_error",
+        details=details,
+    )
 
 
 @dataclass
@@ -203,9 +264,12 @@ class PredictionService:
     # ------------------------------------------------------------------ prediction
     @staticmethod
     def prepare_frame(schema: DatasetSchema, instances: list[dict[str, Any]]) -> pd.DataFrame:
-        """Validate request rows against the schema (422 listing every bad field)."""
-        from driftwise.core.schema import SchemaError
+        """Validate request rows against the schema (one 422 ``schema_error`` listing every field).
 
+        Each feature value must be a JSON number (or a numeric string) that is finite and within
+        float32 range; unknown keys are ignored. Every problem is reported at once, grouped by
+        kind, in a details object whose shape never changes (see :func:`schema_error`).
+        """
         if not instances:
             raise ValidationFailedError("Send at least one instance", code="empty_request")
         if len(instances) > MAX_INSTANCES:
@@ -214,60 +278,35 @@ class PredictionService:
             )
         if not all(isinstance(row, dict) for row in instances):
             raise ValidationFailedError("Each instance must be an object", code="schema_error")
-        fast = PredictionService._fast_frame(schema.feature_names, instances)
+        names = schema.feature_names
+        fast = PredictionService._fast_frame(names, instances)
         if fast is not None:
             return fast
-        # Keep only the model's features *before* building the frame: unknown keys are dropped
-        # anyway, and one request with thousands of junk keys must not become a huge frame.
-        wanted = set(schema.feature_names)
-        frame = pd.DataFrame([{k: v for k, v in row.items() if k in wanted} for row in instances])
-        try:
-            validated = schema.validate_frame(frame)
-        except SchemaError as exc:
-            details = exc.to_dict()
-            fields = sorted({*details.get("missing", []), *details.get("non_numeric", [])})
-            raise ValidationFailedError(
-                f"Request does not match the model schema: {exc}",
-                code="schema_error",
-                details={**details, "fields": fields, "expected": schema.feature_names},
-            ) from exc
-        features = validated[schema.feature_names]
-        nulls = [c for c in schema.feature_names if features[c].isna().any()]
-        if nulls:
-            raise ValidationFailedError(
-                "Features must not be null",
-                code="schema_error",
-                details={
-                    "missing": [],
-                    "non_numeric": nulls,
-                    "fields": nulls,
-                    "expected": schema.feature_names,
-                },
-            )
-        values = features.astype(np.float64)
-        # JSON allows 1e999 (and Python's parser accepts Infinity); models cannot score it.
-        infinite = [c for c in schema.feature_names if not np.isfinite(values[c].to_numpy()).all()]
-        if infinite:
-            raise ValidationFailedError(
-                "Features must be finite numbers",
-                code="schema_error",
-                details={
-                    "missing": [],
-                    "non_numeric": infinite,
-                    "fields": infinite,
-                    "expected": schema.feature_names,
-                },
-            )
-        return values
+        # Only the model's features are read, so a request with thousands of junk keys never
+        # becomes a wide frame.
+        problems: dict[str, set[str]] = {kind: set() for kind in PROBLEM_KINDS}
+        matrix = np.zeros((len(instances), len(names)), dtype=np.float64)
+        for r, row in enumerate(instances):
+            for c, name in enumerate(names):
+                if name not in row:
+                    problems["missing"].add(name)
+                    continue
+                kind, number = classify_feature_value(row[name])
+                if kind is None:
+                    matrix[r, c] = number
+                else:
+                    problems[kind].add(name)
+        if any(problems.values()):
+            raise schema_error(problems, names)
+        return pd.DataFrame(matrix, columns=names)
 
     @staticmethod
     def _fast_frame(names: list[str], instances: list[dict[str, Any]]) -> pd.DataFrame | None:
-        """Build the feature frame directly when every value is already a finite JSON number.
+        """Build the feature frame directly when every value is already a usable JSON number.
 
-        This is the common case (clients send numbers) and skips the per-column coercion of
-        ``DatasetSchema.validate_frame``, which dominates single-row latency on wide schemas.
-        Anything unusual — a missing key, a string, a bool, null, NaN or infinity — returns
-        ``None`` so the full validation path produces the usual detailed 422.
+        This is the common case (clients send numbers) and skips per-value classification.
+        Anything unusual — a missing key, a string, a bool, null, NaN, infinity or a magnitude
+        beyond float32 — returns ``None`` so the full path produces the detailed 422.
         """
         numeric = (int, float)
         rows = []
@@ -276,8 +315,11 @@ class PredictionService:
             if not all(type(v) in numeric for v in values):  # exact types: bool is not a number
                 return None
             rows.append(values)
-        matrix = np.asarray(rows, dtype=np.float64)
-        if not np.isfinite(matrix).all():
+        try:
+            matrix = np.asarray(rows, dtype=np.float64)
+        except OverflowError:  # an integer beyond float64
+            return None
+        if not np.isfinite(matrix).all() or (np.abs(matrix) > MAX_FEATURE_MAGNITUDE).any():
             return None
         return pd.DataFrame(matrix, columns=names)
 

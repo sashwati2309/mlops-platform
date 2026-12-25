@@ -108,6 +108,12 @@ class ModelDetail(ModelSummary):
     schema_: ModelSchema = Field(alias="schema", serialization_alias="schema")
     policy: Policy
     reference_dataset_id: int | None = None
+    ignored_columns: list[str] = Field(
+        default_factory=list,
+        description="Columns of the source upload the model does not use (non-numeric or "
+        "boolean). Empty for built-in datasets or when the upload was deleted.",
+        examples=[["color"]],
+    )
     initial_job_id: int | None = Field(
         default=None, description="Training job queued on creation (only on POST /models)."
     )

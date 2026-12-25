@@ -321,6 +321,7 @@ def detail(ctx: AppContext, session: Session, model: MLModel) -> dict[str, Any]:
     }
     data["policy"] = policy_dict(policies.get_policy(session, model.name))
     data["reference_dataset_id"] = model.reference_dataset_id
+    data["ignored_columns"] = dataset_service.ignored_columns(session, model)
     return data
 
 
@@ -376,31 +377,37 @@ def create_model(
             details={"allowed": [*BUILTIN_DATASETS, "dataset:<id>"]},
         )
 
-    model = MLModel(
-        name=name,
-        display_name=display_name or name,
-        description=description or "",
-        task="classification",
-        dataset=dataset,
-        schema=schema.to_dict(),
-        reference_dataset_id=reference.id,
-    )
-    session.add(model)
-    session.add(policies.default_policy(name, actor))
-    session.flush()
-    events.emit(
-        session,
-        "model.created",
-        f"Model {display_name or name} created",
-        message=f"Dataset {dataset}, {len(schema.features)} features, "
-        f"{len(schema.class_names)} classes",
-        severity="info",
-        model_name=name,
-        payload={"dataset": dataset, "reference_dataset_id": reference.id},
-        actor=actor,
-        commit=False,
-    )
-    session.commit()
+    reference_path = dataset_service.dataset_path(ctx, reference)
+    try:
+        model = MLModel(
+            name=name,
+            display_name=display_name or name,
+            description=description or "",
+            task="classification",
+            dataset=dataset,
+            schema=schema.to_dict(),
+            reference_dataset_id=reference.id,
+        )
+        session.add(model)
+        session.add(policies.default_policy(name, actor))
+        session.flush()
+        events.emit(
+            session,
+            "model.created",
+            f"Model {display_name or name} created",
+            message=f"Dataset {dataset}, {len(schema.features)} features, "
+            f"{len(schema.class_names)} classes",
+            severity="info",
+            model_name=name,
+            payload={"dataset": dataset, "reference_dataset_id": reference.id},
+            actor=actor,
+            commit=False,
+        )
+        session.commit()
+    except BaseException:
+        session.rollback()
+        dataset_service.remove_file(reference_path)  # the snapshot written above
+        raise
 
     initial_job_id: int | None = None
     if train_now:

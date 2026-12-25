@@ -19,7 +19,18 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 
-__all__ = ["DatasetSchema", "FeatureSpec", "SchemaError", "canonical_label"]
+__all__ = [
+    "MAX_FEATURE_MAGNITUDE",
+    "DatasetSchema",
+    "FeatureSpec",
+    "SchemaError",
+    "canonical_label",
+]
+
+#: Largest feature magnitude a model can score. scikit-learn's tree ensembles cast inputs to
+#: float32 and refuse anything beyond its range ("value too large for dtype('float32')"), so
+#: values above this are rejected up front instead of failing deep inside a prediction or a fit.
+MAX_FEATURE_MAGNITUDE = float(np.finfo(np.float32).max)
 
 _INTEGER_TEXT = re.compile(r"-?\d+")
 
