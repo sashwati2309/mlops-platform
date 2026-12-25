@@ -272,11 +272,11 @@ function Invoke-Setup {
         }
     }
     if ($uv) {
-        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-e', 'backend[dev]')
+        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]')
     }
     else {
         Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'pip')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-e', 'backend[dev]')
+        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]')
     }
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('ci') }
     Write-Ok 'Setup complete - next: .\scripts\dev.ps1 dev'
