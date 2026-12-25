@@ -129,7 +129,7 @@ change is still accepted.
 | 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
 | 404 | `not_found` |
 | 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished` |
-| 422 | `validation_error`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
+| 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
 | 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
 | 500 | `internal_error`, `untrusted_model` (a model artifact failed the skops-only integrity check) |
@@ -564,7 +564,7 @@ curl -s $B/monitoring/summary -H "$H"
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/jobs?model=&status=&type=&limit=&offset=` | viewer | Jobs, newest first (`status`/`type` accept comma lists) |
+| GET | `/jobs?model=&status=&type=&limit=&offset=` | viewer | Jobs, newest first (`status`/`type` accept comma lists; unknown values → 422) |
 | POST | `/jobs` | editor | Launch a job → 201 `Job` |
 | GET | `/jobs/{id}` | viewer | Status, progress, result and captured logs |
 | POST | `/jobs/{id}/cancel` | editor | Cancel a queued job; flag a running one |
@@ -576,6 +576,20 @@ curl -s $B/monitoring/summary -H "$H"
 | `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` |
 | `simulate_traffic` | `n` (200), `drift` (0–1), `drift_features?`, `label_fraction` (0.5), `noise?`, `seed?` | `n`, `labeled` |
 | `seed_demo` (admin) | — | seed summary |
+
+`status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo` (one value or a comma list); an
+unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
+empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
+
+`hyperparams` of `train` and `retrain_pipeline` jobs are checked when the job is created, with
+scikit-learn's own parameter validation for the chosen algorithm (default `random_forest`):
+unknown names (`{"foo": 1}`) and bad values (`{"n_estimators": -5}`) answer
+`422 invalid_params` with `details: {algorithm, errors: [{loc, msg}]}` and nothing is queued.
+
+A failed job's `error` and `logs` hold a one-line summary (`Error: ValueError: …`, install paths
+shown as `<python>`); the full traceback is written to the server log only, since every viewer
+can read job logs.
 
 The drift-triggered retrain from §6 trained v4 on 219 labelled production rows — and the
 **promotion gate protected production**: the champion, re-scored on the candidate's own hold-out

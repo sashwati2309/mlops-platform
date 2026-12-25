@@ -3040,10 +3040,10 @@
                   "type": "null"
                 }
               ],
-              "description": "One status or a comma-separated list.",
+              "description": "One status or a comma-separated list of: queued, running, succeeded, failed, cancelled. Unknown values answer 422 `invalid_filter`.",
               "title": "Status"
             },
-            "description": "One status or a comma-separated list."
+            "description": "One status or a comma-separated list of: queued, running, succeeded, failed, cancelled. Unknown values answer 422 `invalid_filter`."
           },
           {
             "name": "type",
@@ -3058,10 +3058,10 @@
                   "type": "null"
                 }
               ],
-              "description": "One type or a comma-separated list.",
+              "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo. Unknown values answer 422 `invalid_filter`.",
               "title": "Type"
             },
-            "description": "One type or a comma-separated list."
+            "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo. Unknown values answer 422 `invalid_filter`."
           },
           {
             "name": "limit",
@@ -3109,11 +3109,11 @@
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "Validation error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }

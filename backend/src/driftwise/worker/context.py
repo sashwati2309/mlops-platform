@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import logging
+import re
+import sys
+import sysconfig
 import threading
-import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -18,6 +21,23 @@ if TYPE_CHECKING:
     from driftwise.services.context import AppContext
 
 LOG_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
+#: Not under ``driftwise`` (whose records job logs capture): full tracebacks go to the server log.
+_server_logger = logging.getLogger("driftwise_worker.errors")
+
+
+def _install_prefixes() -> list[str]:
+    paths = {sysconfig.get_paths().get(k) for k in ("purelib", "platlib", "stdlib", "platstdlib")}
+    paths |= {sys.prefix, sys.base_prefix, sys.exec_prefix}
+    return sorted((p for p in paths if p and len(p) > 1), key=len, reverse=True)
+
+
+_PREFIXES = _install_prefixes()
+_PREFIX_RE = re.compile("|".join(re.escape(p) for p in _PREFIXES)) if _PREFIXES else None
+
+
+def sanitize(text: str) -> str:
+    """Replace absolute Python install paths (site-packages, the interpreter) with ``<python>``."""
+    return _PREFIX_RE.sub("<python>", text) if _PREFIX_RE is not None else text
 
 
 class JobCancelled(Exception):  # noqa: N818 - reads naturally at raise sites
@@ -50,10 +70,15 @@ class JobLogHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         if record.thread != self._thread_id:
             return
+        # Job logs are visible to every viewer: keep the message, drop any traceback (it names
+        # absolute install paths and internals). Server logs still get the full record, since
+        # only this copy is stripped.
+        visible = copy.copy(record)
+        visible.exc_info = visible.exc_text = visible.stack_info = None
         try:
-            line = self.format(record)
+            line = sanitize(self.format(visible))
         except Exception:  # pragma: no cover - formatting must never break a job
-            line = record.getMessage()
+            line = sanitize(record.getMessage())
         with self._lock:
             self._buffer.append(line + "\n")
 
@@ -116,6 +141,13 @@ class JobContext:
                 raise JobCancelled(f"Job {self.job_id} was cancelled")
 
     def log_exception(self, exc: BaseException) -> None:
-        text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        """Record a failure: a one-line, path-free summary in the job log, and the full traceback
+        in the server log only (``driftwise.worker`` logger, outside the job log)."""
+        _server_logger.error(
+            "Job %s (%s) failed",
+            self.job_id,
+            self.type,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
         if self._log_handler is not None:
-            self._log_handler.write(text)
+            self._log_handler.write(f"Error: {sanitize(f'{type(exc).__name__}: {exc}')}")

@@ -23,7 +23,7 @@ from driftwise.errors import DriftwiseError
 from driftwise.services import events
 from driftwise.services import jobs as job_service
 from driftwise.worker import scheduler
-from driftwise.worker.context import JobCancelled, JobContext, JobLogHandler
+from driftwise.worker.context import JobCancelled, JobContext, JobLogHandler, sanitize
 from driftwise.worker.handlers import HANDLERS
 
 if TYPE_CHECKING:
@@ -190,13 +190,13 @@ class Worker:
             context.logger.warning("Job %s cancelled", job.id)
         except Exception as exc:
             status = "failed"
-            error = (
+            error = sanitize(
                 f"{type(exc).__name__}: {exc}"
                 if not isinstance(exc, DriftwiseError)
                 else (exc.message)
             )
             context.logger.error("Job %s failed: %s", job.id, error)
-            context.log_exception(exc)
+            context.log_exception(exc)  # traceback: server log only
         finally:
             driftwise_logger.removeHandler(log_handler)
             driftwise_logger.setLevel(previous_level)
