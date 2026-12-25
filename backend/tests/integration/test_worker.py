@@ -12,7 +12,7 @@ import pytest
 from driftwise.db.base import utcnow
 from driftwise.db.models import Event, Job, WorkerHeartbeat
 from driftwise.services import jobs, policies
-from driftwise.worker import scheduler
+from driftwise.worker import runner, scheduler
 from driftwise.worker.context import JobCancelled, JobContext
 from driftwise.worker.handlers import HANDLERS
 from driftwise.worker.runner import Worker, WorkerThread
@@ -162,6 +162,69 @@ def test_worker_thread_runs_jobs_and_heartbeats(
         thread.stop()
     session.expire_all()
     assert session.get(WorkerHeartbeat, "w-thread") is None  # deregistered on stop
+
+
+def test_heartbeat_stays_fresh_during_a_long_job(
+    ctx: Any, session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A busy worker must not look dead (health check) or lose its job (orphan recovery)."""
+    monkeypatch.setattr(runner, "HEARTBEAT_SECONDS", 0.05, raising=False)
+
+    def long_job(job_ctx: JobContext) -> dict[str, Any]:
+        with ctx.db.session() as s:
+            first = s.get(WorkerHeartbeat, "w-test").last_seen_at
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            with ctx.db.session() as s:
+                beat = s.get(WorkerHeartbeat, "w-test")
+            if beat.last_seen_at > first:
+                return {"refreshed": True, "current_job_id": beat.current_job_id}
+            time.sleep(0.02)
+        return {"refreshed": False}
+
+    monkeypatch.setitem(HANDLERS, "train", long_job)
+    job = jobs.enqueue(session, "train", model_name="m")
+    make_worker(ctx).run_once()
+    session.expire_all()
+    assert jobs.get_job(session, job.id).result == {"refreshed": True, "current_job_id": job.id}
+
+
+def test_job_of_a_killed_worker_is_recovered_while_running(
+    ctx: Any, session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker killed seconds ago still has a recent heartbeat when its replacement starts.
+
+    Its job must be failed once that heartbeat expires; until then it blocks the scheduler.
+    """
+    monkeypatch.setattr(runner, "RECOVER_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(runner, "ORPHAN_AFTER", timedelta(seconds=1), raising=False)
+    monkeypatch.setitem(HANDLERS, "train", lambda _ctx: {"ok": True})
+    thread = WorkerThread(ctx, worker_id="w-new", run_scheduler=False, log_flush_interval=0.05)
+    thread.start()
+    try:
+
+        def wait_for(job_id: int, status: str) -> str:
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                session.expire_all()
+                if jobs.get_job(session, job_id).status == status:
+                    break
+                time.sleep(0.05)
+            return jobs.get_job(session, job_id).status
+
+        first = jobs.enqueue(session, "train", model_name="m")
+        assert wait_for(first.id, "succeeded") == "succeeded"  # past its start-up recovery
+        now = utcnow()
+        orphan = Job(
+            type="drift_check", model_name="m", status="running", worker_id="killed", started_at=now
+        )
+        session.add_all([WorkerHeartbeat(worker_id="killed", last_seen_at=now), orphan])
+        session.commit()
+        assert jobs.find_active(session, "m", scheduler.BLOCKING_TYPES) is not None
+        assert wait_for(orphan.id, "failed") == "failed"
+        assert jobs.find_active(session, "m", scheduler.BLOCKING_TYPES) is None
+    finally:
+        thread.stop()
 
 
 def test_in_process_worker_via_app_lifespan(
