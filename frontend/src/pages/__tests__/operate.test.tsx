@@ -78,6 +78,8 @@ describe("Monitoring", () => {
     const table = await screen.findByRole("table", { name: /Monitoring summary/ });
     expect(await within(table).findByText("Wine Cultivar Classifier")).toBeInTheDocument();
     expect(within(table).getByText("Warning")).toBeInTheDocument();
+    // The schedule comes from the policies (every story model checks every 6 hours).
+    expect(await screen.findByText("Scheduled checks every 6h")).toBeInTheDocument();
   });
 
   it("renders a drift report with per-feature cards and prediction drift", async () => {

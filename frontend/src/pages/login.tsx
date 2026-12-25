@@ -83,7 +83,7 @@ function BrandPanel() {
         </div>
         <div className="flex items-center gap-6 text-xs text-white/50">
           <span>MLflow registry · FastAPI · React</span>
-          <span className="ml-auto">Self-hosted · open source</span>
+          <span className="ml-auto">Self-hosted</span>
         </div>
       </div>
     </div>

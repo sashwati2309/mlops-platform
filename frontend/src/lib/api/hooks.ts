@@ -8,6 +8,7 @@
 import {
   keepPreviousData,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -259,6 +260,24 @@ export function usePolicy(name: string | undefined) {
     queryFn: () => api.getPolicy(name!),
     enabled: !!name,
     staleTime: MINUTE,
+  });
+}
+
+/**
+ * Policies of several models (fleet views derive the drift-check schedule and autopilot state
+ * from them). `data` is undefined until every policy has loaded.
+ */
+export function usePolicies(names: string[]) {
+  return useQueries({
+    queries: names.map((name) => ({
+      queryKey: qk.policy(name),
+      queryFn: () => api.getPolicy(name),
+      staleTime: MINUTE,
+    })),
+    combine: (results) => ({
+      data: results.every((r) => r.isSuccess) ? results.map((r) => r.data!) : undefined,
+      isError: results.some((r) => r.isError),
+    }),
   });
 }
 

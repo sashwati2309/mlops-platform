@@ -55,6 +55,7 @@ describe("Model detail", () => {
     const { user } = renderApp("/models/breast-cancer-screening", { as: "editor" });
     expect(await findHeading("Breast Cancer Screening")).toBeInTheDocument();
     expect(await screen.findByText("Challenger v4 is waiting for review")).toBeInTheDocument();
+    expect(screen.getByText("drift checks every 6h")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Review & promote/ }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Promote v4 to champion/)).toBeInTheDocument();

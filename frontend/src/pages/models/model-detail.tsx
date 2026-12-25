@@ -31,6 +31,7 @@ import { toastError } from "@/lib/notify";
 import { useModel, useRunDriftCheck, useVersions } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { MODEL_TABS } from "@/lib/constants";
+import { formatInterval } from "@/lib/domain";
 import { MonitoringTab } from "./tabs/monitoring-tab";
 import { OverviewTab } from "./tabs/overview-tab";
 import { PolicyTab } from "./tabs/policy-tab";
@@ -106,6 +107,12 @@ export default function ModelDetailPage() {
                 <span aria-hidden>·</span>
                 <span>
                   {m.n_features} features → {m.class_names.length} classes
+                </span>
+                <span aria-hidden>·</span>
+                <span>
+                  {m.policy.enabled
+                    ? `drift checks every ${formatInterval(m.policy.drift_check_interval_minutes)}`
+                    : "scheduled drift checks paused"}
                 </span>
                 {m.champion && (
                   <StatusBadge status="champion" label={`Champion v${m.champion.version}`} />
