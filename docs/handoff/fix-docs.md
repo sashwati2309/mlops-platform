@@ -188,3 +188,18 @@ compose-smoke).
 **Docs updated:** `docs/README.md`, `README.md`, `docs/setup-guide.md`.
 **Next / caveats:** if `fix-platform` renames `docs/adr/0005-postgres-and-minio.md` (rather than
 only retitling it), update the links in `docs/README.md` and `docs/architecture.md`.
+
+### FD-08 — User guide reflects the hardened behaviour  (2026-12-25)
+**What:** `docs/user-guide.md` now tells users what they will meet after hardening: sign-in pauses
+after five wrong passwords for an email within five minutes, a password change signs the user
+out everywhere, and uploads must be CSV text (`.csv`/`.txt`/no extension, ≤ 1,000,000 rows,
+≤ 500 columns, 50 MB default via `DRIFTWISE_MAX_UPLOAD_MB`).
+**Why:** These are user-visible changes from P6-01 that the guide did not mention.
+**Tests / dry run:** values checked in `config.py` (`login_max_attempts` 5,
+`login_window_seconds` 300, `max_upload_mb` 50) and `services/datasets.py`
+(`ALLOWED_EXTENSIONS`, `MAX_ROWS`, `MAX_COLUMNS`); link check → 0 broken.
+**Docs updated:** `docs/user-guide.md`.
+**Next / caveats:** Settings → System links to Prometheus metrics; once `fix-platform` stops
+proxying `/metrics` on the web port that link only works where the API port is reachable —
+`fix-web` / `fix-platform` should decide whether to keep it (then adjust this guide's Settings
+table).

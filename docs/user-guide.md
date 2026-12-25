@@ -137,7 +137,9 @@ More terms in the [glossary](glossary.md); the maths behind them in [ML core](ml
 
 Sign in with your email and password. In demo mode the page offers the demo accounts. Sessions
 last 12 hours by default; when a session expires you are returned to the sign-in page with a
-notice and, after signing in, to the page you were on.
+notice and, after signing in, to the page you were on. After five wrong passwords for the same
+email within five minutes, sign-in pauses for that email and address (the message says when to
+try again). Changing a password signs that user out of every existing session.
 
 | Role | Can |
 |---|---|
@@ -533,8 +535,9 @@ training loss per stage), parameters, tags and the artifact list (model, `confus
 **Upload** (editor): drag a CSV onto the dialog or browse. The console previews the header and,
 when you choose a model, checks the columns against that model's schema **before** uploading
 (missing and extra columns are listed). The server validates again — a mismatch returns
-`422` with the offending columns — and stores the file under the data directory. The size limit
-is 50 MB by default.
+`422` with the offending columns — and stores the file under the data directory. Files must be
+CSV text (`.csv`, `.txt` or no extension) with at most 1,000,000 rows and 500 columns; the size
+limit is 50 MB by default (`DRIFTWISE_MAX_UPLOAD_MB`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/dataset-detail-dark.png">
