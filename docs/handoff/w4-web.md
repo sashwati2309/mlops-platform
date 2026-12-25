@@ -169,3 +169,45 @@ coordinator-approved API additions in `W4_CONTRACT.md`, which `w4-backend` imple
 
 **Docs** — `docs/frontend.md` (data-visualisation rules: time scales, missing ≠ zero, margins),
 `frontend/README.md` (e2e table).
+
+---
+
+## 5 · R-20 / R-22 / R-24 (UI) / contract §4–6, §8 — datasets and references
+
+**What**
+- R-20: **Create model** now offers CSV uploads (`dataset:<id>`, grouped under "Your uploads")
+  with a **Target column** picker (default `target`, else the last column, as the API does).
+  If the response has `ignored_columns` (contract §5) a 12-second warning toast names them; the
+  dataset page shows a note when `Dataset.ignored_columns` is present.
+- R-22: the model header shows "reference <link to the current reference dataset>" (name from
+  `useDatasets(model)`, origin dataset on hover) instead of the origin dataset; the dataset page
+  decides "is the reference" from the model's `reference_dataset_id` (falls back to `kind`).
+- R-24: admin **Delete** on the dataset page (capability `delete_datasets`, PermissionGate for
+  others) → confirm dialog (warns when it's a reference) → `DELETE /datasets/{id}` → back to the
+  list; `409 dataset_in_use` is a mapped toast.
+- Contract §4: `max_upload_mb` was already honoured by the upload dialog (fix-web); the type note
+  is updated and the mock now sends it. §6: `reference.changed` and `dataset.deleted` event types
+  with icons.
+- Mocks: `defFromUpload()` learns a dataset definition from an upload (numeric columns → features,
+  per-class means/SDs; non-numeric → ignored; ≥ 2 classes), `createModel()` uses the upload as the
+  model's reference; `POST /models` accepts `dataset:<id>` + `target` (404 unknown id,
+  `422 invalid_dataset` unknown builtin) and returns `ignored_columns`; `DELETE /datasets/{id}`
+  (admin, `409 dataset_in_use`, `dataset.deleted` event); reference switches emit
+  `reference.changed` and no longer rewrite the dataset's `kind` (the API doesn't);
+  `ModelDetail.reference_dataset_id` is returned.
+
+**Tests / dry run**
+- Handler contract tests: reference switch + event + id; model from an uploaded CSV
+  (`ignored_columns: ["color"]`, 2 features, classes, reference id, dataset detail echoes the
+  ignored columns, 404 / `invalid_dataset`); delete (409 for a reference, 403 for editors, 204 +
+  404 after, `dataset.deleted` event); `max_upload_mb` in system info.
+- Page tests: create from upload (target default, warning toast, features, header link); admin
+  delete (navigates back), 409 explained, editor sees the gated button, ignored-columns note,
+  "Drift reference for …" after switching; reference link on the model header.
+- e2e `datasets.spec.ts`: upload → create model from it → "1 column ignored" + reference link;
+  admin deletes an upload, deleting `iris-reference` fails with the mapped toast.
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 25 files,
+  **237 passed** (statements 89.59 %, branches 80.94 %, functions 85.07 %, lines 91.13 %) ·
+  `build` / `build:demo` OK · Playwright **86 passed, 0 failed** (50 skipped).
+
+**Docs** — `docs/frontend.md` (Datasets and references), `frontend/README.md` (e2e table).

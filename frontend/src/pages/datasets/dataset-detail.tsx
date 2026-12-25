@@ -1,6 +1,6 @@
-import { Anchor, BarChart3, Database } from "lucide-react";
+import { Anchor, BarChart3, Database, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { SERIES } from "@/components/charts/chart-kit";
 import { formatActor } from "@/components/common/event-item";
@@ -25,7 +25,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buttonVariants } from "@/components/ui/button";
 import { toastError } from "@/lib/notify";
-import { useDataset, useModel, useSetReference } from "@/lib/api/hooks";
+import { useDataset, useDeleteDataset, useModel, useSetReference } from "@/lib/api/hooks";
 import type { FeatureProfile } from "@/lib/api/types";
 import { formatNumber, formatPercent } from "@/lib/format";
 
@@ -55,7 +55,10 @@ export default function DatasetDetailPage() {
   const ds = useDataset(Number(id) || undefined);
   const model = useModel(ds.data?.model_name ?? undefined);
   const setRef = useSetReference();
+  const remove = useDeleteDataset();
+  const navigate = useNavigate();
   const [confirm, setConfirm] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (ds.isError) return <ErrorState error={ds.error} onRetry={() => ds.refetch()} />;
   if (ds.isPending) return <Skeleton className="h-[480px] rounded-xl" />;
@@ -63,7 +66,13 @@ export default function DatasetDetailPage() {
   const profile = d.profile;
   const target = profile.target;
   const targetTotal = target ? Object.values(target).reduce((a, b) => a + b, 0) : 0;
-  const isReference = d.kind === "reference";
+  // The model says which dataset is its reference; `kind` only records how it was created (an
+  // upload switched in as the reference keeps kind "upload"). Older APIs: fall back to `kind`.
+  const isReference =
+    model.data?.reference_dataset_id != null
+      ? model.data.reference_dataset_id === d.id
+      : d.kind === "reference";
+  const ignored = d.ignored_columns ?? [];
 
   return (
     <>
@@ -85,19 +94,43 @@ export default function DatasetDetailPage() {
           </span>
         }
         actions={
-          d.model_name && !isReference ? (
-            <PermissionGate capability="upload">
-              <Button variant="primary" size="sm" onClick={() => setConfirm(true)}>
-                <Anchor /> Set as reference
+          <>
+            {d.model_name && !isReference ? (
+              <PermissionGate capability="upload">
+                <Button variant="primary" size="sm" onClick={() => setConfirm(true)}>
+                  <Anchor /> Set as reference
+                </Button>
+              </PermissionGate>
+            ) : isReference && model.data ? (
+              <Badge variant="brand" className="h-7 px-3">
+                <Anchor /> Drift reference for {model.data.display_name}
+              </Badge>
+            ) : null}
+            <PermissionGate capability="delete_datasets">
+              <Button variant="danger-ghost" size="sm" onClick={() => setConfirmDelete(true)}>
+                <Trash2 /> Delete
               </Button>
             </PermissionGate>
-          ) : isReference && model.data ? (
-            <Badge variant="brand" className="h-7 px-3">
-              <Anchor /> Drift reference for {model.data.display_name}
-            </Badge>
-          ) : undefined
+          </>
         }
       />
+
+      {ignored.length > 0 && (
+        <div
+          role="note"
+          className="mb-4 flex gap-3 rounded-lg border border-warning/30 bg-warning-soft/50 px-4 py-3 text-[13px]"
+        >
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          <p>
+            <span className="font-medium">
+              {ignored.length === 1 ? "1 column is" : `${ignored.length} columns are`} ignored for
+              training:
+            </span>{" "}
+            <span className="font-mono text-xs">{ignored.join(", ")}</span>. Driftwise trains on
+            numeric features only; non-numeric or unused columns are dropped.
+          </p>
+        </div>
+      )}
 
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
@@ -233,6 +266,39 @@ export default function DatasetDetailPage() {
           </div>
         )}
       </Card>
+
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {d.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The file and its profile are removed for good. Models trained on it keep their
+              versions.{" "}
+              {isReference && model.data
+                ? `It is the drift reference of ${model.data.display_name}, so the server will refuse until another reference is set.`
+                : "A dataset that is still a model's drift reference can't be deleted."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogBody />
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className={buttonVariants({ variant: "danger", size: "sm" })}
+              onClick={async () => {
+                try {
+                  await remove.mutateAsync(d.id);
+                  toast.success(`Deleted ${d.name}`);
+                  navigate("/datasets");
+                } catch (err) {
+                  toastError(err, { title: "Couldn't delete the dataset" });
+                }
+              }}
+            >
+              Delete dataset
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent>

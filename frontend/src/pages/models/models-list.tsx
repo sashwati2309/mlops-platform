@@ -31,14 +31,16 @@ import { Segmented } from "@/components/ui/segmented";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/lib/api/errors";
-import { useCreateModel, useModels, usePerformance } from "@/lib/api/hooks";
+import { useCreateModel, useDatasets, useModels, usePerformance } from "@/lib/api/hooks";
 import type { DriftStatus, ModelSummary } from "@/lib/api/types";
 import { STORAGE_KEYS } from "@/lib/constants";
 import { ALGORITHMS, BUILTIN_DATASETS, slugify } from "@/lib/domain";
@@ -56,7 +58,9 @@ const createSchema = z.object({
     ),
   display_name: z.string().trim().min(1, "Display name is required").max(80),
   description: z.string().max(500).optional(),
-  dataset: z.enum(["iris", "breast_cancer", "wine"]),
+  /** A builtin dataset key or an upload as `dataset:<id>`. */
+  dataset: z.string().min(1, "Pick a dataset"),
+  target: z.string().optional(),
   algorithm: z.enum(["random_forest", "gradient_boosting", "logistic_regression"]),
   train_now: z.boolean(),
 });
@@ -97,16 +101,27 @@ function CreateModelForm({ onDone }: { onDone: () => void }) {
   const { errors } = form.formState;
 
   const onSubmit = form.handleSubmit(async (values) => {
+    const fromUpload = values.dataset.startsWith("dataset:");
     try {
       const model = await create.mutateAsync({
         ...values,
         description: values.description || undefined,
+        target: fromUpload ? values.target || undefined : undefined,
       });
       toast.success(`Model ${model.display_name} created`, {
         description: model.initial_job_id
           ? `Training job #${model.initial_job_id} queued.`
           : "Train a first version to start serving.",
       });
+      const ignored = model.ignored_columns ?? [];
+      if (ignored.length)
+        toast.warning(
+          `${ignored.length === 1 ? "1 column" : `${ignored.length} columns`} ignored`,
+          {
+            description: `${ignored.join(", ")} — Driftwise trains on numeric features only, so non-numeric or unused columns were dropped.`,
+            duration: 12_000,
+          },
+        );
       onDone();
       navigate(`/models/${model.name}`);
     } catch (err) {
@@ -115,14 +130,22 @@ function CreateModelForm({ onDone }: { onDone: () => void }) {
   });
 
   const dataset = useWatch({ control: form.control, name: "dataset" });
+  const datasets = useDatasets();
+  const uploads = (datasets.data ?? []).filter((d) => d.kind !== "reference");
+  const upload = dataset.startsWith("dataset:")
+    ? uploads.find((d) => `dataset:${d.id}` === dataset)
+    : undefined;
+  const datasetHint = upload
+    ? `${upload.n_rows.toLocaleString("en-US")} rows · ${upload.n_cols} columns · numeric columns become features`
+    : BUILTIN_DATASETS.find((d) => d.value === dataset)?.detail;
 
   return (
     <form onSubmit={onSubmit} noValidate>
       <DialogHeader>
         <DialogTitle>Create model</DialogTitle>
         <DialogDescription>
-          Register a model on a builtin dataset. Driftwise trains, evaluates and promotes the first
-          version.
+          Register a model on a builtin dataset or one of your CSV uploads. Driftwise trains,
+          evaluates and promotes the first version.
         </DialogDescription>
       </DialogHeader>
       <DialogBody className="space-y-4">
@@ -164,25 +187,49 @@ function CreateModelForm({ onDone }: { onDone: () => void }) {
           />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Dataset"
-            htmlFor="dataset"
-            hint={BUILTIN_DATASETS.find((d) => d.value === dataset)?.detail}
-          >
+          <Field label="Dataset" htmlFor="dataset" hint={datasetHint}>
             <Controller
               control={form.control}
               name="dataset"
               render={({ field }) => (
-                <Select value={field.value} onValueChange={field.onChange}>
+                <Select
+                  value={field.value}
+                  onValueChange={(v) => {
+                    field.onChange(v);
+                    // Default target, like the API: `target` if present, else the last column.
+                    const ds = uploads.find((d) => `dataset:${d.id}` === v);
+                    form.setValue(
+                      "target",
+                      ds
+                        ? ds.columns.includes("target")
+                          ? "target"
+                          : ds.columns.at(-1)
+                        : undefined,
+                    );
+                  }}
+                >
                   <SelectTrigger id="dataset">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {BUILTIN_DATASETS.map((d) => (
-                      <SelectItem key={d.value} value={d.value}>
-                        {d.label}
-                      </SelectItem>
-                    ))}
+                    <SelectGroup>
+                      <SelectLabel>Built-in</SelectLabel>
+                      {BUILTIN_DATASETS.map((d) => (
+                        <SelectItem key={d.value} value={d.value}>
+                          {d.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                    {uploads.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>Your uploads</SelectLabel>
+                        {uploads.map((d) => (
+                          <SelectItem key={d.id} value={`dataset:${d.id}`}>
+                            {d.name}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    )}
                   </SelectContent>
                 </Select>
               )}
@@ -209,6 +256,32 @@ function CreateModelForm({ onDone }: { onDone: () => void }) {
             />
           </Field>
         </div>
+        {upload && (
+          <Field
+            label="Target column"
+            htmlFor="target"
+            hint="The label to predict. Other numeric columns become features."
+          >
+            <Controller
+              control={form.control}
+              name="target"
+              render={({ field }) => (
+                <Select value={field.value ?? ""} onValueChange={field.onChange}>
+                  <SelectTrigger id="target">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {upload.columns.map((c) => (
+                      <SelectItem key={c} value={c}>
+                        {c}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            />
+          </Field>
+        )}
         <Field label="Description" htmlFor="description" optional>
           <Textarea
             id="description"

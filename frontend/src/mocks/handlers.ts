@@ -207,6 +207,7 @@ export const handlers = [
         demo_mode: true,
         mlflow_ui_url: "http://localhost:5000",
         object_store_console_url: "http://localhost:9001/rustfs/console/",
+        max_upload_mb: UPLOAD_LIMITS.maxMb,
       }),
     ),
   ),
@@ -461,11 +462,24 @@ export const handlers = [
       }
       if (db.model(body.name))
         return error(409, "conflict", `A model named '${body.name}' already exists.`);
-      if (!["iris", "wine", "breast_cancer"].includes(body.dataset))
-        return error(422, "validation_error", `Unknown dataset '${body.dataset}'.`, {
-          field: "dataset",
+      let upload: Parameters<MockDb["createModel"]>[2];
+      let ignored: string[] | undefined;
+      const uploadId = /^dataset:(\d+)$/.exec(body.dataset ?? "")?.[1];
+      if (uploadId) {
+        const ds = db.datasets.find((d) => d.id === Number(uploadId));
+        if (!ds) return notFound(`Dataset #${uploadId}`);
+        const learnt = db.defFromUpload(ds, body.target);
+        if ("error" in learnt)
+          return error(422, "validation_error", learnt.error, { field: "dataset" });
+        upload = { dataset: ds, def: learnt.def };
+        ignored = learnt.ignored;
+        ds.ignored_columns = ignored;
+      } else if (!["iris", "wine", "breast_cancer"].includes(body.dataset)) {
+        return error(422, "invalid_dataset", `Unknown dataset '${body.dataset}'.`, {
+          allowed: ["iris", "wine", "breast_cancer", "dataset:<id>"],
         });
-      const m = db.createModel(body, user.email);
+      }
+      const m = db.createModel(body, user.email, upload);
       let initialJob: number | null = null;
       if (body.train_now !== false) {
         initialJob = db.enqueue({
@@ -477,7 +491,11 @@ export const handlers = [
         }).id;
       }
       return HttpResponse.json<T.ModelDetail>(
-        { ...db.detail(m), initial_job_id: initialJob },
+        {
+          ...db.detail(m),
+          initial_job_id: initialJob,
+          ...(ignored !== undefined && { ignored_columns: ignored }),
+        },
         { status: 201 },
       );
     }),
@@ -939,6 +957,33 @@ export const handlers = [
       });
     }),
   ),
+  http.delete(
+    `${API}/datasets/:id`,
+    route<{ id: string }>("admin", ({ db, params, user }) => {
+      const idx = db.datasets.findIndex((d) => d.id === Number(params.id));
+      if (idx < 0) return notFound(`Dataset #${params.id}`);
+      const ds = db.datasets[idx]!;
+      const users = db.models.filter((m) => m.referenceDatasetId === ds.id).map((m) => m.name);
+      if (users.length)
+        return error(
+          409,
+          "dataset_in_use",
+          `Dataset '${ds.name}' is the reference dataset of ${users.join(", ")}; set another reference first.`,
+          { models: users },
+        );
+      db.datasets.splice(idx, 1);
+      db.addEvent({
+        type: "dataset.deleted",
+        severity: "info",
+        model_name: ds.model_name,
+        title: "Dataset deleted",
+        message: `${ds.name} (${ds.n_rows.toLocaleString("en-US")} rows) was deleted.`,
+        payload: { dataset_id: ds.id },
+        actor: user.email,
+      });
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
   http.post(
     `${API}/models/:name/reference`,
     route<{ name: string }, { dataset_id: number }>("editor", ({ db, params, body, user }) => {
@@ -955,10 +1000,9 @@ export const handlers = [
           { missing },
         );
       m.referenceDatasetId = ds.id;
-      ds.model_name = m.name;
-      ds.kind = "reference";
+      ds.model_name ??= m.name;
       db.addEvent({
-        type: "policy.updated",
+        type: "reference.changed",
         severity: "info",
         model_name: m.name,
         title: "Reference dataset changed",
@@ -1055,5 +1099,6 @@ function publicDataset(ds: MockDb["datasets"][number]): T.Dataset {
     columns: ds.columns,
     created_by: ds.created_by,
     created_at: ds.created_at,
+    ...(ds.ignored_columns && { ignored_columns: ds.ignored_columns }),
   };
 }

@@ -39,6 +39,43 @@ describe("Models list", () => {
     );
   });
 
+  it("creates a model from an uploaded CSV and warns about ignored columns", async () => {
+    const db = getDb();
+    const rows = Array.from({ length: 12 }, (_, i) =>
+      [i, i % 2 ? 9 + i / 10 : 1 + i / 10, i % 3 ? "red" : "blue", i % 2 ? "big" : "small"].join(
+        ",",
+      ),
+    );
+    const ds = db.uploadDataset({
+      name: "things",
+      model_name: null,
+      kind: "upload",
+      csv: ["size,weight,color,label", ...rows].join("\n"),
+      createdBy: "t",
+    });
+    const { user } = renderApp("/models?create=1", { as: "editor" });
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Display name"), "Things");
+    await user.click(within(dialog).getByRole("combobox", { name: "Dataset" }));
+    await user.click(await screen.findByRole("option", { name: "things" }));
+    // Target defaults to the last column, like the API.
+    expect(within(dialog).getByRole("combobox", { name: "Target column" })).toHaveTextContent(
+      "label",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Create model" }));
+    expect(await findHeading("Things")).toBeInTheDocument();
+    expect(await screen.findByText("1 column ignored")).toBeInTheDocument();
+    expect(
+      screen.getByText(/color — Driftwise trains on numeric features only/),
+    ).toBeInTheDocument();
+    expect(db.model("things")!.def.features.map((f) => f.name)).toEqual(["size", "weight"]);
+    // The header links to the current reference dataset.
+    expect(screen.getByRole("link", { name: "things" })).toHaveAttribute(
+      "href",
+      `/datasets/${ds.id}`,
+    );
+  });
+
   it("validates the model name", async () => {
     const { user } = renderApp("/models?create=1");
     const dialog = await screen.findByRole("dialog");
@@ -56,6 +93,9 @@ describe("Model detail", () => {
     expect(await findHeading("Breast Cancer Screening")).toBeInTheDocument();
     expect(await screen.findByText("Challenger v4 is waiting for review")).toBeInTheDocument();
     expect(screen.getByText("drift checks every 6h")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("link", { name: "breast_cancer-reference" }),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Review & promote/ }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Promote v4 to champion/)).toBeInTheDocument();
