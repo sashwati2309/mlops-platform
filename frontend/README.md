@@ -101,7 +101,7 @@ The suite in `e2e/` drives the real console in a real browser against mock mode:
 
 | Spec                 | Covers                                                                                                                                                           |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth.spec.ts`       | sign in, wrong password, validation, demo tiles, `?next=` redirect, sign out                                                                                     |
+| `auth.spec.ts`       | sign in, wrong password, validation, demo tiles, `?next=` redirect, sign out, `Retry-After` lockout countdown, revoked-session notice                            |
 | `navigation.spec.ts` | every sidebar link, ⌘K palette, breadcrumbs, 404, theme persistence, collapsed sidebar, phone drawer, no horizontal overflow on phones                           |
 | `models.spec.ts`     | overview KPIs, models list → detail → tabs, promote with reason (toast, badge, audit trail), rejected-override needs a reason, rollback, compare, version detail |
 | `jobs.spec.ts`       | launch a training job and follow its live log to success, status filter, deep-linked launch dialog                                                               |
@@ -114,7 +114,9 @@ The suite in `e2e/` drives the real console in a real browser against mock mode:
 
 Tests tagged `@mobile` also run on the `mobile` project (Pixel 7). The mock API runs jobs in
 wall-clock time; a test can speed them up with `startSignedIn(page, role, theme, { jobSpeed: 4 })`,
-which sets `localStorage["driftwise.mock.jobSpeed"]` (mock mode only).
+which sets `localStorage["driftwise.mock.jobSpeed"]` (mock mode only). To exercise error handling,
+`localStorage["driftwise.mock.fail"]` forces an API error code for matching requests and a token
+ending in `.revoked` gets `401 token_revoked` (see `src/mocks/errors.ts`).
 
 `real-stack.spec.ts` is an opt-in smoke test against a **real** backend (no mocks): it signs in,
 browses a model, opens a drift report, predicts, and visits every route checking that nothing

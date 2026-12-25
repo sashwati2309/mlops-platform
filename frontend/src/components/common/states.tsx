@@ -1,6 +1,7 @@
 import { AlertTriangle, RefreshCw, ShieldAlert, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ApiError, errorMessage } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/client";
+import { describeError } from "@/lib/api/errors";
 import { cn } from "@/lib/utils";
 
 /** Inline error panel for a failed query, with retry. */
@@ -18,6 +19,7 @@ export function ErrorState({
   compact?: boolean;
 }) {
   const api = error instanceof ApiError ? error : null;
+  const described = describeError(error);
   const Icon = api?.isNetwork ? WifiOff : api?.isForbidden ? ShieldAlert : AlertTriangle;
   const heading =
     title ??
@@ -27,7 +29,7 @@ export function ErrorState({
         ? "You don't have access to this"
         : api?.isNetwork
           ? "Can't reach the API"
-          : "Something went wrong");
+          : described.title);
   return (
     <div
       role="alert"
@@ -42,7 +44,7 @@ export function ErrorState({
       </div>
       <div className="max-w-md space-y-1">
         <p className="text-sm font-semibold">{heading}</p>
-        <p className="text-[13px] text-muted-foreground">{errorMessage(error)}</p>
+        <p className="text-[13px] text-muted-foreground">{described.message}</p>
         {api && api.code && !api.isNetwork && (
           <p className="font-mono text-[11px] text-muted-foreground">
             {api.status} · {api.code}

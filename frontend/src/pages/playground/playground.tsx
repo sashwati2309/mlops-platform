@@ -24,7 +24,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import {
   useDataset,
   useDatasets,
@@ -126,7 +126,7 @@ function FeedbackControls({ model, result }: { model: ModelDetail; result: Predi
         description: `Ground truth "${label}" will count toward live accuracy and the next retrain.`,
       });
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Couldn't record feedback" });
     }
   };
   if (state === "done")
@@ -205,7 +205,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
     try {
       setResult(await predict.mutateAsync({ instances: [v], return_probabilities: true }));
     } catch (err) {
-      toast.error(errorMessage(err));
+      toastError(err, { title: "Prediction failed" });
     }
   };
 

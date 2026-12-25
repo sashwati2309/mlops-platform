@@ -74,9 +74,30 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
 * **Polling**: `useJobs` polls every 2 s while any job is queued/running (30 s otherwise); `useJob`
   polls every 1.5 s until the job finishes; system health every 30 s; overview every 60 s.
 * **Errors**: 4xx are not retried; network/5xx retry twice. A global `MutationCache.onError` toasts
-  the API message for mutations without their own handler.
+  mutations without their own handler; see [Error messages](#error-messages) for the wording.
 * **Placeholder data**: paginated tables keep the previous page visible (`keepPreviousData`) and dim
   it while the next page loads.
+
+### Error messages
+
+The API answers every failure with `{ error: { code, message, details } }`. `lib/api/errors.ts`
+maps each known `code` to a short **title** and a friendly **message** (`describeError()`,
+`errorMessage()`); unknown codes fall back to the HTTP status. Where the server's wording carries
+the useful detail (a schema mismatch lists the columns, a 403 names the required role) it is kept;
+developer-facing messages are replaced, for example:
+
+| Code | Shown as |
+|---|---|
+| `rate_limited` (429) | "Too many attempts" — "Try again in 4 min 59 s" (from `Retry-After`); the login page counts down |
+| `payload_too_large` (413), `file_too_large` | "Too large to send" / "File too large", with the server's MB limit |
+| `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `empty_file` | Upload problems, with what to do (export as CSV, split the file) |
+| `token_revoked`, `token_expired`, `invalid_token` | No toast; the sign-in page explains (password changed / session expired) |
+| `untrusted_model` (500) | "Model failed integrity checks" — the artifact was refused; ask an admin to check the API log |
+| `registry_unavailable`, `network_error`, `internal_error` | What is down and where to look |
+
+Use `toastError(err, { title })` (`lib/notify.ts`) for toasts: it uses the map, stays quiet on 401
+and gives each error object one toast, so the global handler and a caller's own `catch` don't stack
+two. Form and inline errors use `errorMessage(err)`; `ErrorState` shows the title and message.
 
 ## 4. Auth and roles
 
@@ -84,10 +105,14 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
    under `qk.me`.
 2. `RequireAuth` guards the shell; unauthenticated users go to `/login?next=<path>`. `next` is
    validated to be an app-relative path (no open redirects).
-3. Any 401 calls the handler registered by `AuthProvider`, which marks the session as expired and
-   clears it. `RequireAuth` then routes to `/login?next=<path>&expired=1` inside the SPA (no full page
-   reload), and the login page shows a "session expired" notice.
-4. Role-aware UI: `useAuth().can("promote")`, or wrap a control in
+3. Any 401 calls the handler registered by `AuthProvider` with the `ApiError`, which records why the
+   session ended and clears it. `RequireAuth` then routes to `/login?next=<path>&expired=1` inside
+   the SPA (no full page reload) — or `expired=revoked` when the API said `token_revoked` (the
+   password was changed) — and the login page shows the matching notice.
+4. `429 rate_limited` on sign-in (after `LOGIN_MAX_ATTEMPTS` failures) pauses the form: the login
+   page counts down `Retry-After` (`ApiError.retryAfter`) on the disabled submit button and in the
+   alert, then re-enables itself.
+5. Role-aware UI: `useAuth().can("promote")`, or wrap a control in
    `<PermissionGate capability="promote">`. Denied controls stay visible and focusable, are marked
    `aria-disabled`, swallow activation and explain the missing role in a tooltip.
 
@@ -150,7 +175,13 @@ rendering. The same handlers run in Vitest through `msw/node` (`src/mocks/server
   traffic cost almost nothing. A job engine advances queued/running jobs on every request using
   wall-clock time and applies their effects (new versions, promotions, reports, traffic).
 * `mocks/handlers.ts` — auth (role checks, `X-API-Key`), validation errors with the SPEC error
-  envelope, pagination, filters.
+  envelope, pagination, filters, and the API's limits: login throttling (5 failures in 300 s →
+  `429 rate_limited` + `Retry-After`) and upload checks (extension, size, rows).
+* `mocks/errors.ts` — the API's error responses for any code (`mockErrorResponse(code)`, used with
+  `server.use(...)` in tests). Mock-mode test hooks: a token ending in `.revoked` / `.expired`
+  (e.g. `mock.1.revoked`) gets `token_revoked` / `token_expired`, and
+  `localStorage["driftwise.mock.fail"] = '{"POST /predict": "untrusted_model"}'` forces a code for
+  matching requests (method + path suffix).
 
 ## 7. How to…
 

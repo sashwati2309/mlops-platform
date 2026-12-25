@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, request, tokenStore } from "@/lib/api/client";
 import { api } from "@/lib/api/endpoints";
 import { getDb } from "./db";
+import { MOCK_ERRORS, mockErrorResponse } from "./errors";
 
 const asAdmin = () => tokenStore.set("mock.1.test");
 const asEditor = () => tokenStore.set("mock.2.test");
@@ -385,5 +386,75 @@ describe("datasets, policy & events (§7.9–7.10)", () => {
     expect(
       warn.items.every((e) => e.severity === "warning" && e.model_name === "iris-classifier"),
     ).toBe(true);
+  });
+});
+
+describe("backend error codes", () => {
+  it("throttles sign-in like the API: 429 rate_limited with Retry-After after 5 failures", async () => {
+    for (let i = 0; i < 5; i++)
+      await expect(
+        api.login({ email: "editor@driftwise.dev", password: "nope" }),
+      ).rejects.toMatchObject({ code: "invalid_credentials" });
+    const err = (await api
+      .login({ email: "editor@driftwise.dev", password: "driftwise" })
+      .catch((e: unknown) => e)) as ApiError;
+    expect(err).toMatchObject({ status: 429, code: "rate_limited" });
+    expect(err.retryAfter).toBeGreaterThan(290);
+    expect(err.retryAfter).toBeLessThanOrEqual(299);
+    // Other accounts are unaffected, and a success resets the count.
+    await expect(
+      api.login({ email: "admin@driftwise.dev", password: "driftwise" }),
+    ).resolves.toBeTruthy();
+  });
+
+  it("answers revoked and expired mock tokens with the API's 401 codes", async () => {
+    tokenStore.set("mock.1.revoked");
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: "token_revoked" });
+    tokenStore.set("mock.1.expired");
+    await expect(api.me()).rejects.toMatchObject({ status: 401, code: "token_expired" });
+  });
+
+  it("applies the API's upload limits", async () => {
+    asEditor();
+    const xlsx = new File(["a,b\n1,2\n"], "data.xlsx");
+    await expect(api.uploadDataset({ file: xlsx, name: "x" })).rejects.toMatchObject({
+      status: 422,
+      code: "unsupported_file_type",
+      message: "Only CSV files can be uploaded (got '.xlsx')",
+    });
+    for (const name of ["data.txt", "data.CSV", "data"]) {
+      const ok = new File(["a,b\n1,2\n"], name);
+      await expect(api.uploadDataset({ file: ok, name })).resolves.toMatchObject({ n_rows: 1 });
+    }
+  });
+
+  it("forces any error code through localStorage['driftwise.mock.fail']", async () => {
+    asEditor();
+    localStorage.setItem(
+      "driftwise.mock.fail",
+      JSON.stringify({ "POST /predict": "untrusted_model", "GET /models": "payload_too_large" }),
+    );
+    await expect(
+      api.predict("iris-classifier", { instances: [{}], return_probabilities: true }),
+    ).rejects.toMatchObject({ status: 500, code: "untrusted_model" });
+    await expect(api.listModels()).rejects.toMatchObject({
+      status: 413,
+      code: "payload_too_large",
+    });
+    // Only matching method + path suffix fail; malformed rules are ignored.
+    await expect(api.listJobs()).resolves.toBeTruthy();
+    localStorage.setItem("driftwise.mock.fail", "{not json");
+    await expect(api.listModels()).resolves.toBeTruthy();
+  });
+
+  it("builds envelopes for every canned code", async () => {
+    for (const code of Object.keys(MOCK_ERRORS)) {
+      const res = mockErrorResponse(code);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe(code);
+      expect(res.status).toBe(MOCK_ERRORS[code]!.status);
+    }
+    expect(mockErrorResponse("rate_limited").headers.get("Retry-After")).toBe("299");
+    expect(mockErrorResponse("nope").status).toBe(500);
   });
 });

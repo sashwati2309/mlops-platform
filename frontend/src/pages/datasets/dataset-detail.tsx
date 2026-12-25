@@ -24,7 +24,7 @@ import {
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buttonVariants } from "@/components/ui/button";
-import { errorMessage } from "@/lib/api/client";
+import { toastError } from "@/lib/notify";
 import { useDataset, useModel, useSetReference } from "@/lib/api/hooks";
 import type { FeatureProfile } from "@/lib/api/types";
 import { formatNumber, formatPercent } from "@/lib/format";
@@ -258,7 +258,7 @@ export default function DatasetDetailPage() {
                     description: `${d.model_name} now measures drift against ${d.name}.`,
                   });
                 } catch (err) {
-                  toast.error(errorMessage(err));
+                  toastError(err, { title: "Couldn't set the reference dataset" });
                 }
               }}
             >
