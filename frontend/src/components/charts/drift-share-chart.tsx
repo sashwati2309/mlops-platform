@@ -10,6 +10,7 @@ import {
 } from "recharts";
 import type { DriftTimelinePoint } from "@/lib/api/types";
 import { formatDate, formatPercent } from "@/lib/format";
+import { dayTicks } from "@/lib/utils";
 import { axisProps, ChartFrame, gridProps, TooltipCard } from "./chart-kit";
 
 /** Share of drifted features per drift check, with the policy threshold. */
@@ -24,11 +25,15 @@ export function DriftShareChart({
   height?: number;
   onSelect?: (reportId: number) => void;
 }) {
+  // Epoch-ms x values: a time scale, so gaps between checks show as gaps (review R-15).
+  const points = data.map((p) => ({ ...p, t: Date.parse(p.created_at) }));
+  const from = points[0]?.t ?? 0;
+  const to = points.at(-1)?.t ?? 0;
   return (
     <ChartFrame height={height} label="Drift share over time">
       <ResponsiveContainer>
         <AreaChart
-          data={data}
+          data={points}
           margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
           onClick={(e) => {
             const idx =
@@ -48,9 +53,12 @@ export function DriftShareChart({
           </defs>
           <CartesianGrid {...gridProps} />
           <XAxis
-            dataKey="created_at"
-            tickFormatter={(v: string) => formatDate(v, "MMM d")}
-            minTickGap={32}
+            dataKey="t"
+            type="number"
+            scale="time"
+            domain={["dataMin", "dataMax"]}
+            ticks={dayTicks(from, to, 7)}
+            tickFormatter={(v: number) => formatDate(v, "MMM d")}
             {...axisProps}
           />
           <YAxis

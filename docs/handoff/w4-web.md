@@ -138,3 +138,34 @@ coordinator-approved API additions in `W4_CONTRACT.md`, which `w4-backend` imple
 
 **Docs** — `docs/frontend.md` (Promotion gate decisions; mock event semantics),
 `frontend/README.md` (story, e2e table).
+
+---
+
+## 4 · R-13 / R-15 / R-30 / R-31 — charts tell the truth about time and missing data
+
+**What**
+- R-13: `TrafficPoint.avg_latency_ms` / `p95_latency_ms` are `number | null` (contract §3). Latency
+  lines use `connectNulls={false}` (gaps); new `LatencyTooltip` says "No traffic" for an empty
+  hour; the requests tooltip shows "0 · no traffic"; overview p95 delta and sparkline skip nulls.
+  Mocks return null latency for empty buckets (overview and per-model traffic) and only take p95
+  from buckets that had requests.
+- R-15: the Monitoring "Drift share by model · 14 days" chart and the model Monitoring tab's
+  drift-share chart use epoch-ms x values with `type="number" scale="time"`; ticks from the new
+  `dayTicks()` (local midnights, thinned to ≤ 7). The fleet chart's domain is the 14-day window.
+- R-30: fleet table "Drifted features" shows `—` for a never-checked model (was `0 / 0`); a
+  sparkline with one value draws only the latest-value dot (was empty).
+- R-31: chart top margins ≥ 8 px (10 px on the class-mix bars) so the top tick isn't clipped.
+
+**Tests / dry run**
+- New `components/__tests__/charts.test.tsx` (latency tooltip with traffic / "No traffic" /
+  inactive); `utils.test.ts` (`dayTicks`); handler test (empty buckets → null latency, busy ones
+  never null); sparkline single-point test; monitoring em-dash test.
+- e2e `monitoring.spec.ts`: the drift-share x-axis has ≥ 5 tick labels, all distinct (first run
+  failed because Recharts 3 renders tick labels in a separate layer —
+  `.recharts-xAxis-tick-labels`; locator fixed, spec 4/4, full suite re-run green).
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 25 files,
+  **229 passed** (statements 89.36 %, branches 80.66 %, functions 84.65 %, lines 90.94 %) ·
+  `build` / `build:demo` OK · Playwright **84 passed, 0 failed** (50 skipped).
+
+**Docs** — `docs/frontend.md` (data-visualisation rules: time scales, missing ≠ zero, margins),
+`frontend/README.md` (e2e table).

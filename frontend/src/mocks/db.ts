@@ -2060,7 +2060,7 @@ export class MockDb {
         const c = b.count * frac;
         count += c;
         latSum += b.avg * c;
-        p95 = Math.max(p95, b.p95);
+        if (c > 0) p95 = Math.max(p95, b.p95);
         b.classCounts.forEach((n, i) => (cc[m.def.classNames[i]!]! += n * frac));
       }
       for (const p of m.live) {
@@ -2074,8 +2074,9 @@ export class MockDb {
       out.push({
         ts: iso(t),
         count: Math.round(count),
-        avg_latency_ms: count ? round(latSum / count, 2) : 0,
-        p95_latency_ms: round(p95, 2),
+        // Like the API (W4 contract §3): no traffic → no latency, not 0 ms.
+        avg_latency_ms: Math.round(count) ? round(latSum / count, 2) : null,
+        p95_latency_ms: Math.round(count) ? round(p95, 2) : null,
         class_counts: Object.fromEntries(Object.entries(cc).map(([k, v]) => [k, Math.round(v)])),
       });
     }
@@ -2339,14 +2340,14 @@ export class MockDb {
         const b = m.buckets[m.buckets.length - 48 + i]!;
         c += b.count;
         lat += b.avg * b.count;
-        p95 = Math.max(p95, b.p95);
+        if (b.count > 0) p95 = Math.max(p95, b.p95);
         if (i === 47) c += m.live.filter((p) => Date.parse(p.created_at) >= b.t).length;
       }
       traffic.push({
         ts: iso(this.models[0]!.buckets[this.models[0]!.buckets.length - 48 + i]!.t),
         count: c,
-        avg_latency_ms: c ? round(lat / c, 2) : 0,
-        p95_latency_ms: round(p95, 2),
+        avg_latency_ms: c ? round(lat / c, 2) : null,
+        p95_latency_ms: c ? round(p95, 2) : null,
       });
     }
     const weekAgo = Date.now() - 7 * 24 * H;

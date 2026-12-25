@@ -83,6 +83,17 @@ describe("Monitoring", () => {
     expect(await screen.findByText("Scheduled checks every 6h")).toBeInTheDocument();
   });
 
+  it("shows an em dash, not 0 / 0, for a model that was never checked", async () => {
+    const db = getDb();
+    db.createModel({ name: "fresh-model", display_name: "Fresh Model", dataset: "iris" }, "t");
+    renderApp("/monitoring");
+    const table = await screen.findByRole("table", { name: /Monitoring summary/ });
+    const row = (await within(table).findByText("Fresh Model")).closest("tr")!;
+    const cells = within(row).getAllByRole("cell");
+    expect(cells[3]).toHaveTextContent("—");
+    expect(row).not.toHaveTextContent("0 / 0");
+  });
+
   it("renders a drift report with per-feature cards and prediction drift", async () => {
     const report = getDb().reports.find((r) => r.model === "iris-classifier" && r.datasetDrift)!;
     const { user } = renderApp(`/monitoring/reports/${report.id}`);

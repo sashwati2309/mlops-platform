@@ -18,6 +18,18 @@ test.describe("monitoring", () => {
     await expect(page.getByRole("img", { name: /Drift share by model/ })).toBeVisible();
   });
 
+  test("drift share chart has a real time axis with one tick per day label", async ({ page }) => {
+    await page.goto("/monitoring");
+    const chart = page.getByRole("img", { name: /Drift share by model/ });
+    // Recharts 3 renders tick labels in their own layer.
+    const labels = chart.locator(".recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value");
+    await expect(labels.first()).toBeVisible();
+    const ticks = await labels.allTextContents();
+    expect(ticks.length).toBeGreaterThanOrEqual(5);
+    // A categorical axis repeated dates ("Dec 25, Dec 25, …"); a time axis never does.
+    expect(new Set(ticks).size).toBe(ticks.length);
+  });
+
   test("drift report shows per-feature statistics and histograms", async ({ page }) => {
     await page.goto("/");
     await expect(pageHeading(page, "Overview")).toBeVisible();
