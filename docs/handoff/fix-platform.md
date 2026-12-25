@@ -180,3 +180,28 @@ idempotent (second start: "already exists — skipped").
 "`make dev-demo` (Windows `.\scripts\dev.ps1 dev-demo`) — no-Docker dev mode with the demo data"
 instead of "run `driftwise seed --demo` after `make dev`". CHANGELOG: "Added: `make dev-demo` /
 `dev.ps1 dev-demo`."
+
+### FP-06 — CI `security` job: pip-audit, bandit, npm audit  (2026-12-25)
+**What:** new job `security` in `.github/workflows/ci.yml` (Python 3.12, uv, Node 22):
+installs `backend[dev,postgres]` into the runner's Python, then
+- `pip-audit` run through `uvx` (own environment) against that Python via
+  `PIPAPI_PYTHON_LOCATION`, `--skip-editable --desc`, one documented ignore:
+  **CVE-2026-137940** (Pillow 13.0.0 `ImageMath` INT32_MIN / -1 crash; no fixed release exists;
+  Pillow is only a matplotlib dependency used to render training charts from our own data;
+  Driftwise never opens images or calls `ImageMath`) — remove the ignore when Pillow ships a fix;
+- `bandit -r backend/src -q` via `uvx` (no config: the hardening triage annotated the three
+  justified findings inline with `# nosec`, so nothing else needs excluding);
+- `npm audit --omit=dev --audit-level=high` in `frontend/` (lockfile only, no install).
+**Why:** RESUME §4.2 optional item / hardening recommendation; both were clean locally but
+unenforced.
+**Tests (each command run locally exactly as in CI, against a seeded uv venv with
+`backend[dev,postgres]`, 129 packages):** pip-audit → "No known vulnerabilities found,
+1 ignored", exit 0 (without the ignore: exit 1 on the Pillow CVE — new since the hardening
+run on 2026-12-20); bandit → 0 issues, exit 0 (one informational "nosec encountered (B104), but
+no failed test" warning for `cli.py:187` — bandit 1.9 no longer flags that line; the annotation
+is kept for older bandit); npm audit → 0 vulnerabilities, exit 0. `actionlint` → 0 findings.
+**Docs updated:** `backend/README.md` (commands + CI note).
+**For fix-docs:** CONTRIBUTING.md's CI job list should gain "security — pip-audit, bandit, npm
+audit". SECURITY.md: "Dependencies are audited in CI (`pip-audit`, `npm audit --omit=dev`,
+`bandit`); accepted advisories are listed with their reason in the workflow." CHANGELOG:
+"Added: CI security job (pip-audit, bandit, npm audit)."
