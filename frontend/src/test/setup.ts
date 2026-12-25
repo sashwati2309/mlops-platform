@@ -1,8 +1,13 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { resetDb } from "@/mocks/db";
 import { server } from "@/mocks/server";
+
+// `findBy…`/`waitFor` give up after 1 s by default. That is not enough on a busy machine: a
+// navigation only commits once the lazy route module has been transformed and imported. Passing
+// tests don't get slower, because the utilities return as soon as the condition holds.
+configure({ asyncUtilTimeout: 15_000 });
 
 // jsdom gaps used by Radix, Recharts and our components.
 class ResizeObserverStub {

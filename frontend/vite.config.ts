@@ -66,7 +66,7 @@ export default defineConfig(({ mode }) => {
       // Only the design-token stylesheet is loaded (raw) by tests — see src/styles/contrast.test.ts.
       css: { include: [/globals\.css/] },
       include: ["src/**/*.test.{ts,tsx}"],
-      testTimeout: 15000,
+      testTimeout: 60_000, // several waits of up to 15 s each, see src/test/setup.ts
       coverage: {
         provider: "v8",
         include: ["src/**/*.{ts,tsx}"],

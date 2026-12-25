@@ -252,7 +252,7 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
   const p = result?.predictions[0];
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
       <div className="space-y-4">
         <Card>
           <CardHeader>
