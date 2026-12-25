@@ -21,7 +21,7 @@ describe("accessibility", () => {
 
   it("models list and model detail tabs", async () => {
     const { unmount } = renderApp("/models");
-    await screen.findByText("Iris Species Classifier", undefined, { timeout: 8000 });
+    await screen.findByText("Iris Species Classifier");
     await expectNoA11yViolations();
     unmount();
     for (const tab of ["", "/versions", "/monitoring", "/predictions", "/policy"]) {
@@ -55,7 +55,7 @@ describe("accessibility", () => {
   it("settings pages", async () => {
     for (const p of ["profile", "appearance", "api-keys", "users", "system"]) {
       const r = renderApp(`/settings/${p}`);
-      await screen.findByRole("navigation", { name: "Settings" }, { timeout: 8000 });
+      await screen.findByRole("navigation", { name: "Settings" });
       await new Promise((res) => setTimeout(res, 200));
       await expectNoA11yViolations();
       r.unmount();

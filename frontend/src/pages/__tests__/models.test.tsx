@@ -31,7 +31,9 @@ describe("Models list", () => {
     await user.type(within(dialog).getByLabelText("Display name"), "Fraud Scoring");
     expect(within(dialog).getByLabelText("Name")).toHaveValue("fraud-scoring");
     await user.click(within(dialog).getByRole("button", { name: "Create model" }));
-    await waitFor(() => expect(router.state.location.pathname).toBe("/models/fraud-scoring"));
+    // The model page is a lazy route module: wait for it to render, not just for the URL.
+    expect(await findHeading("Fraud Scoring")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/models/fraud-scoring");
     expect(getDb().jobs.some((j) => j.model_name === "fraud-scoring" && j.type === "train")).toBe(
       true,
     );
