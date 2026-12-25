@@ -327,7 +327,10 @@ curl -s $B/models/iris-classifier/versions -H "$H"     # v3 shown; tags/params t
 
 Version statuses: `candidate`, `champion`, `archived`, `rejected`. Aliases: `champion` (served),
 `challenger` (latest candidate) and `previous` (the champion before the last promotion, used by
-rollback).
+rollback). The `champion` alias is the source of truth: the version holding it always reports
+`status: "champion"`, and a version still tagged champion without the alias (say, after a
+promotion raced in another process) reports `archived`. Promotions and rollbacks of one model
+are serialised, so concurrent calls never leave two champions.
 
 ```bash
 curl -s -X POST $B/models/iris-classifier/versions/1/promote -H "$H" \
@@ -339,6 +342,11 @@ curl -s -X POST $B/models/iris-classifier/rollback -H "$H" \
 Both return the resulting `ModelVersion`; serving switches immediately in the API process and
 within `MODEL_CACHE_TTL_SECONDS` in other processes. Rollback without a previous champion returns
 `409 no_previous_version`.
+
+**Rollback swaps, it does not walk back.** `previous` always names the champion that was replaced
+last, so a rollback from v3 to v2 makes v3 the new `previous`, and a second rollback returns to v3
+(v3 → v2 → v3), like an "undo / redo" toggle. To go further back, pass a version:
+`{"version": 1}` (or promote that version directly).
 
 ## 5. Predictions and feedback
 
