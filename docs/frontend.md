@@ -112,7 +112,17 @@ two. Form and inline errors use `errorMessage(err)`; `ErrorState` shows the titl
 4. `429 rate_limited` on sign-in (after `LOGIN_MAX_ATTEMPTS` failures) pauses the form: the login
    page counts down `Retry-After` (`ApiError.retryAfter`) on the disabled submit button and in the
    alert, then re-enables itself.
-5. Role-aware UI: `useAuth().can("promote")`, or wrap a control in
+5. Passwords: Settings → Profile → **Change password** (`useAuth().changePassword()` →
+   `POST /auth/password` with the current and new password). The API answers with a fresh token
+   and revokes every older one, so the console stores the new token straight away and stays
+   signed in; a wrong current password (`400 invalid_password`) is shown on its field. The request
+   client ignores a 401 whose token has since been replaced, so a request still in flight with
+   the old token can't sign the user out. Admins reset other users' passwords from Settings →
+   Users (`PATCH /users/{id}` with `password`, confirm dialog with a generator); that revokes the
+   user's sessions. Strength hints come from `lib/password.ts` (guidance only — the API enforces
+   ≥ 8 characters). `/api-keys`, `/users` and `/auth/password` only accept a signed-in session:
+   an API key gets `403 session_required`, which the error map explains.
+6. Role-aware UI: `useAuth().can("promote")`, or wrap a control in
    `<PermissionGate capability="promote">`. Denied controls stay visible and focusable, are marked
    `aria-disabled`, swallow activation and explain the missing role in a tooltip.
 

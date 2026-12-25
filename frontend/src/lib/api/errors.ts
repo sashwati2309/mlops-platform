@@ -100,7 +100,15 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
     "This account is disabled. Ask a workspace admin to reactivate it.",
   ),
   forbidden: keep("Not allowed"),
+  session_required: fixed(
+    "Sign in to do this",
+    "API keys can't manage API keys, users or passwords. Sign in to the console with your account and try again.",
+  ),
   weak_password: keep("Password too weak"),
+  invalid_password: fixed(
+    "Current password is incorrect",
+    "The current password you entered is wrong. Check it and try again.",
+  ),
 
   // --- uploads & request size -------------------------------------------------------
   payload_too_large: (err) => {
@@ -136,6 +144,8 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   invalid_csv: keep("Couldn't read the CSV"),
   schema_mismatch: keep("Columns don't match the model"),
   schema_error: keep("Input doesn't match the model"),
+  duplicate_columns: keep("Duplicate column names"),
+  invalid_reference: keep("Unusable reference dataset"),
 
   // --- domain ---------------------------------------------------------------------
   validation_error: keep("Check your input"),
@@ -145,6 +155,9 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   no_reference: keep("No reference dataset"),
   no_previous_version: keep("Nothing to roll back to"),
   model_exists: keep("Name already taken"),
+  invalid_dataset: keep("Unknown dataset"),
+  invalid_params: keep("Invalid hyper-parameters"),
+  dataset_in_use: keep("Dataset in use"),
   email_taken: keep("Email already in use"),
   last_admin: keep("Last admin"),
   job_finished: keep("Job already finished"),

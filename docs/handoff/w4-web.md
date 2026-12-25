@@ -48,3 +48,45 @@ coordinator-approved API additions in `W4_CONTRACT.md`, which `w4-backend` imple
   `build` / `build:demo` OK · Playwright (Docker, :5691) **80 passed, 0 failed** (50 skipped).
 
 **Docs** — `docs/frontend.md` (theme default; mock-only copy and derived status copy).
+
+---
+
+## 2 · R-07 / R-11 — change and reset passwords; session-only routes
+
+**What**
+- Settings → Profile → **Change password** card: current / new / confirm (react-hook-form + zod:
+  ≥ 8 characters, differs from current, confirmation matches), a four-segment strength meter
+  (`lib/password.ts` → `passwordStrength()`, guidance only), hidden `username` field so password
+  managers pair it with the account. `useAuth().changePassword()` calls `POST /auth/password`
+  (contract §1), stores the returned token and updates `qk.me`, so the session continues; a toast
+  says other sessions were signed out. `400 invalid_password` is shown on the current-password
+  field; other errors in an inline alert.
+- Request client: a 401 for a token that has since been replaced no longer triggers the sign-out
+  handler (an in-flight request with the pre-change token could otherwise log the user out).
+- Settings → Users: per-row **Reset password** (admin) → dialog with a password field, a
+  **Generate** button (`generatePassword()`, 16 random characters, shown in clear text) and a
+  danger confirm → `PATCH /users/{id}` `{password}`. The admin's own row links to the profile
+  form instead ("Change yours").
+- Error map: `session_required` (R-11: API keys on `/api-keys`, `/users`, `/auth/password`),
+  `invalid_password`, plus `dataset_in_use`, `invalid_dataset`, `invalid_params`,
+  `invalid_reference`, `duplicate_columns` (server wording kept where it names the item).
+- Mocks: `POST /auth/password` (400/422 like the contract, fresh token); per-user `tokenVersion`
+  bumped by a password change or admin reset revokes older mock tokens with `token_revoked`;
+  session-only routes answer API keys with `403 session_required`.
+
+**Tests / dry run**
+- New `lib/password.test.ts`; handler contract tests (change password, wrong current, too short,
+  same as current, old token revoked, fresh token + new login work; admin reset revokes; API key
+  gets `session_required` on the three route families but still reads `/models`); client test
+  (401 for a replaced token is ignored); error-map test; settings page tests (full change-password
+  flow incl. client validation, strength label, wrong current password, token swapped; admin reset
+  with confirm + generator).
+- e2e `settings.spec.ts`: change own password → sign out → old password refused → new password
+  works; admin reset; an API key can't mint keys (403).
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 23 files,
+  **212 passed** (statements 89.14 %, branches 80.15 %, functions 84.29 %, lines 90.78 %) ·
+  `build` / `build:demo` OK · Playwright **82 passed, 0 failed** (50 skipped). (First run: 1
+  failure in the new e2e test — it expected Overview after re-sign-in, but the login page returns
+  to `next`; assertion fixed, spec re-run 5/5, full suite re-run green.)
+
+**Docs** — `docs/frontend.md` (§4 passwords), `frontend/README.md` (e2e table).

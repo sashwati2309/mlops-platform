@@ -65,6 +65,21 @@ describe("describeError", () => {
     });
   });
 
+  it("explains session-only routes, wrong passwords and datasets still in use", () => {
+    expect(describeError(err(403, "session_required", "API keys cannot do this"))).toEqual({
+      title: "Sign in to do this",
+      message:
+        "API keys can't manage API keys, users or passwords. Sign in to the console with your account and try again.",
+    });
+    expect(describeError(err(400, "invalid_password")).title).toBe("Current password is incorrect");
+    expect(
+      describeError(err(409, "dataset_in_use", "Dataset 7 is the reference of iris-classifier")),
+    ).toEqual({
+      title: "Dataset in use",
+      message: "Dataset 7 is the reference of iris-classifier",
+    });
+  });
+
   it("falls back to the HTTP status for unknown codes", () => {
     expect(describeError(err(401, "weird"))).toMatchObject({ title: "Session ended" });
     expect(describeError(err(404, "weird", "Gone"))).toEqual({

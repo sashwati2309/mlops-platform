@@ -29,6 +29,10 @@ export const MOCK_ERRORS: Readonly<Record<string, MockError>> = {
   payload_too_large: { status: 413, message: "Request body is larger than 51 MB" },
   token_revoked: { status: 401, message: "Your password was changed; please sign in again" },
   token_expired: { status: 401, message: "Your session has expired" },
+  session_required: {
+    status: 403,
+    message: "This endpoint requires a signed-in session; API keys cannot use it",
+  },
   unsupported_file_type: {
     status: 422,
     message: "Only CSV files can be uploaded (got '.xlsx')",
