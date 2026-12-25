@@ -166,3 +166,26 @@ autogenerate parity test covers migration 0004; the seed story is unchanged.
 **Docs:** `docs/api.md` §7 (gate reason codes, `decision.guardrails`), §9 (policy fields),
 OpenAPI regenerated.
 Full run: ruff/format/mypy clean (79 files); `pytest --cov` → 618 passed, 2 skipped, 97 %.
+
+### R-12, R-19 — Hyperparameters validated at enqueue, path-free job logs, enum filters  (2026-12-25)
+**What:**
+- `core.training.validate_hyperparams(algorithm, overrides)`: resolves overrides (unknown names
+  raise) and runs scikit-learn's own `_validate_params()` on the estimator, without fitting.
+  `POST /jobs` calls it for `train` and `retrain_pipeline` → `422 invalid_params`
+  (`details: {algorithm, errors: [{loc, msg}]}`), nothing queued.
+- Job logs: `JobLogHandler` formats a copy of each record without `exc_info`/`stack_info`, and
+  `sanitize()` replaces absolute Python install paths (site-packages, stdlib, prefixes) with
+  `<python>`. `log_exception` writes one `Error: Type: message` line to the job log and the full
+  traceback to the server log through the `driftwise_worker.errors` logger (outside the
+  `driftwise` tree that job logs capture). `job.error` is sanitised too.
+- `GET /jobs?status=&type=`: every comma-separated value must be a known status/type →
+  `422 invalid_filter` (`details: {field, invalid, allowed}`); `events?severity=` already
+  answered 422 (regex), now covered by a test.
+**Why:** review R-12 (`n_estimators: -5` → 201 then a failed job whose logs showed a traceback with
+absolute site-packages paths; unknown keys) and R-19 (typos looked like "no jobs").
+**Tests:** written first, seen failing: `test_hyperparameters_are_validated_at_enqueue` (5 bad
+cases incl. retrain and unknown names, none queued; a valid LR `C` still works),
+`test_enum_filters_reject_unknown_values`, `test_failed_job_records_error_and_event` (no
+`Traceback` in the job log, traceback in the server log record), `test_job_logs_hide_install_paths`.
+Full run: ruff/format/mypy clean; `pytest --cov` → 621 passed, 2 skipped, 97 %.
+**Docs:** `docs/api.md` §2/§7, OpenAPI regenerated (filter descriptions, 422 on `GET /jobs`).

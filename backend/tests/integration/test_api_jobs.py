@@ -103,3 +103,66 @@ def test_api_key_jobs_have_api_trigger(env: Env) -> None:
     ).json()
     assert done["status"] == "succeeded"
     assert done["duration_s"] is not None
+
+
+def test_hyperparameters_are_validated_at_enqueue(env: Env) -> None:
+    """R-12: bad hyperparameters are a 422 now, not a job that fails later."""
+    import pytest
+
+    c, h = env.client, env.auth.editor
+    cases = [
+        ("train", None, {"n_estimators": -5}, "n_estimators"),
+        ("train", None, {"foo": 1}, "foo"),
+        ("train", "gradient_boosting", {"learning_rate": "fast"}, "learning_rate"),
+        ("train", "logistic_regression", {"max_iter": -1}, "max_iter"),
+        ("retrain_pipeline", None, {"max_depth": -1}, "max_depth"),
+    ]
+    before = c.get(f"{API}/jobs", headers=env.auth.viewer).json()["total"]
+    for job_type, algorithm, hyperparams, needle in cases:
+        params: dict[str, Any] = {"hyperparams": hyperparams}
+        if algorithm:
+            params["algorithm"] = algorithm
+        r = c.post(
+            f"{API}/jobs",
+            json={"type": job_type, "model_name": env.model, "params": params},
+            headers=h,
+        )
+        assert r.status_code == 422, (hyperparams, r.text)
+        error = r.json()["error"]
+        assert error["code"] == "invalid_params"
+        assert error["details"]["algorithm"] == (algorithm or "random_forest")
+        assert needle in error["details"]["errors"][0]["msg"]
+    assert c.get(f"{API}/jobs", headers=env.auth.viewer).json()["total"] == before  # none queued
+    ok = c.post(
+        f"{API}/jobs",
+        json={
+            "type": "train",
+            "model_name": env.model,
+            "params": {"algorithm": "logistic_regression", "hyperparams": {"C": 0.5}},
+        },
+        headers=h,
+    )
+    assert ok.status_code == 201, ok.text
+    c.post(f"{API}/jobs/{ok.json()['id']}/cancel", headers=h)
+    from driftwise.core.training import validate_hyperparams
+
+    with pytest.raises(ValueError, match="unknown hyperparameters"):
+        validate_hyperparams("random_forest", {"bogus": 1})
+
+
+def test_enum_filters_reject_unknown_values(env: Env) -> None:
+    """R-19: a typo in a filter is a 422, not an empty page that looks like "no jobs"."""
+    c, h = env.client, env.auth.viewer
+    for query, field in (
+        ("status=bogus", "status"),
+        ("type=bogus", "type"),
+        ("status=queued,nope", "status"),
+        ("status=,", "status"),
+    ):
+        r = c.get(f"{API}/jobs?{query}", headers=h)
+        assert r.status_code == 422, (query, r.text)
+        assert r.json()["error"]["code"] == "invalid_filter"
+        assert r.json()["error"]["details"]["field"] == field
+    assert c.get(f"{API}/jobs?status=queued,running&type=train", headers=h).status_code == 200
+    severity = c.get(f"{API}/events?severity=fatal", headers=h)
+    assert severity.status_code == 422
