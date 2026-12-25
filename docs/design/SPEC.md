@@ -584,3 +584,63 @@ Reference data is never silently overwritten (fixes legacy bug). A new reference
 3. Docs updated in the same commit when behaviour or interfaces change.
 4. Conventional Commits (`feat(api): ...`, `fix(core): ...`, `docs: ...`, `test: ...`, `chore: ...`,
    `ci: ...`, `build: ...`, `refactor: ...`) with a body explaining *why* and a `Tests:` section.
+
+---
+
+## 11. Wave 4 contract additions (coordinator-approved, additive)
+
+These extend §5–§7 without breaking existing clients. `docs/api.md` has examples for each.
+
+1. **`POST /auth/password`** (any role, console session only) —
+   `{current_password, new_password}` (`new_password` ≥ 8 characters and different) →
+   `200 {access_token, token_type: "bearer", expires_in, user}`: a fresh token; every token issued
+   earlier is revoked through `users.password_changed_at` (`401 token_revoked`). Errors:
+   `400 invalid_password` (wrong current password, throttled like logins → `429 rate_limited`),
+   `422 password_unchanged` / `422 validation_error`, `403 session_required`. Admin resets keep using
+   `PATCH /users/{id} {password}` (also revokes that user's tokens); operators use
+   `driftwise reset-password EMAIL [--password]`. All emit `user.password_changed`.
+2. **Session-only routes** — `/api-keys` (all methods), `/users` (all methods) and
+   `/auth/password` answer `403 {"error": {"code": "session_required", ...}}` to API-key
+   authentication, whatever the key owner's role (checked before the role).
+3. **Traffic buckets** (`overview.traffic`, `GET /models/{name}/traffic`) — a bucket with
+   `count: 0` has `avg_latency_ms: null` and `p95_latency_ms: null`. The series covers exactly the
+   rolling window `[now - hours, now]` that `predictions_24h` counts: the first bucket is the one
+   containing `now - hours` (partial), the last the current one, so the buckets sum to the KPI (a
+   24 h hourly series usually has 25 points).
+4. **`GET /system/info`** adds `max_upload_mb: number`.
+5. **`ModelDetail.ignored_columns: string[]`** (on `POST /models` and `GET /models/{name}`) — columns
+   of the source upload the model does not use (non-numeric or boolean); `[]` for built-in
+   datasets or when the upload was deleted.
+6. **Event `reference.changed`** (severity `info`, payload `{dataset_id, previous_dataset_id}`)
+   when a model's reference dataset changes (§7.10).
+7. **Promotion guardrails** — reason code `guardrail_failed` (the candidate beat the primary
+   metric but regressed a guardrail metric beyond its tolerance). `PromotionDecision` gains
+   `guardrails: [{metric, candidate, champion, tolerance, passed}]` (reported whenever a champion
+   exists; `candidate`/`champion` are `null` when either side lacks the metric, which then passes).
+   `Policy` gains `guardrail_metrics: string[]` (default `["log_loss", "roc_auc_ovr"]`, `[]` turns
+   guardrails off) and `guardrail_tolerance: number` (default `0.05`, range 0–1, absolute, in each
+   metric's units, in its "worse" direction); table `policies` gains both columns (migration
+   `0004`). In `core.promotion`: `Guardrail`, `GuardrailResult`, `PromotionPolicy.guardrails`.
+8. **`DELETE /datasets/{id}`** (admin) → `204`, removes the file under `DATA_DIR` and emits
+   `dataset.deleted`; `409 dataset_in_use` (`details.models`) while it is any model's reference.
+9. **Enum list filters** — `GET /jobs?status=&type=` (comma lists allowed) answer
+   `422 invalid_filter` (`details: {field, invalid, allowed}`) on unknown values;
+   `GET /events?severity=` answers `422 validation_error`.
+
+Related behaviour fixed in the same wave (no new endpoints):
+
+* Prediction input errors always use one `422 schema_error` shape: `details` has `missing`,
+  `non_numeric`, `null`, `non_finite`, `out_of_range` (each a sorted list of feature names),
+  `fields` and `expected`. Feature values must be finite numbers within float32 range (±3.4e38).
+* Reference datasets (model creation from an upload, `POST /models/{name}/reference`) must have
+  ≥ 20 complete rows, ≥ 2 classes with ≥ 2 rows each, no empty feature and no infinite or
+  beyond-float32 values: `422 invalid_reference` with `details.problems` (`too_few_rows`,
+  `single_class`, `rare_classes`, `empty_features`, `non_finite_values`, `out_of_range_values`).
+* Uploads with repeated column names: `422 duplicate_columns`.
+* Class labels are matched by name first (§5.1 `encode_labels`); integers are read as indices only
+  when no class name is a number, so data labels such as `1/2` or `3..8` work. Booleans are never
+  labels or feature values.
+* `train` / `retrain_pipeline` jobs validate `hyperparams` at creation: `422 invalid_params`.
+* A version's `status` is derived from the `champion` alias; promotions of one model are
+  serialised.
+* New event types: `reference.changed`, `dataset.deleted`, `user.password_changed`.

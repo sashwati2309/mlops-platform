@@ -307,3 +307,71 @@ docs page (container removed afterwards; the image `driftwise/backend:w4` is kep
 coordinator).
 Full run on this tree: ruff/format/mypy clean; `pytest --cov` → 629 passed, 2 skipped, 97 %.
 **Docs:** `backend/README.md` (*Dependency lock files*, quick start uses the dev lock).
+
+### Final verification (before the last commit)  (2026-12-25)
+* **Full suite (SQLite)** on the final tree: ruff check / ruff format --check / mypy (80 files)
+  clean; `pytest --cov=driftwise` → **629 passed, 2 skipped, 97 %** (5 822 statements, 307 s; baseline
+  was 531 passed).
+* **Postgres subset** against a throwaway `postgres:16-alpine` container (`w4b-pg`, free host
+  port, removed afterwards), `DRIFTWISE_TEST_POSTGRES_URL=postgresql+psycopg://…/driftwise_test`:
+  `tests/unit/api/test_db.py` (migration 0001–0004 parity, incl. the previously skipped Postgres
+  test), `test_policies_events`, `test_aggregations` (the `percentile_cont` path and the rolling
+  window sums), `test_api_models`, `test_api_datasets`, `test_api_auth`, `test_api_rbac`,
+  `test_api_jobs`, `test_api_serving`, `test_seed`, `test_api_system` → **153 passed** (76 s).
+* **Live no-Docker dry run**: `driftwise dev --demo --port <free>` in a temp dir (seeded two
+  models), then an httpx script: password change → 200 with a fresh token, the older token →
+  `401 token_revoked`, wrong current password → `invalid_password`, login with the new password →
+  200; an admin API key on `GET/POST /api-keys`, `GET /users`, `POST /auth/password` →
+  `403 session_required` (and `GET /auth/me` → 200); predict with `1e39` → `422 schema_error`
+  (`out_of_range: ["sepal_length"]`), a normal row → 200; overview `predictions_24h` 658 ==
+  sum of 25 buckets 658 (empty buckets have null latency), iris 292 == 292, breast cancer
+  366 == 366; no job queued or running after start-up (R-16), `status=bogus` → 422,
+  `max_upload_mb` 50.0, docs page with 2 integrity attributes, policy guardrails present; no
+  500s or tracebacks in `dev.log`. Server stopped.
+* **Image**: `driftwise/backend:w4` built from the lock (see R-10).
+
+## Status summary (for the coordinator)
+* **Fixed:** R-03, R-04, R-05, R-06, R-07 (backend), R-09, R-10, R-11, R-12, R-13, R-14, R-16,
+  R-17, R-18, R-19, R-20, R-21, R-23, R-24, R-33, R-34, R-35, R-36, R-38, and W4 contract items
+  1–9.
+* **Not done here:** console, docs-guide and screenshot follow-ups belong to `w4-web` / docs
+  (e.g. `docs/user-guide.md` step 5 can now keep "Run drift check" as the main path; the setup
+  guide's "Settings → Users" password note is true once the console ships the form).
+* **Migrations:** `0004_policy_guardrails` (adds two `policies` columns with server defaults).
+
+## Contract notes for the frontend (`w4-web`)
+* `POST /api/v1/auth/password {current_password, new_password}` → `TokenResponse`; **replace the
+  stored token with the returned one** (older tokens are revoked). Errors: `400 invalid_password`,
+  `422 password_unchanged`, `422 validation_error` (< 8 chars), `429 rate_limited`
+  (`Retry-After`), `403 session_required`.
+* `/api-keys*`, `/users*`, `/auth/password` → `403 session_required` for API keys only; console
+  (JWT) users are unaffected.
+* Traffic points: `avg_latency_ms` / `p95_latency_ms` are `number | null` (null ⇔ `count == 0`);
+  a 24 h series usually has **25** buckets (first one partial) and sums to `predictions_24h`.
+* `GET /system/info` → `max_upload_mb: number` (e.g. `50.0`).
+* `ModelDetail.ignored_columns: string[]` (POST and GET).
+* Events: `reference.changed` (`payload {dataset_id, previous_dataset_id}`), `dataset.deleted`
+  (`{dataset_id, kind}`), `user.password_changed` (`{user_id, reason}`), all severity `info`.
+* Promotion: reason `guardrail_failed`; `decision.guardrails: [{metric, candidate, champion,
+  tolerance, passed}]` (values may be null). `Policy.guardrail_metrics: string[]` and
+  `Policy.guardrail_tolerance: number` (0–1); `PUT /policy` accepts both (`[]` disables).
+* `DELETE /api/v1/datasets/{id}` (admin) → 204; `409 dataset_in_use` with `details.models`.
+* `GET /jobs?status=&type=` unknown values → `422 invalid_filter` (`details {field, invalid,
+  allowed}`).
+* Predict `422 schema_error` details: `missing`, `non_numeric`, `null`, `non_finite`,
+  `out_of_range`, `fields`, `expected` (the unused `invalid_labels` key is gone).
+* New 422 codes: `invalid_reference` (`details.problems`, counts), `duplicate_columns`
+  (`details.columns`), `invalid_params` for hyperparameters (`details {algorithm, errors}`).
+* Feedback `label` is `string | integer` with strict types (`true` → 422). For models whose class
+  names are numbers (e.g. `"1"`, `"2"`), an integer label means that class name, never an index.
+* `ModelVersion.status` is derived from the `champion` alias (exactly one champion).
+
+## Spec deviations
+* All API changes are the coordinator-approved W4 contract, recorded in `docs/design/SPEC.md`
+  §11 (and §7.10 for the event types). Beyond the contract list: the event
+  `user.password_changed` (R-07 asked for events), the policy fields `guardrail_metrics` /
+  `guardrail_tolerance` (contract item 7 left the policy shape open), and the fixed
+  `schema_error.details` keys (R-18; drops the unused `invalid_labels` key from predict errors).
+* §5.2 `build_training_frame` / §5.7 `generate_traffic(include_target=True)` / §5.3
+  `TrainResult.train_df|test_df` now carry class **names** in the target column (was encoded
+  indices), so frames can be validated again without ambiguity (R-04). Inputs are unchanged.
