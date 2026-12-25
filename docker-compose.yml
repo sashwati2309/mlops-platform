@@ -206,6 +206,17 @@ services:
     <<: *backend
     restart: unless-stopped
     command: ["worker"]
+    # Start after the API is healthy: both mount the driftwise-data volume, and
+    # Docker copies the image's /data into a new named volume on first mount.
+    # Two containers doing that at once can fail with "mkdir ... file exists".
+    # Waiting also leaves the database migrations to the API alone.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+      api:
+        condition: service_healthy
     healthcheck:
       disable: true
 
