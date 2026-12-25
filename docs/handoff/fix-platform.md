@@ -102,8 +102,8 @@ readiness via `/api/v1/system/health`."
 - `driftwise api` gains `--forwarded-allow-ips` (env `FORWARDED_ALLOW_IPS`, default
   `127.0.0.1`) passed to `uvicorn.run(..., proxy_headers=True, forwarded_allow_ips=...)`
   (`--proxy-headers` was already on; it trusted only loopback, so behind nginx every login came
-  from the web container's address and one attacker could lock everyone out — or rather, all
-  clients shared one budget).
+  from the web container's address: all clients shared one budget per e-mail, and five wrong
+  guesses by anyone locked that account out for everyone).
 - Compose `api`: `FORWARDED_ALLOW_IPS: ${DRIFTWISE_FORWARDED_ALLOW_IPS:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}`.
   Justification (also in `docs/deployment.md`): the web container's address is assigned by
   Docker from those private pools and changes between runs; public clients reaching the API port
@@ -221,3 +221,27 @@ to it.
 `docs/README.md` → 0 broken links/anchors (including `#update-2026-12-20-rustfs-replaces-minio`
 and `../configuration.md#object-storage`).
 **For fix-docs:** `docs/README.md` labels it "0005 Postgres + S3 storage" — already consistent.
+
+### FP-08 — Hardening settings reach the containers; configuration reference complete  (2026-12-25)
+**What:** RESUME §4.2 leftovers inside this workstream's files. The hardening settings
+`DRIFTWISE_MAX_REQUEST_MB`, `DRIFTWISE_LOGIN_MAX_ATTEMPTS`, `DRIFTWISE_LOGIN_WINDOW_SECONDS` and
+`DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` were documented in `backend/README.md` but not passed
+through compose, so setting them in `.env` had no effect on the containers. They are now in the
+shared backend env (defaults = backend defaults) and in `.env.example`.
+`docs/configuration.md` §2 gains rows for them plus `DRIFTWISE_MAX_UPLOAD_MB` and
+`DRIFTWISE_AUTO_MIGRATE`; a script comparing every `Settings` field with the reference now finds
+none missing. Other RESUME §4.2 items are outside this workstream (frontend flaky test,
+screenshots, upload `accept`, error toasts, mobile tabs → fix-web; `demo.gif` references and
+SECURITY.md → fix-docs; none of the `demo.gif` mentions are in files owned here).
+**Tests:** `.env.example` = compose defaults diff → identical; compose `config -q` (default,
+demo, dev override, Caddy). Real stack (`-p fixplat`, images rebuilt, demo profile healthy in
+57 s) started with `DRIFTWISE_LOGIN_MAX_ATTEMPTS=3`: the api container's env shows all five
+variables; 4 wrong logins → `401 401 401 429` (passthrough works); `smoke.sh` 6/6,
+`smoke.ps1` 6/6; via :13000 `/healthz` 200, `/api/v1/system/info` 200, `/readyz` 404,
+`/metrics` 404; `down -v` → no `fixplat` containers or volumes. Backend `ruff`,
+`ruff format --check`, `mypy` clean; `pytest -q` → 531 passed, 2 skipped. Link check of
+`docs/configuration.md` → 0 broken.
+**Docs updated:** `docs/configuration.md`.
+**For fix-docs:** CHANGELOG: "Fixed: `DRIFTWISE_LOGIN_MAX_ATTEMPTS`, `DRIFTWISE_LOGIN_WINDOW_SECONDS`,
+`DRIFTWISE_MAX_REQUEST_MB` and `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` set in `.env` now reach
+the containers."
