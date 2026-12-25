@@ -1,5 +1,7 @@
 # Handoff log
 
+> **Handover 2026-12-25.** Start with [`RESUME.md`](RESUME.md) for branch state, verification results and the exact next steps.
+
 One entry per task, newest at the bottom. Each entry says what changed, how it was tested,
 and what the next person needs to know. Task IDs refer to [`ROADMAP.md`](ROADMAP.md).
 
