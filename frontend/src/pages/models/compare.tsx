@@ -34,6 +34,12 @@ const METRICS = [
   "log_loss",
 ];
 
+/** Minimum column widths (rem) of the metrics table: labels (w-40), each version (value + delta). */
+const METRIC_COL_REM = 10;
+const VERSION_COL_REM = 10.5;
+/** Minimum width per column of the parameters table (names and values are short mono strings). */
+const PARAM_COL_REM = 8.5;
+
 function best(metric: string, versions: ModelVersionDetail[]): number | undefined {
   const values = versions.map((v) => v.metrics[metric]).filter((x): x is number => x !== undefined);
   if (!values.length) return undefined;
@@ -128,8 +134,20 @@ export default function ComparePage() {
                 </CardDescription>
               </div>
             </CardHeader>
+            {/* Fixed layout: the metric column keeps its width and the version columns share the
+                rest equally; on narrow screens the table scrolls inside its card instead of
+                squeezing labels onto several lines. */}
             <TableContainer>
-              <Table>
+              <Table
+                className="table-fixed"
+                style={{ minWidth: `${METRIC_COL_REM + data.length * VERSION_COL_REM}rem` }}
+              >
+                <colgroup>
+                  <col className="w-40 lg:w-56" />
+                  {data.map((v) => (
+                    <col key={v.version} />
+                  ))}
+                </colgroup>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead>Metric</TableHead>
@@ -152,11 +170,13 @@ export default function ComparePage() {
                     const top = best(m, data);
                     return (
                       <TableRow key={m}>
-                        <TableCell className="text-muted-foreground">{metricLabel(m)}</TableCell>
+                        <TableCell className="whitespace-nowrap text-muted-foreground">
+                          {metricLabel(m)}
+                        </TableCell>
                         {data.map((v, i) => {
                           const val = v.metrics[m];
                           return (
-                            <TableCell key={v.version} className="text-right">
+                            <TableCell key={v.version} className="text-right whitespace-nowrap">
                               <span
                                 className={cn(
                                   "tabular font-medium",
@@ -198,7 +218,7 @@ export default function ComparePage() {
                 </div>
               </CardHeader>
               <TableContainer>
-                <Table>
+                <Table style={{ minWidth: `${PARAM_COL_REM * (data.length + 1)}rem` }}>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent">
                       <TableHead>Parameter</TableHead>
@@ -215,7 +235,7 @@ export default function ComparePage() {
                       const differs = new Set(vals).size > 1;
                       return (
                         <TableRow key={k} className={cn(differs && "bg-warning-soft/40")}>
-                          <TableCell className="h-9 font-mono text-xs text-muted-foreground">
+                          <TableCell className="h-9 font-mono text-xs whitespace-nowrap text-muted-foreground">
                             {differs && <span className="sr-only">Differs: </span>}
                             {k}
                           </TableCell>

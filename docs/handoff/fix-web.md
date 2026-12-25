@@ -118,3 +118,38 @@ accepts, couldn't be picked) and the client size check was a hard-coded 50 with 
 :5491) **76 passed, 0 failed** (48 skipped).
 
 **Spec deviations** — `SystemInfo.max_upload_mb?` (optional, read only if the API sends it).
+
+---
+
+## 4 · Mobile: model tabs scroll inside their bar; compare table columns
+
+**What**
+- `components/ui/tabs.tsx`: underline `TabsList` is now a scrolling bar — hidden scrollbar,
+  `overscroll-x-contain`, a CSS mask that fades whichever edge hides more tabs
+  (`data-overflow-start` / `data-overflow-end`), and the active tab is scrolled into view when it
+  changes or when the bar's layout changes (ResizeObserver on the bar and each tab,
+  MutationObserver for `data-state`) — never in response to the user's own scrolling. Pill tabs
+  are unchanged.
+- `pages/models/compare.tsx`: the metrics table uses a fixed layout with a `<colgroup>` — label
+  column `w-40 lg:w-56`, version columns equal — and a minimum width (10 rem + 10.5 rem per
+  version), so labels no longer wrap to two lines ("F1 / (macro)") and the deltas no longer drop
+  under the values at 390 px; the table scrolls inside its card instead. Parameter names don't
+  wrap either.
+
+**Why** — `docs/handoff/e2e.md` known gaps / RESUME.md §4 step 2: at 390 px the tab bar cut labels
+off with no affordance and a deep link to `/policy` showed no selected tab; the compare table's
+first column was squeezed.
+
+**Tests / dry run**
+- New `components/__tests__/tabs.test.tsx` (4): fades follow the scroll position, no fade when
+  everything fits, active tab scrolled into view, pill variant untouched.
+- e2e `navigation.spec.ts`: the no-sideways-scroll check now runs at **412 and 390 px** over 14
+  routes (every model tab, version detail, compare, playground, jobs, monitoring, datasets,
+  settings); new "model tabs scroll inside their bar with faded edges" (deep link to Policy is in
+  view with a start fade; scrolling back flips the fade; a clicked tab stays visible).
+- Visual check (390 and 1440 px captures of model detail, policy tab and compare, reviewed).
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 21 files,
+  **185 passed** (statements 88.85 %, branches 79.65 %, functions 83.94 %, lines 90.55 %) ·
+  `build` / `build:demo` OK · Playwright (Docker, :5491) **78 passed, 0 failed** (50 skipped).
+
+**Docs** — `docs/frontend.md` (Tabs), `frontend/README.md` (e2e table).
