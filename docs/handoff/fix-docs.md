@@ -67,3 +67,26 @@ anchors `architecture.md#9-security-model`, `ml-core.md#92-logging-a-training-ru
 **Docs updated:** `SECURITY.md`, `docs/architecture.md`, `docs/ml-core.md`.
 **Next / caveats:** if `fix-platform` keeps `/readyz` on the web port, drop "and `/readyz`" from
 SECURITY.md's operator section and `architecture.md` §9 *Network*.
+
+### FD-03 — CHANGELOG `[1.0.0]` completed  (2026-12-25)
+**What:** Rebuilt the `[1.0.0]` entry from every handoff log (core, api, web, infra, platform,
+e2e, docs, hardening) with *Added*, *Changed*, *Security*, *Performance*, *Removed* and
+*Fixed* sections. New in *Added*: CLI, demo seed, migrations `0001`–`0003`, Evidently extra,
+worker cancellation/orphan recovery, test suites (500+ backend, 150 frontend, 74 Playwright with
+axe), CI matrix incl. PowerShell smoke, benchmarks, generated screenshots and demo tour.
+*Changed* gained the `127.0.0.1` API default, MLflow job runner off and slower demo simulator
+(platform PL-03), UTF-8/LF files and portable SQLite URLs (P6-03). *Security* summarises the 13
+hardening findings plus the dependency floors and route guard tests; *Performance* gives the
+measured deltas from `docs/performance.md` / hardening P6-02; *Removed* lists the legacy `src/`,
+`requirements.txt`, `data/reference/` and `reports/` (api legacy removal, platform PL-02).
+Bugs found and fixed during the build that never shipped (e.g. predict's `source` default, the
+seed/scheduler race, the categorical drift crash) are deliberately not listed as *Fixed*.
+**Why:** The entry predated wave 2 and omitted security, performance and removals.
+**Tests / dry run:** each line traced to a handoff entry; numbers re-checked: 41 paths /
+49 operations (`docs/api/openapi.json`), `MLFLOW_ENABLE_JOB_EXECUTION=false` and
+`--n 20 --interval 10` (`docker-compose.yml`), `recover_orphans` (`worker/runner.py`), dependency
+floors (`backend/pyproject.toml`, hardening P6-01g). Link check → 0 broken.
+**Docs updated:** `CHANGELOG.md`.
+**Next / caveats:** wave-3 fixes (fix-platform, fix-web) should add their user-visible changes
+under `[1.0.0]` (e.g. `/metrics` no longer proxied by the web container, new upload error toasts)
+when they land.
