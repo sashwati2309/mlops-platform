@@ -62,7 +62,7 @@ export function VersionsTab({
   const [rollbackTarget, setRollbackTarget] = useState<ModelVersion | null>(null);
 
   if (versions.isError)
-    return <ErrorState error={versions.error} onRetry={() => versions.refetch()} />;
+    return <ErrorState error={versions.error} onRetry={() => versions.refetch()} back={null} />;
   if (versions.isPending) return <Skeleton className="h-96 rounded-xl" />;
   const list = versions.data;
   if (!list.length)

@@ -180,5 +180,14 @@ describe("Playground", () => {
     await findHeading("Playground");
     const btn = await screen.findByRole("button", { name: /Predict/ });
     expect(btn).toHaveAttribute("aria-disabled", "true");
+    // Said inline too, not only in a hover tooltip.
+    expect(btn).toHaveAccessibleDescription(/sending predictions needs the Editor role/);
+  });
+
+  it("offers a way back from a job that doesn't exist", async () => {
+    renderApp("/jobs/99999");
+    expect(await screen.findByText("Not found")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /All jobs/ })).toHaveAttribute("href", "/jobs");
+    expect(screen.queryByRole("button", { name: /Try again/ })).not.toBeInTheDocument();
   });
 });

@@ -195,9 +195,27 @@ describe("Model detail", () => {
     expect(screen.getByRole("switch", { name: "Retrain on drift" })).toBeDisabled();
   });
 
-  it("shows a not-found state for unknown models", async () => {
+  it("shows a not-found state for unknown models with a way back", async () => {
     renderApp("/models/nope");
     expect(await screen.findByText(/Model 'nope' not found/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Back to models/ })).toHaveAttribute("href", "/models");
+  });
+
+  it("leads from an unknown version back to the versions", async () => {
+    renderApp("/models/iris-classifier/versions/99");
+    expect(await screen.findByRole("link", { name: /Back to versions/ })).toHaveAttribute(
+      "href",
+      "/models/iris-classifier/versions",
+    );
+  });
+
+  it("leads from an unknown tab back to the model", async () => {
+    renderApp("/models/iris-classifier/bogus");
+    expect(await screen.findByText("Page not found")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Back to model/ })).toHaveAttribute(
+      "href",
+      "/models/iris-classifier",
+    );
   });
 });
 

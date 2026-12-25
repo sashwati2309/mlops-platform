@@ -211,3 +211,37 @@ coordinator-approved API additions in `W4_CONTRACT.md`, which `w4-backend` imple
   `build` / `build:demo` OK · Playwright **86 passed, 0 failed** (50 skipped).
 
 **Docs** — `docs/frontend.md` (Datasets and references), `frontend/README.md` (e2e table).
+
+---
+
+## 6 · R-27 / R-28 / R-29 — ways out of errors, viewer polish, a clean console
+
+**What**
+- R-27: `ErrorState` shows a primary "Back to …" link on detail pages, derived from the path by
+  `backLinkFor()` (model → Back to models, version → Back to versions, compare → Back to model, job
+  → All jobs, report → Back to monitoring, dataset → Back to datasets, run → Back to experiments);
+  an explicit `back` prop overrides it (`null` inside model tabs; the invalid-tab state goes back to
+  the model). Works outside a router too (isolated component tests).
+- R-28: the playground footer says inline why Predict is disabled for viewers (also the button's
+  `aria-describedby`) and when there's no champion; `useApiKeys(enabled)` — the API-keys page no
+  longer fetches `/api-keys` for viewers (no 403 in the console).
+- R-29: `hydrateFallbackElement` (the full-page loader) on both root routes removes React Router's
+  "No HydrateFallback element provided" warning on every load; the playground's model `Select` is
+  controlled from the first render (`""` until models load).
+- New `e2e/console.spec.ts`: 29 routes (24 as admin, 5 as viewer) + a run detail + the sign-in page
+  fail on any console error/warning or uncaught exception, with an explicit allow-list for tooling
+  noise (`[vite]`, `[MSW]`, React DevTools hint). Verified it bites: with the HydrateFallback and
+  the API-keys gating temporarily reverted, `/jobs` failed on the HydrateFallback warning and
+  `/settings/api-keys` (viewer) on it plus the 403 "Failed to load resource" error; both restored.
+
+**Tests / dry run**
+- Unit: `backLinkFor` mapping; not-found job/model/version/tab pages show the right link (no retry
+  for 404s); viewer Predict has the inline description; viewer API-keys page sends no
+  `/api-keys` request (MSW `request:start` listener).
+- e2e: console spec (31 tests); navigation "unknown model … with a way back" and "unknown job
+  leads back to all jobs"; roles spec asserts the inline Predict note.
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 25 files,
+  **241 passed** (statements 89.70 %, branches 81.17 %, functions 85.10 %, lines 91.22 %) ·
+  `build` / `build:demo` OK · Playwright **118 passed, 0 failed** (50 skipped).
+
+**Docs** — `docs/frontend.md` (error states, console guarantee), `frontend/README.md` (e2e table).
