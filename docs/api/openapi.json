@@ -4749,7 +4749,7 @@
               }
             ],
             "title": "Label",
-            "description": "Class name or class index.",
+            "description": "Class name, or class index when the class names are not numbers.",
             "examples": [
               "versicolor"
             ]

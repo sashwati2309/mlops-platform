@@ -105,6 +105,21 @@ class TestInferSchema:
         with pytest.raises(SchemaError, match="not found"):
             ds.infer_schema(df, "label")
 
+    @pytest.mark.parametrize(
+        ("values", "expected"),
+        [
+            ([2, 1, 2], ("1", "2")),
+            ([1.0, 2.0, None], ("1", "2")),
+            ([10, 9, 3], ("3", "9", "10")),  # numeric order, not "10" < "3"
+            (["1", "2"], ("1", "2")),
+            (["dog", "cat", " cat"], ("cat", "dog")),
+            ([True, False], ("False", "True")),
+        ],
+    )
+    def test_class_names_from_data(self, values: list[object], expected: tuple[str, ...]) -> None:
+        df = pd.DataFrame({"x": [float(i) for i in range(len(values))], "y": values})
+        assert ds.infer_schema(df, "y").class_names == expected
+
 
 class TestSplit:
     def test_stratified_and_deterministic(
@@ -159,7 +174,8 @@ class TestBuildTrainingFrame:
         fb = _feedback(iris_df, iris_schema, 50)
         frame = ds.build_training_frame(iris_df, fb, iris_schema)
         assert (frame[ds.SOURCE_COLUMN] == ds.SOURCE_PRODUCTION).sum() == 50
-        assert frame["species"].dtype == np.int64
+        # labels leave as class names so the frame can be validated again without ambiguity
+        assert set(frame["species"]) == set(iris_schema.class_names)
         assert "row" not in frame.columns
 
     def test_caps_feedback_keeping_newest(
@@ -205,6 +221,15 @@ class TestBuildTrainingFrame:
         fb = _feedback(iris_df, iris_schema, 1000)
         frame = ds.build_training_frame(iris_df, fb, iris_schema, max_feedback_fraction=fraction)
         assert (frame[ds.SOURCE_COLUMN] == ds.SOURCE_PRODUCTION).sum() == expected
+
+    def test_numeric_class_names_survive_a_second_validation(self) -> None:
+        schema = ds.infer_schema(pd.DataFrame({"x": [0.0, 1.0], "y": [1, 2]}), "y")
+        reference = pd.DataFrame({"x": [0.1, 0.2, 0.9, 1.1], "y": [1, 1, 2, 2]})
+        feedback = pd.DataFrame({"x": [1.0], "y": ["2"]})
+        frame = ds.build_training_frame(reference, feedback, schema)
+        assert frame["y"].tolist() == ["1", "1", "2", "2", "2"]
+        again = schema.validate_frame(frame, require_target=True)
+        assert again["y"].tolist() == [0, 0, 1, 1, 1]
 
     def test_errors(self, iris_df: pd.DataFrame, iris_schema: DatasetSchema) -> None:
         with pytest.raises(ValueError, match="max_feedback_fraction"):

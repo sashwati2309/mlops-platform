@@ -94,11 +94,10 @@ class TestGenerateTraffic:
             iris_df, iris_schema, 300, drift=0.7, seed=9, include_target=True
         )
         assert list(traffic.columns) == [*iris_schema.feature_names, "species"]
-        assert traffic["species"].dtype == np.int64
-        assert set(traffic["species"]) == {0, 1, 2}
+        assert set(traffic["species"]) == set(iris_schema.class_names)  # names, not positions
         # without drift the sampled class still matches the jittered features' neighbourhood
         clean = generate_traffic(iris_df, iris_schema, 300, seed=9, include_target=True)
-        setosa = clean[clean["species"] == 0]
+        setosa = clean[clean["species"] == "setosa"]
         assert setosa["petal_length"].max() < 2.5
         with pytest.raises(SchemaError, match="species"):
             generate_traffic(iris_df.drop(columns="species"), iris_schema, 5, include_target=True)
@@ -174,7 +173,7 @@ class TestLabelWithNoise:
     ) -> None:
         traffic = generate_traffic(iris_df, iris_schema, 60, drift=0.5, seed=4, include_target=True)
         labels = label_with_noise(traffic, None, iris_schema, noise=0.0)
-        assert labels == iris_schema.decode_labels(traffic["species"])
+        assert labels == traffic["species"].tolist()
         with pytest.raises(ValueError, match="no 'species' column"):
             label_with_noise(traffic.drop(columns="species"), None, iris_schema)
 

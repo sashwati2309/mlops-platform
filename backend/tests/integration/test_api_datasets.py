@@ -150,3 +150,54 @@ def test_model_from_uploaded_dataset(env: Env) -> None:
         headers=env.auth.editor,
     )
     assert bad.status_code == 422
+
+
+def test_model_from_integer_labels_trains_serves_and_takes_feedback(env: Env) -> None:
+    """R-04: a CSV whose target is 1/2 (not 0..k-1) is fully usable end to end."""
+    import uuid
+
+    frame = iris_frame()
+    frame = frame[frame["species"] < 2].rename(columns={"species": "label"})
+    frame["label"] = frame["label"] + 1  # labels 1 and 2
+    ds = upload(env, frame, name="int-labels").json()
+    name = f"int-labels-{uuid.uuid4().hex[:6]}"
+    r = env.client.post(
+        f"{API}/models",
+        json={"name": name, "display_name": "Ints", "dataset": f"dataset:{ds['id']}"},
+        headers=env.auth.editor,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["class_names"] == ["1", "2"]
+    env.run_jobs()
+    job = env.client.get(f"{API}/jobs/{r.json()['initial_job_id']}", headers=env.auth.viewer)
+    assert job.json()["status"] == "succeeded", job.json()["logs"]
+    assert job.json()["result"]["metrics"]["accuracy"] > 0.9
+
+    rows = frame.drop(columns="label").head(2).to_dict("records")
+    predicted = env.client.post(
+        f"{API}/models/{name}/predict", json={"instances": rows}, headers=env.auth.editor
+    )
+    assert predicted.status_code == 200, predicted.text
+    item = predicted.json()["predictions"][0]
+    assert item["prediction"] == "1"
+    assert item["class_index"] == 0
+
+    feedback = env.client.post(
+        f"{API}/predictions/{item['id']}/feedback", json={"label": 2}, headers=env.auth.editor
+    )
+    assert feedback.status_code == 200, feedback.text
+    assert feedback.json()["label"] == "2"
+    for bad in (0, 3, True, "0"):
+        r = env.client.post(
+            f"{API}/predictions/{item['id']}/feedback",
+            json={"label": bad},
+            headers=env.auth.editor,
+        )
+        assert r.status_code == 422, (bad, r.text)
+    # a retrain merges labelled production rows (class names) with the reference correctly
+    retrain = env.client.post(
+        f"{API}/jobs", json={"type": "train", "model_name": name}, headers=env.auth.editor
+    ).json()
+    env.run_jobs()
+    done = env.client.get(f"{API}/jobs/{retrain['id']}", headers=env.auth.viewer).json()
+    assert done["status"] == "succeeded", done["logs"]

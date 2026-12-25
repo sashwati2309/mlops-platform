@@ -47,7 +47,7 @@ def generate_traffic(
     a fixed ``seed``.
 
     With ``include_target=True`` (and a labeled reference) the target column of each
-    sampled source row is appended. This models *measurement drift*: the inputs
+    sampled source row is appended, as class names. This models *measurement drift*: the inputs
     shift but the true class does not, so a model trained on the reference degrades
     and retraining on labeled production data recovers accuracy.
     """
@@ -85,7 +85,8 @@ def generate_traffic(
     sample[:, non_negative] = np.clip(sample[:, non_negative], 0.0, None)
     traffic = pd.DataFrame(np.round(sample, 4), columns=features)
     if include_target:
-        traffic[schema.target] = data[schema.target].to_numpy(dtype=np.int64)[rows]
+        names = np.asarray(schema.class_names, dtype=object)
+        traffic[schema.target] = names[data[schema.target].to_numpy(dtype=np.int64)[rows]]
     return traffic
 
 
@@ -116,7 +117,7 @@ def label_with_noise(
         labels = schema.encode_labels(df[schema.target].tolist())
     else:
         features = schema.validate_frame(df)[schema.feature_names]
-        labels = schema.encode_labels(list(np.asarray(true_model.predict(features))))
+        labels = schema.indices_of(list(np.asarray(true_model.predict(features))))
     rng = np.random.default_rng(seed)
     flip = rng.random(len(labels)) < noise
     if flip.any():

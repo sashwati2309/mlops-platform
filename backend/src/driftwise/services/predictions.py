@@ -99,26 +99,20 @@ def labeled_feedback_frame(session: Session, model: MLModel, schema: DatasetSche
 
 # ----------------------------------------------------------------------------- feedback
 def normalize_label(schema: DatasetSchema, label: str | int) -> str:
-    """Accept a class name or a class index (int or digit string); return the class name."""
+    """Return the class name for a label given as a class name or, where the schema allows it,
+    a class index (see :meth:`DatasetSchema.encode_labels`). Booleans are never labels."""
     from driftwise.core.schema import SchemaError
 
-    value: str | int = label
-    if isinstance(label, str):
-        stripped = label.strip()
-        if stripped in schema.class_names:
-            return stripped
-        value = int(stripped) if stripped.lstrip("-").isdigit() else stripped
-    if isinstance(value, bool):
-        value = int(value)
     try:
-        index = int(schema.encode_labels([value])[0])
-    except (SchemaError, ValueError, IndexError) as exc:
+        if isinstance(label, bool):
+            raise SchemaError("booleans are not class labels")
+        return schema.label_names([label])[0]
+    except SchemaError as exc:
         raise ValidationFailedError(
             f"Unknown label {label!r}",
             code="invalid_label",
             details={"label": str(label), "allowed": list(schema.class_names)},
         ) from exc
-    return schema.class_names[index]
 
 
 def label_prediction(
