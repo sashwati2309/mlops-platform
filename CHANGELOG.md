@@ -11,6 +11,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 The first product release: the side project `mlops-platform` becomes **Driftwise**, a
 self-healing MLOps platform that trains, ships, monitors and retrains models on autopilot.
+The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/HANDOFF.md).
 
 ### Added
 
@@ -20,60 +21,132 @@ self-healing MLOps platform that trains, ships, monitors and retrains models on 
 - **ML core library** (`driftwise.core`) — dataset schemas and validation, built-in datasets
   (iris, wine, breast cancer), deterministic training (random forest, gradient boosting,
   logistic regression), full evaluation metrics, a native drift engine (KS, PSI and
-  Jensen–Shannon per feature plus prediction drift), a promotion policy engine and a synthetic
-  traffic simulator with controllable drift.
+  Jensen–Shannon per feature plus prediction drift), a promotion gate with five decision codes
+  that re-scores the champion on the candidate's hold-out set, and a synthetic traffic
+  simulator with controllable drift. Optional Evidently HTML export (`[evidently]` extra).
 - **MLflow 3 registry integration** using model aliases (`champion`, `challenger`, `previous`)
-  instead of the deprecated stages.
-- **Control-plane REST API** (FastAPI) — models and versions, compare, promote, rollback,
-  serving with hot reload of the champion, predictions and feedback, live accuracy, drift
-  reports and timelines, datasets with profiling, automation policies, jobs, activity log,
-  OpenAPI docs, `/healthz`, `/readyz` and Prometheus `/metrics`.
-- **Security** — bcrypt-hashed passwords, JWT sessions, hashed API keys, role-based access
-  control (viewer, editor, admin) and an audit trail of every lifecycle action.
+  instead of the deprecated stages; models are logged in the skops format.
+- **Control-plane REST API** (FastAPI, 41 paths) — models and versions, compare, promote,
+  rollback, serving with hot reload of the champion, predictions and feedback, live accuracy,
+  drift reports and timelines, datasets with profiling, automation policies, jobs, activity log,
+  overview and traffic aggregates, OpenAPI docs (exported to `docs/api/openapi.json` and kept
+  current by a snapshot test), `/healthz`, `/readyz` and Prometheus `/metrics`.
+- **Accounts and access** — bcrypt-hashed passwords, JWT sessions, hashed API keys, role-based
+  access control (viewer, editor, admin) and an audit trail of every lifecycle action.
 - **Worker and scheduler** — database-backed job queue with atomic claiming, live job logs and
-  progress, scheduled drift checks and automatic retraining.
+  progress, cancellation, orphan recovery, scheduled drift checks and automatic retraining with
+  a cooldown.
+- **`driftwise` CLI** — `api`, `worker`, `dev [--demo]` (SQLite, local MLflow, in-process
+  worker), `migrate`, `seed [--demo]`, `train`, `promote`, `drift`, `simulate [--forever]`,
+  `create-user`, `export-openapi`, `version`.
+- **Demo data** — `driftwise seed --demo` replays a 14-day story (iris drifts and recovers
+  after an automatic retrain; breast-cancer screening shows a warning) with ~10k predictions,
+  29 drift reports, jobs, events and demo users, in about 20 seconds.
+- **Database migrations** — Alembic `0001` (schema), `0002` (`users.password_changed_at`) and
+  `0003` (indexes for hot queries), applied on start-up under a Postgres advisory lock.
 - **Web console** (React 19 + TypeScript) — overview dashboard, models, version detail and
   comparison, experiments and runs, jobs with live logs, monitoring with drift heatmaps and
   feature histograms, prediction playground, datasets, activity log and settings; dark and
-  light themes, command palette and a fully mocked demo mode.
-- **One-command setup** on Windows, macOS and Linux — rewritten Docker Compose stack
-  (Postgres, RustFS object storage, MLflow, API, worker, web) with health-gated startup, automatic bucket
+  light themes, ⌘K command palette, mobile layout, a `/__ui` component gallery and a fully
+  mocked demo mode (MSW).
+- **One-command setup** on Windows, macOS and Linux — Docker Compose stack (Postgres, RustFS
+  object storage, MLflow, API, worker, web) with health-gated start-up, automatic bucket
   creation, a `demo` profile with seeded models and live traffic, `Makefile`, `scripts/dev.sh`
-  and `scripts/dev.ps1`, a no-Docker dev mode and full-stack smoke tests.
+  and `scripts/dev.ps1`, a `doctor` prerequisite check, a no-Docker dev mode and full-stack smoke
+  tests (`scripts/smoke.sh`, `scripts/smoke.ps1`).
 - **Production deployment** — non-root multi-stage images, nginx with security headers, a Caddy
   HTTPS overlay, configuration reference, deployment guide with backups and upgrades.
-- **CI/CD** — GitHub Actions for lint, type checks, unit/integration/component/e2e tests with
-  coverage, Docker builds and a compose smoke test; a tag-triggered release workflow that
-  publishes multi-arch images to GHCR.
+- **Tests** — 500+ backend tests (unit, integration, the full closed loop, an RBAC matrix over
+  every route, SQLite and PostgreSQL), 150 frontend unit/component/page tests with an axe
+  audit, and a Playwright suite of 74 end-to-end tests (desktop and mobile, axe checks on
+  16 pages in both themes) plus an opt-in real-backend spec.
+- **CI/CD** — GitHub Actions for lint, type checks, backend tests on Python 3.11/3.12 with
+  SQLite and PostgreSQL (85 % coverage floor), frontend tests and builds, Playwright e2e, infra
+  checks, Docker builds and a compose smoke test (Bash and PowerShell); a tag-triggered release
+  workflow that publishes multi-arch images to GHCR (prepared, not yet triggered).
+- **Benchmarks** — `backend/benchmarks/` generates 50,000 predictions of synthetic history and
+  measures 15 read endpoints and single-row predict latency; results in
+  [`docs/performance.md`](docs/performance.md).
+- **Docs assets generated by script** — 42 screenshots (20 pages × dark/light plus phone
+  layouts), the README hero and an animated demo tour (`docs/assets/demo.webp`), via
+  `npm run screenshots` and `npm run demo:record` with a pinned clock for reproducible images.
 - **Project hygiene** — pre-commit hooks, Dependabot, issue and PR templates, contributing
   guide, security policy and code of conduct.
-- **Documentation** — setup guide, user guide, use cases, architecture, API reference, testing
-  guide, ADRs and a task-by-task handoff log.
+- **Documentation** — setup guide, user guide with a 10-minute closed-loop tutorial, use cases,
+  architecture with diagrams, API reference, ML core and drift maths, configuration,
+  deployment, performance, testing guide, glossary, ADRs, a showcase kit and a task-by-task
+  handoff log.
 
 ### Changed
 
-- Training now uses the reference dataset **plus labeled production data**, so retrained models
-  learn the drifted distribution.
+- Training now uses the reference dataset **plus labeled production data** (capped by
+  `max_feedback_fraction`), so retrained models learn the drifted distribution.
 - Prediction logging writes one database row per prediction instead of one MLflow run.
-- Configuration comes from environment variables with documented defaults instead of values
-  hard-coded in scripts and compose files.
-
+- Configuration comes from `DRIFTWISE_*` environment variables with documented defaults instead
+  of values hard-coded in scripts and compose files.
 - **Object storage:** the default S3 store is now [RustFS](https://github.com/rustfs/rustfs)
   (Apache-2.0) instead of MinIO, whose Community Edition images are no longer published. The
   compose services are `objectstore` / `objectstore-init` (volume `objectstore-data`), settings
   are `DRIFTWISE_OBJECT_STORE_*` (image, endpoint, credentials, ports, console URL) and the API
   field `minio_console_url` is now `object_store_console_url`. MinIO or any external S3 service
   is a configuration change; `DRIFTWISE_MINIO_CONSOLE_URL` is still read as a deprecated alias.
+- `driftwise api` binds to `127.0.0.1` by default; the Docker image passes `--host 0.0.0.0`
+  explicitly.
+- The compose stack disables MLflow 3's GenAI job runner by default
+  (`MLFLOW_ENABLE_JOB_EXECUTION=false`; idle MLflow memory 2.2 GiB → 0.7 GiB) and the demo
+  simulator sends 20 predictions every 10 seconds instead of 200.
+- Every file Driftwise writes (stored CSVs, the exported OpenAPI document) is UTF-8 with LF
+  line endings on every OS, and SQLite URLs are built portably from Windows or POSIX paths.
+
+### Security
+
+- **Model loading no longer trusts artifact contents:** models are loaded only as skops files
+  with Driftwise's own type allow-list; pickle artifacts, bundled code and paths outside the
+  model directory are refused (`500 untrusted_model`). Previously anyone able to write to MLflow
+  or the object store could get code execution in the API and worker.
+- A password change revokes every access token issued before it (`401 token_revoked`).
+- Sign-in is rate-limited per e-mail and client address (`429 rate_limited` with `Retry-After`;
+  `DRIFTWISE_LOGIN_MAX_ATTEMPTS`, `DRIFTWISE_LOGIN_WINDOW_SECONDS`) and takes the same time for
+  unknown e-mails and wrong passwords.
+- Request bodies are limited while they stream (`DRIFTWISE_MAX_REQUEST_MB`, uploads
+  `DRIFTWISE_MAX_UPLOAD_MB`) and refused with `413 payload_too_large`.
+- Production start-up refuses weak or placeholder secret keys (including the compose default),
+  short admin passwords and `DRIFTWISE_CORS_ORIGINS=*`.
+- CORS no longer allows credentials and lists explicit methods and headers; API responses carry
+  `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, a deny-all CSP and `no-store`.
+- Uploads accept CSV text only (extension allow-list, no binary content, at most 1,000,000
+  rows); client paths never reach dataset names; predictions copy only schema features and
+  refuse non-finite values; the events type filter escapes `LIKE` wildcards.
+- Client request ids are validated and text logs escape control characters (no log injection).
+- Dependency floors raised to the first releases without known advisories (`starlette>=1.3.1`,
+  `mlflow>=3.18`, `scikit-learn>=1.5`, `python-multipart>=0.0.31`, `pyjwt>=2.15`,
+  `pytest>=9.0.3`); `pip-audit`, `npm audit` and `bandit` are clean.
+- Tests enumerate every API route and fail if one answers without credentials or allows a role
+  below the one in the specification.
+
+### Performance
+
+- New indexes (`ix_predictions_label_at`, `ix_events_model_created`): the labelled-predictions
+  KPI on Postgres went from a 13 ms sequential scan to a 0.24 ms index-only scan.
+- Traffic and live-accuracy aggregates are bucketed in SQL: 7-day traffic 104 → 66 ms (SQLite)
+  and 131 → 74 ms (Postgres), 14-day performance 101 → 55 ms (SQLite) on 50,000 predictions.
+- Predict fast path for all-numeric rows: logistic-regression single-row predict p50 25 → 7 ms
+  in-process.
+- Champion re-checks run in the background: a slow or unreachable MLflow delays at most one
+  request by `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` (1 s) instead of blocking serving; MLflow
+  HTTP calls get a 30 s timeout and two retries by default.
 
 ### Removed
 
-- The Streamlit dashboard, the per-script Docker images (`docker/Dockerfile.*`) and the
-  host-specific `D:/…` volume mount.
+- The legacy `src/` scripts (training, promotion, inference, drift detection, automation and
+  the empty API skeleton), replaced by the `driftwise` package.
+- The Streamlit dashboard, the per-script Docker images (`docker/Dockerfile.*`), the root
+  `requirements.txt`, `data/reference/`, `reports/` and the host-specific `D:/…` volume mount.
 
 ### Fixed
 
 - The reference dataset is no longer overwritten by retraining.
-- The inference service no longer crashes when no model has been promoted yet.
+- The inference service no longer crashes when no model has been promoted yet (`409` instead).
 - `MLFOW_REGISTRY_URI` typo in the legacy inference image.
 - Manual steps on a fresh install (exporting `.env` in PowerShell, creating the artifact bucket
   by hand in the MinIO console) are automated.
