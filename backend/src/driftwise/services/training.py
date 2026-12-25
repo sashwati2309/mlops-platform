@@ -227,7 +227,7 @@ def run_training(
 
 def _champion_metrics(
     ctx: AppContext, model: MLModel, champion: Any, result: Any, schema: Any
-) -> tuple[dict[str, float] | None, str | None]:
+) -> tuple[dict[str, float], str]:
     """Score the champion on the candidate's hold-out; fall back to its logged metrics."""
     from driftwise.core.evaluation import evaluate
 
@@ -243,4 +243,5 @@ def _champion_metrics(
             champion.version,
             exc,
         )
-        return (dict(champion.metrics) or None), "logged"
+        # Empty, not None: None means "no champion" and would promote the candidate unchecked.
+        return dict(champion.metrics), "logged"
