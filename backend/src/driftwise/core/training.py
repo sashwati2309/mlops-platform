@@ -36,6 +36,7 @@ __all__ = [
     "build_pipeline",
     "resolve_hyperparams",
     "train",
+    "validate_hyperparams",
 ]
 
 Algorithm = Literal["random_forest", "gradient_boosting", "logistic_regression"]
@@ -138,6 +139,26 @@ def resolve_hyperparams(algorithm: str, overrides: dict[str, Any] | None = None)
     if unknown:
         raise ValueError(f"unknown hyperparameters for {algorithm}: {', '.join(unknown)}")
     return resolved
+
+
+def validate_hyperparams(algorithm: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve ``overrides`` and check names, types and ranges without training anything.
+
+    Unknown names raise as in :func:`resolve_hyperparams`; values are checked with scikit-learn's
+    own parameter validation (the same check ``fit`` would run), so ``n_estimators=-5`` or
+    ``max_depth="deep"`` fail here, at enqueue time, instead of in a background job. Returns the
+    resolved hyperparameters; raises ``ValueError`` with scikit-learn's message.
+    """
+    params = resolve_hyperparams(algorithm, overrides)
+    algo = cast(Algorithm, algorithm)
+    try:
+        estimator = _ESTIMATORS[algo](**params)
+        check = getattr(estimator, "_validate_params", None)
+        if check is not None:  # scikit-learn >= 1.2
+            check()
+    except (TypeError, ValueError) as exc:
+        raise ValueError(str(exc)) from exc
+    return params
 
 
 def build_pipeline(
