@@ -3,6 +3,7 @@ import {
   clamp,
   cn,
   completeBuckets,
+  dayTicks,
   evenTicks,
   niceScale,
   groupBy,
@@ -13,6 +14,21 @@ import {
 import { can, deniedReason } from "./permissions";
 
 describe("utils", () => {
+  it("puts time-axis ticks on local midnights, thinning long ranges", () => {
+    const from = new Date(2026, 11, 10, 15).getTime();
+    const to = new Date(2026, 11, 13, 9).getTime();
+    expect(dayTicks(from, to)).toEqual([
+      new Date(2026, 11, 11).getTime(),
+      new Date(2026, 11, 12).getTime(),
+      new Date(2026, 11, 13).getTime(),
+    ]);
+    const twoWeeks = dayTicks(new Date(2026, 11, 1).getTime(), new Date(2026, 11, 15).getTime(), 8);
+    expect(twoWeeks.length).toBeLessThanOrEqual(8);
+    expect(twoWeeks[0]).toBe(new Date(2026, 11, 1).getTime());
+    expect(twoWeeks[1]! - twoWeeks[0]!).toBe(2 * 86_400_000);
+    expect(dayTicks(5, 5)).toEqual([]);
+  });
+
   it("builds nice axis scales", () => {
     expect(niceScale([0.74, 0.98])).toEqual({
       domain: [0.7, 1],

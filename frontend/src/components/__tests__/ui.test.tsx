@@ -260,6 +260,22 @@ describe("data display", () => {
     expect(screen.getByText("—")).toBeInTheDocument();
   });
 
+  it("draws a single drift check as a lone dot and nothing for no data", () => {
+    const { container } = render(
+      <>
+        <div data-testid="one">
+          <Sparkline data={[0.4]} />
+        </div>
+        <div data-testid="none">
+          <Sparkline data={[]} />
+        </div>
+      </>,
+    );
+    expect(container.querySelector('[data-testid="one"] [data-slot="spark-dot"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="one"] svg')).toBeNull();
+    expect(container.querySelector('[data-testid="none"] [data-slot="spark-dot"]')).toBeNull();
+  });
+
   it("charts render with accessible labels", async () => {
     render(
       <>
