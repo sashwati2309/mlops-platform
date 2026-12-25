@@ -174,6 +174,20 @@ and Toaster. The `/__ui` route renders all of them in both themes.
 * Sequential data (drift heatmap, confusion matrix) uses one hue from `seq-low` to `seq-high`.
 * Every chart has an `aria-label`, a hover tooltip (`TooltipCard`) and a legend when it has ≥ 2 series.
 
+### Promotion gate decisions
+
+`components/models/gate-decision.tsx` renders the gate's verdict everywhere it appears (job
+detail, version detail): headline per reason code (`DECISION_COPY`, incl. `guardrail_failed`), the
+gate's own message, the primary metric — the champion value is labelled "re-scored on this
+candidate's hold-out", because the gate re-evaluates the champion on the candidate's split — and,
+when the API sends them, the guardrail checks (metric, candidate, champion, change, allowed
+regression, passed). The version page reads the verdict from the training job's `result.decision`
+(`GET /jobs?model=…&status=succeeded`), so a later manual promotion reason (`version.reason`) is
+shown separately as "Reason given: …" instead of replacing it; the API's `auto: ` prefix on
+automatic promotions is stripped for display (`displayReason()`). The policy form shows guardrail
+settings (metrics + allowed regression) only when the policy has `guardrail_metrics`, so older
+APIs keep working.
+
 ## 6. Mock mode
 
 `VITE_API_MOCK=true` (or `--mode mock` / `--mode demo`) makes `main.tsx` start the MSW worker before
@@ -184,7 +198,10 @@ rendering. The same handlers run in Vitest through `msw/node` (`src/mocks/server
 * `mocks/data/drift.ts` — analytic KS/PSI/JS, quantiles and histograms for a given shift
   (memoised), matching the shape of `core/drift.py`'s output.
 * `mocks/data/story.ts` — the scripted 14-day narrative (drift episode → retrain → recovery, a
-  challenger awaiting review, a job running now).
+  candidate rejected by the log-loss guardrail, a challenger awaiting review, a job running now).
+  Events follow the backend's semantics: `drift.detected` (warning) only on a transition into
+  dataset drift, `drift.cleared` on the way out, nothing for sub-threshold feature drift, and one
+  `model.trained` event per version.
 * `mocks/db.ts` — `MockDb`: users, API keys, models, versions, runs, jobs, drift reports, datasets,
   events, traffic buckets. Generated predictions are derived lazily from hashes, so 14 days of
   traffic cost almost nothing. A job engine advances queued/running jobs on every request using

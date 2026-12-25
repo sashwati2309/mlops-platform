@@ -21,6 +21,7 @@ import {
   type ModelStory,
   type VersionSpec,
 } from "./data/story";
+import { isLowerBetter } from "@/lib/utils";
 import { hash01, hashString, Rng, rngFor, round } from "./prng";
 
 const H = 3_600_000;
@@ -243,12 +244,24 @@ function hyperString(h: Record<string, unknown>) {
     .join(", ")}}`;
 }
 
-function decisionFor(
-  candidate: number,
-  champion: number | null,
-  metric: string,
-  minDelta: number,
-): T.PromotionDecision {
+/** Default guardrails of every mock policy (mirrors the assumed W4 policy fields). */
+export const DEFAULT_GUARDRAILS = { metrics: ["log_loss", "roc_auc_ovr"], tolerance: 0.05 };
+
+/**
+ * The promotion gate, like the backend's `core/promotion.py`: the candidate must beat the champion's
+ * primary metric (re-scored on the candidate's hold-out) by `minDelta`, and must not regress on any
+ * guardrail metric by more than the tolerance (W4 contract §7).
+ */
+function decisionFor(opts: {
+  candidate: number;
+  champion: number | null;
+  metric: string;
+  minDelta: number;
+  candidateMetrics?: T.Metrics;
+  championMetrics?: T.Metrics | null;
+  policy?: Pick<T.Policy, "guardrail_metrics" | "guardrail_tolerance">;
+}): T.PromotionDecision {
+  const { candidate, champion, metric, minDelta } = opts;
   if (champion === null) {
     return {
       promote: true,
@@ -262,25 +275,51 @@ function decisionFor(
   }
   const delta = round(candidate - champion);
   const pp = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toFixed(1)} pp`;
-  if (delta >= minDelta) {
+  const tolerance = opts.policy?.guardrail_tolerance ?? DEFAULT_GUARDRAILS.tolerance;
+  const guardrails: T.GuardrailCheck[] = (opts.policy?.guardrail_metrics ?? [])
+    .filter((g) => g !== metric)
+    .map((g) => {
+      const c = opts.candidateMetrics?.[g] ?? null;
+      const ch = opts.championMetrics?.[g] ?? null;
+      const regression = c === null || ch === null ? 0 : isLowerBetter(g) ? c - ch : ch - c;
+      return {
+        metric: g,
+        candidate: c,
+        champion: ch,
+        tolerance,
+        passed: regression <= tolerance + 1e-9,
+      };
+    });
+  const withGuardrails = guardrails.length ? { guardrails } : {};
+  const base = { metric, candidate_value: candidate, champion_value: champion, delta };
+  if (delta < minDelta) {
     return {
-      promote: true,
-      reason: "beats_champion",
-      message: `Candidate ${metric} ${candidate.toFixed(3)} beats champion ${champion.toFixed(3)} by ${pp(delta)} (min ${pp(minDelta)}).`,
-      metric,
-      candidate_value: candidate,
-      champion_value: champion,
-      delta,
+      promote: false,
+      reason: "did_not_beat_champion",
+      message: `Candidate ${metric} ${candidate.toFixed(3)} did not beat champion ${champion.toFixed(3)} (Δ ${pp(delta)}, min ${pp(minDelta)}).`,
+      ...base,
+      ...withGuardrails,
+    };
+  }
+  const failed = guardrails.filter((g) => !g.passed);
+  if (failed.length) {
+    const what = failed
+      .map((g) => `${g.metric} ${g.candidate?.toFixed(3)} vs ${g.champion?.toFixed(3)}`)
+      .join(", ");
+    return {
+      promote: false,
+      reason: "guardrail_failed",
+      message: `Candidate ${metric} ${candidate.toFixed(3)} beats champion ${champion.toFixed(3)} by ${pp(delta)}, but regressed on ${what} (tolerance ${tolerance}).`,
+      ...base,
+      ...withGuardrails,
     };
   }
   return {
-    promote: false,
-    reason: "did_not_beat_champion",
-    message: `Candidate ${metric} ${candidate.toFixed(3)} did not beat champion ${champion.toFixed(3)} (Δ ${pp(delta)}, min ${pp(minDelta)}).`,
-    metric,
-    candidate_value: candidate,
-    champion_value: champion,
-    delta,
+    promote: true,
+    reason: "beats_champion",
+    message: `Candidate ${metric} ${candidate.toFixed(3)} beats champion ${champion.toFixed(3)} by ${pp(delta)} (min ${pp(minDelta)}).`,
+    ...base,
+    ...withGuardrails,
   };
 }
 
@@ -394,6 +433,8 @@ export class MockDb {
       auto_promote: true,
       promotion_metric: "accuracy",
       promotion_min_delta: 0.005,
+      guardrail_metrics: DEFAULT_GUARDRAILS.metrics,
+      guardrail_tolerance: DEFAULT_GUARDRAILS.tolerance,
       include_feedback: true,
       updated_at: iso(createdMs + 10 * MIN),
       updated_by: ADMIN,
@@ -446,7 +487,6 @@ export class MockDb {
       reportTimes.unshift(t);
 
     let wasDrifting = false;
-    let warned = false;
     let retrainAt: number | null = null;
     for (const t of reportTimes) {
       const hoursAgo = (this.bootMs - t) / H;
@@ -528,26 +568,8 @@ export class MockDb {
           actor: SCHEDULER,
           at: t + 3000,
         });
-      } else if (!report.datasetDrift && report.nDrifted > 0 && !warned && !wasDrifting) {
-        warned = true;
-        this.event({
-          type: "drift.detected",
-          severity: "info",
-          model_name: m.name,
-          title: "Feature drift below threshold",
-          message: `${report.features
-            .filter((f) => f.drifted)
-            .map((f) => f.feature)
-            .join(
-              ", ",
-            )} drifted, but the dataset share (${(report.share * 100).toFixed(0)}%) is under the ${(policy.drift_share_threshold * 100).toFixed(0)}% threshold. Watching.`,
-          payload: { report_id: report.id, drift_share: report.share },
-          actor: SCHEDULER,
-          at: t + 3000,
-        });
       }
       wasDrifting = report.datasetDrift;
-      if (report.nDrifted === 0) warned = false;
     }
     if (retrainAt !== null) m.retrainedHoursAgo = (this.bootMs - retrainAt) / H;
 
@@ -616,23 +638,36 @@ export class MockDb {
     const def = m.def;
     let createdMs = this.ago(spec.createdHoursAgo);
     let promotedMs = spec.promotedHoursAgo !== undefined ? this.ago(spec.promotedHoursAgo) : null;
-    let reason = spec.reason ?? null;
     if (spec.fromDriftRetrain) {
       // Fallback keeps the story coherent even if no report crossed the threshold.
       retrainAt ??= this.ago(86);
       createdMs = retrainAt + 19_000;
       promotedMs = retrainAt + 21_000;
-      reason = decisionFor(
-        spec.accuracy,
-        spec.comparedChampion ?? null,
-        "accuracy",
-        m.policy.promotion_min_delta,
-      ).message;
     }
     const nTest = Math.round(spec.nTrain / 4);
-    const metrics = metricsFor(spec.accuracy, `${m.name}-v${spec.version}`, def.classNames.length);
+    const metrics = {
+      ...metricsFor(spec.accuracy, `${m.name}-v${spec.version}`, def.classNames.length),
+      ...spec.metricOverrides,
+    };
     const runId = runIdFor(m.name, spec.version);
     const prevChampion = [...m.versions].reverse().find((v) => v.status === "champion");
+    const decision = decisionFor({
+      candidate: m.policy.promotion_metric === "f1_macro" ? metrics.f1_macro! : spec.accuracy,
+      champion: spec.comparedChampion ?? null,
+      metric: m.policy.promotion_metric,
+      minDelta: m.policy.promotion_min_delta,
+      candidateMetrics: metrics,
+      championMetrics: prevChampion?.metrics ?? null,
+      policy: m.policy,
+    });
+    // Like the API: the gate's message becomes the reason of a version it rejects or promotes
+    // automatically ("auto: …"); a manual promotion records the person's own reason.
+    const reason =
+      spec.status === "rejected"
+        ? decision.message
+        : promotedMs && spec.promotedBy === AUTOPILOT
+          ? `auto: ${decision.message}`
+          : (spec.reason ?? null);
     const v: VersionRec = {
       version: spec.version,
       run_id: runId,
@@ -698,12 +733,6 @@ export class MockDb {
     }
     m.versions.push(v);
 
-    const decision = decisionFor(
-      m.policy.promotion_metric === "f1_macro" ? metrics.f1_macro! : spec.accuracy,
-      spec.comparedChampion ?? null,
-      m.policy.promotion_metric,
-      m.policy.promotion_min_delta,
-    );
     // Run in MLflow.
     this.runs.push(this.makeRun(m, v, spec.createdBy, createdMs));
 
@@ -758,7 +787,7 @@ export class MockDb {
       severity: "info",
       model_name: m.name,
       title: `${m.name} v${v.version} trained`,
-      message: `${spec.algorithm.replace(/_/g, " ")} · accuracy ${(spec.accuracy * 100).toFixed(1)}% on ${nTest} held-out rows${spec.nProduction ? ` · ${spec.nProduction} labelled production rows` : ""}.`,
+      message: `${spec.algorithm.replace(/_/g, " ")} · accuracy ${(spec.accuracy * 100).toFixed(1)}% on ${nTest} held-out rows${spec.nProduction ? ` · ${spec.nProduction} labelled production rows` : ""}.${spec.status === "candidate" ? " Passed the gate; auto-promote is off, so it awaits review." : ""}`,
       payload: { version: v.version, run_id: runId },
       actor: spec.createdBy,
       at: createdMs,
@@ -781,17 +810,6 @@ export class MockDb {
         model_name: m.name,
         title: `v${v.version} rejected by promotion gate`,
         message: reason ?? "Rejected.",
-        payload: { version: v.version },
-        actor: AUTOPILOT,
-        at: createdMs + 2000,
-      });
-    } else if (spec.status === "candidate") {
-      this.event({
-        type: "model.trained",
-        severity: "info",
-        model_name: m.name,
-        title: `v${v.version} awaiting review`,
-        message: reason ?? "Challenger ready for review.",
         payload: { version: v.version },
         actor: AUTOPILOT,
         at: createdMs + 2000,
@@ -1059,6 +1077,10 @@ export class MockDb {
         `INFO  logged run ${v.run_id?.slice(0, 12)}… to MLflow experiment 'driftwise/${m.name}'`,
       ],
       [at(0.85), `INFO  registered ${m.name} v${v.version} (status=candidate, alias=challenger)`],
+      ...(decision.guardrails ?? []).map((g): [number, string] => [
+        at(0.88),
+        `${g.passed ? "INFO " : "WARN "} guardrail ${g.metric}: candidate ${g.candidate?.toFixed(4)} vs champion ${g.champion?.toFixed(4)} (tolerance ${g.tolerance}) → ${g.passed ? "pass" : "FAIL"}`,
+      ]),
       [at(0.9), `INFO  promotion gate [${decision.reason}]: ${decision.message}`],
     );
     if (decision.promote && autoPromoted)
@@ -1571,7 +1593,15 @@ export class MockDb {
       const metric = m.policy.promotion_metric;
       const champValue = champ ? (champ.metrics[metric] ?? null) : null;
       const candValue = metrics[metric] ?? acc;
-      const decision = decisionFor(candValue, champValue, metric, m.policy.promotion_min_delta);
+      const decision = decisionFor({
+        candidate: candValue,
+        champion: champValue,
+        metric,
+        minDelta: m.policy.promotion_min_delta,
+        candidateMetrics: metrics,
+        championMetrics: champ?.metrics ?? null,
+        policy: m.policy,
+      });
       const autoPromote = params.auto_promote ?? m.policy.auto_promote;
       const hyper = { ...(params.hyperparams ?? {}) };
       const v: Pick<VersionRec, "version" | "metrics" | "params" | "algorithm" | "run_id"> = {
@@ -1758,12 +1788,12 @@ export class MockDb {
       severity: "info",
       model_name: m.name,
       title: `${m.name} v${v.version} trained`,
-      message: `${v.algorithm.replace(/_/g, " ")} · accuracy ${((v.metrics.accuracy ?? 0) * 100).toFixed(1)}%${plan.nProd ? ` · ${plan.nProd} labelled production rows` : ""}.`,
+      message: `${v.algorithm.replace(/_/g, " ")} · accuracy ${((v.metrics.accuracy ?? 0) * 100).toFixed(1)}%${plan.nProd ? ` · ${plan.nProd} labelled production rows` : ""}.${decision.promote && !promoted ? " Passed the gate; auto-promote is off, so it awaits review." : ""}`,
       payload: { version: v.version, job_id: job.id },
       actor: job.created_by,
     });
     if (promoted) {
-      this.promote(m, v.version, AUTOPILOT, decision.message);
+      this.promote(m, v.version, AUTOPILOT, `auto: ${decision.message}`);
     } else if (!decision.promote) {
       this.addEvent({
         type: "model.rejected",
@@ -1771,16 +1801,6 @@ export class MockDb {
         model_name: m.name,
         title: `v${v.version} rejected by promotion gate`,
         message: decision.message,
-        payload: { version: v.version },
-        actor: AUTOPILOT,
-      });
-    } else {
-      this.addEvent({
-        type: "model.trained",
-        severity: "info",
-        model_name: m.name,
-        title: `v${v.version} awaiting review`,
-        message: `${decision.message} Auto-promote is off, so a human needs to promote it.`,
         payload: { version: v.version },
         actor: AUTOPILOT,
       });

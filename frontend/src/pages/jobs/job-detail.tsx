@@ -1,23 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowRight,
-  Ban,
-  CheckCircle2,
-  Copy,
-  CornerDownLeft,
-  ShieldX,
-  TerminalSquare,
-  XCircle,
-} from "lucide-react";
+import { ArrowRight, Ban, Copy, CornerDownLeft, TerminalSquare, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { toast } from "sonner";
 import { formatActor } from "@/components/common/event-item";
-import { MetricDelta } from "@/components/common/metric-delta";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
 import { JobStatusCell } from "@/components/jobs/job-status";
+import { GateDecisionCard } from "@/components/models/gate-decision";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,91 +19,34 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { toastError } from "@/lib/notify";
 import { invalidateAfterJob, isJobActive, useCancelJob, useJob } from "@/lib/api/hooks";
-import type { Job, PromotionDecision } from "@/lib/api/types";
+import type { Job } from "@/lib/api/types";
 import {
   formatDateTime,
   formatDuration,
-  formatMetric,
   formatPercent,
   humanizeJobType,
   humanizeTrigger,
-  metricLabel,
 } from "@/lib/format";
-import { cn, copyToClipboard } from "@/lib/utils";
-
-const DECISION_COPY: Record<
-  PromotionDecision["reason"],
-  { title: string; tone: "success" | "warning" | "danger" | "info" }
-> = {
-  no_champion: { title: "First version — promoted", tone: "success" },
-  beats_champion: { title: "Beat the champion", tone: "success" },
-  did_not_beat_champion: { title: "Did not beat the champion", tone: "warning" },
-  below_floor: { title: "Below the metric floor", tone: "danger" },
-  metric_missing: { title: "Promotion metric missing", tone: "danger" },
-};
+import { copyToClipboard } from "@/lib/utils";
 
 function DecisionCard({ job }: { job: Job }) {
   const r = job.result;
   const d = r?.decision;
   if (!r || !d) return null;
-  const copy = DECISION_COPY[d.reason] ?? { title: d.reason, tone: "info" as const };
-  const Icon = d.promote ? CheckCircle2 : copy.tone === "danger" ? XCircle : ShieldX;
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex gap-3">
-          <span
-            className={cn(
-              "flex size-9 shrink-0 items-center justify-center rounded-lg",
-              d.promote
-                ? "bg-success-soft text-success"
-                : copy.tone === "danger"
-                  ? "bg-danger-soft text-danger"
-                  : "bg-warning-soft text-warning",
-            )}
-          >
-            <Icon className="size-4" aria-hidden />
-          </span>
-          <div>
-            <CardTitle>Promotion gate · {copy.title}</CardTitle>
-            <CardDescription>{d.message}</CardDescription>
-          </div>
-        </div>
-        {r.version !== undefined && (
+    <GateDecisionCard
+      decision={d}
+      outcome={r.promoted ? "Promoted" : d.promote ? "Awaiting review" : "Rejected"}
+      action={
+        r.version !== undefined && (
           <Button variant="secondary" size="xs" asChild>
             <Link to={`/models/${job.model_name}/versions/${r.version}`}>
               View v{r.version} <ArrowRight />
             </Link>
           </Button>
-        )}
-      </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-4">
-          {[
-            ["Candidate", formatMetric(d.metric, d.candidate_value)],
-            [
-              "Champion",
-              d.champion_value === null ? "—" : formatMetric(d.metric, d.champion_value),
-            ],
-            ["Change", null],
-            ["Outcome", r.promoted ? "Promoted" : d.promote ? "Awaiting review" : "Rejected"],
-          ].map(([k, v]) => (
-            <div key={k} className="bg-card p-3">
-              <p className="text-[11px] text-muted-foreground">
-                {k === "Candidate" || k === "Champion" ? `${k} · ${metricLabel(d.metric)}` : k}
-              </p>
-              <p className="tabular mt-1 text-sm font-semibold">
-                {k === "Change" ? (
-                  <MetricDelta metric={d.metric} delta={d.delta} className="text-sm" />
-                ) : (
-                  v
-                )}
-              </p>
-            </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+        )
+      }
+    />
   );
 }
 

@@ -31,7 +31,7 @@ import { toastError } from "@/lib/notify";
 import { useModel, useRunDriftCheck, useVersions } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { MODEL_TABS } from "@/lib/constants";
-import { formatInterval } from "@/lib/domain";
+import { displayReason, formatInterval } from "@/lib/domain";
 import { MonitoringTab } from "./tabs/monitoring-tab";
 import { OverviewTab } from "./tabs/overview-tab";
 import { PolicyTab } from "./tabs/policy-tab";
@@ -201,7 +201,7 @@ export default function ModelDetailPage() {
               Challenger v{challenger.version} is waiting for review
             </p>
             <p className="text-[13px] text-muted-foreground">
-              {challenger.reason ??
+              {displayReason(challenger.reason) ??
                 "It passed the promotion gate but auto-promote is off for this model."}
             </p>
           </div>
