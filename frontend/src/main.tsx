@@ -1,11 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { IS_MOCK } from "./lib/env";
 import "./styles/globals.css";
 
 async function bootstrap() {
-  if (IS_MOCK) {
+  // Checked inline (not via lib/env's IS_MOCK) so Vite replaces it with a literal and production
+  // builds drop the dynamic import — and with it the whole MSW chunk and mock database.
+  if (import.meta.env.VITE_API_MOCK === "true") {
     const { startMockWorker } = await import("./mocks/browser");
     await startMockWorker();
   }

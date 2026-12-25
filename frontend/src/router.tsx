@@ -4,7 +4,6 @@ import { AppShell } from "@/components/layout/app-shell";
 import type { RouteHandle } from "@/components/layout/topbar";
 import { FullPageLoader, RequireAuth } from "@/components/common/require-auth";
 import { RouteErrorBoundary } from "@/pages/error-boundary";
-import { IS_DEV, IS_MOCK } from "@/lib/env";
 
 type PageModule = { default: ComponentType };
 const page = (load: () => Promise<PageModule>) => async () => ({
@@ -161,7 +160,8 @@ export const routes: RouteObject[] = [
               },
             ],
           },
-          ...(IS_DEV || IS_MOCK
+          // Inline env checks (not IS_DEV/IS_MOCK) so production builds drop the gallery chunk.
+          ...(import.meta.env.DEV || import.meta.env.VITE_API_MOCK === "true"
             ? [
                 {
                   path: "__ui",

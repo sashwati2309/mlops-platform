@@ -245,3 +245,37 @@ coordinator-approved API additions in `W4_CONTRACT.md`, which `w4-backend` imple
   `build` / `build:demo` OK · Playwright **118 passed, 0 failed** (50 skipped).
 
 **Docs** — `docs/frontend.md` (error states, console guarantee), `frontend/README.md` (e2e table).
+
+---
+
+## 7 · R-32 — the production bundle carries no mock or dev artefacts
+
+**What**
+- `main.tsx` and `router.tsx` test `import.meta.env.VITE_API_MOCK` / `import.meta.env.DEV` inline
+  (not the re-exported `IS_MOCK`/`IS_DEV` constants, which the bundler did not fold across
+  modules), so production builds drop the dynamic imports: no `msw` chunk, no mock database, no
+  `ui-gallery` chunk.
+- `vite.config.ts`: a `driftwise:drop-mock-worker` plugin removes `mockServiceWorker.js` from
+  non-mock output (it stays in `public/` for `msw init`); `sourcemap: mockMode` (demo builds keep
+  maps, production has none); the `chunkSizeWarningLimit: 900` override is gone (largest chunk:
+  lazily loaded `charts` vendor, 474 kB / 131 kB gzip < 500 kB); deprecated rolldown
+  `advancedChunks` → `codeSplitting` (same groups), so the build log has no warnings.
+- `scripts/check-dist.mjs`, run by `npm run build` and `npm run build:demo` (CI and the Docker image
+  run these scripts): production fails on the worker, an MSW or gallery chunk, any `.map`, any JS
+  mentioning `mockServiceWorker`, or a chunk > 500 kB; the demo build fails without the worker or
+  MSW chunk.
+- Result: production `dist/` 13 MB → **2.6 MB** (116 files, 94 JS chunks); demo unchanged (232
+  files incl. 104 maps).
+
+**Tests / dry run**
+- `node scripts/check-dist.mjs` against the old-style demo `dist/` → fails with all five problems
+  (worker, MSW chunk, gallery, 104 maps, worker reference) — the check bites; `npm run build` →
+  "check-dist (production): OK"; `npm run build:demo` → "check-dist (demo): OK".
+- Demo build served by `vite preview --mode demo` on :5692: `console.spec.ts` + `auth.spec.ts`
+  in the Playwright image **39 passed** (the static demo still boots MSW and runs clean).
+- `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 25 files,
+  **241 passed** (statements 89.70 %, branches 81.19 %, functions 85.10 %, lines 91.22 %) ·
+  Playwright **118 passed, 0 failed** (50 skipped).
+
+**Docs** — `docs/frontend.md` (§6 production builds carry no mock code), `frontend/README.md`
+(scripts table).
