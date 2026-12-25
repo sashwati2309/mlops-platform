@@ -75,7 +75,8 @@ Full details: [architecture](../architecture.md).
 
 | | |
 |---|---|
-| **Automated tests** | 411 backend tests (unit + integration) at **97 %** coverage; 144 frontend tests at **~90 %** line coverage; Playwright end-to-end journeys on desktop and mobile; a CI compose smoke test of the real stack |
+| **Automated tests** | 500+ backend tests (unit + integration, SQLite and PostgreSQL) at **97 %** coverage; 150 frontend tests at **~90 %** line coverage; 74 Playwright end-to-end tests on desktop and mobile with axe accessibility checks; a CI compose smoke test of the real stack |
+| **Security review** | 13 findings fixed — 1 high (models are loaded only as skops files with Driftwise's own allow-list, so a write to MLflow cannot execute code), 5 medium (token revocation on password change, login rate limiting, streaming body limits, weak-secret refusal, bounded predict input), 7 low; `bandit`, `pip-audit` and `npm audit` clean |
 | **Closed loop, measured** | In the core integration test, after drift the old champion is right ≈ 56 % of the time on drifted traffic; the automatically retrained champion ≈ 96 %. In the demo seed, live accuracy drops from ≈ 0.95 to ≈ 0.65 during a drift episode and recovers after the drift-triggered retrain. |
 | **API surface** | 41 REST paths (49 operations), OpenAPI documented and snapshot-tested, uniform error envelope, role-based access on every endpoint (tested as a matrix) |
 | **Serving latency** | Single-row inference ≈ 6 ms (logistic regression) to ≈ 7–12 ms (200-tree random forest) on a shared 4-CPU container |

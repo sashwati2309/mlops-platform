@@ -38,27 +38,34 @@ targets, what CI does, and the conventions for writing new tests.
 | Layer | Tool | Scope | Speed |
 |---|---|---|---|
 | **Unit — ML core** | pytest | Schema validation, datasets, training determinism, metrics, KS/PSI/JS on known shifts, PSI ≥ 0 properties, the five promotion reason codes, simulator | seconds |
-| **Unit — backend** | pytest | Settings and production guards, logging, migrations (upgrade, downgrade, autogenerate parity), security (bcrypt, JWT, API keys), users, policies, events, job queue | seconds |
-| **Integration — backend** | pytest + FastAPI `TestClient` + real SQLite/Postgres + a real MLflow store | Every endpoint, RBAC matrix over ~40 endpoints, serving hot reload, MLflow outage behaviour, uploads, monitoring, worker claim race / cancel / log streaming / scheduler, CLI commands, the demo seed, the **closed loop end to end**, OpenAPI snapshot | minutes |
+| **Unit — backend** | pytest | Settings and production guards, logging and log-injection escaping, migrations (upgrade, downgrade, autogenerate parity), security (bcrypt, JWT, API keys, token revocation), login rate limiter, body-size and security-header middleware, Windows paths and line endings, users, policies, events, job queue | seconds |
+| **Integration — backend** | pytest + FastAPI `TestClient` + real SQLite/Postgres + a real MLflow store | Every endpoint, RBAC matrix, route guards over every OpenAPI operation, serving hot reload, MLflow outage behaviour, model-loading trust boundary, uploads and hostile input, SQL aggregates, monitoring, worker claim race / cancel / log streaming / scheduler, CLI commands, the demo seed, the **closed loop end to end**, OpenAPI snapshot | minutes |
 | **Unit & component — frontend** | Vitest + Testing Library + jsdom | Formatting and utilities, API client (errors, 401 handling), providers (session expiry, theme), UI primitives, shell | seconds |
 | **Page — frontend** | Vitest + MSW | Each page rendered against the same mock API the demo uses: login flows, create model, promote/rollback, policy save, playground predict + feedback, uploads, settings, role gating; **axe** accessibility audit of every main page; WCAG contrast of the design tokens | ~40 s |
-| **End-to-end** | Playwright | Real browser against the console (mock API by default, or a running stack): sign-in, model → versions → drift report, playground, command palette; desktop and Pixel 7 viewports | ~1 min |
+| **End-to-end** | Playwright + axe-core | Real browser against the console (mock API by default, or a running stack): 10 specs — auth, navigation and ⌘K, models (train → promote → rollback), monitoring and drift reports, playground predict + feedback, jobs, datasets, settings, role gating, and axe checks of 16 pages in both themes; desktop and Pixel 7 viewports | a few minutes |
 | **Stack smoke** | `scripts/smoke.sh` / `.ps1` | Built images in Docker Compose with demo data: health, readiness, login, models, a real prediction | minutes |
 
 ## 2. Current numbers
 
-Measured on 2026-12-20 on a 4-CPU Linux container (Python 3.12, Node 22):
+Measured on **2026-12-25** on the integrated product (`duet/05-docs-demo` + wave-3 docs) in a
+4-CPU Linux container (Python 3.12, Node 22) that other jobs were loading at the same time:
 
 | Suite | Result | Coverage | Threshold |
 |---|---|---|---|
-| Backend (`pytest --cov`) | **411 passed**, 2 skipped (Postgres-only test, optional Evidently extra) — 253 unit + 160 integration tests collected | **97 %** total, branch coverage on | ≥ 85 % lines (CONTRIBUTING) |
-| Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | 190 database-touching tests passed when last run by the API workstream | — | — |
-| Frontend (`npm run test:coverage`) | **144 passed** in 16 files | lines **89.7 %**, statements 88.0 %, functions 83.3 %, branches 78.1 % | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
-| E2E (`npm run test:e2e`) | smoke spec: 4 journeys × 2 viewports, plus an opt-in screenshot spec | — | green in CI, traces on failure |
+| Backend (`pytest --cov`) | **526 passed**, 2 skipped (Postgres-only test, optional Evidently extra) — 201 core unit + 100 API unit + 227 integration tests collected | **96.9 %** total (5,300 statements, 1,076 branches; branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
+| Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | **325 passed** (`tests/unit/api tests/integration`, incl. migration parity and upgrade/downgrade), last run by the hardening workstream on 2026-12-20 | — | — |
+| Frontend (`npm run test:coverage`) | **150 passed** in 16 files | lines **89.96 %**, statements 88.25 %, functions 83.53 %, branches 78.32 % | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
+| E2E (`npm run test:e2e`) | **74 passed**, 0 failed in three consecutive runs (10 specs; axe on 16 pages × 2 themes), run by the e2e workstream in the Playwright Docker image; opt-in screenshot, demo-tour and real-stack specs are skipped by default | — | green in CI, traces on failure |
 
-The backend suite takes about 1.5 minutes without coverage and 3–4 minutes with branch coverage;
-the frontend suite about 40 seconds. Lowest-covered backend modules are `cli.py` (88 %) and
-`services/models.py` (87 %).
+The backend suite took 5 min 20 s with branch coverage on that loaded machine (about 1.5–2
+minutes without coverage on an idle one); the frontend suite about 40 seconds. Lowest-covered
+backend modules are `services/models.py` (87 %) and `cli.py` (88 %).
+
+> [!NOTE]
+> One frontend test, `src/pages/__tests__/models.test.tsx` › "creates a model and queues its
+> first training job", is load-sensitive (default 1 s `waitFor`): it failed on the first of the
+> two runs above, under a load average of 15, and passed on the second. A fix is in progress in
+> wave 3 (see the [roadmap](ROADMAP.md)).
 
 ## 3. Backend tests
 
@@ -100,7 +107,8 @@ docker rm -f dw-test-pg
 ```
 
 (PowerShell: `$env:DRIFTWISE_TEST_POSTGRES_URL = "postgresql+psycopg://postgres:pw@127.0.0.1:55432/postgres"`.)
-CI runs the backend job with a Postgres 16 service and this variable set, on Python 3.11 and 3.12.
+CI runs the backend job three times: Python 3.11 on SQLite, Python 3.12 on SQLite, and Python 3.12
+against a Postgres 16 service with this variable set.
 
 **Notable tests worth reading:**
 
@@ -109,6 +117,9 @@ CI runs the backend job with a Postgres 16 service and this variable set, on Pyt
 | `tests/integration/test_closed_loop.py` | The closed loop with the ML core alone: train → drifted traffic → drift detected → retrain on feedback → `beats_champion` → new champion is better on drifted data. |
 | `tests/integration/test_closed_loop_api.py` | The same loop through the HTTP API and the worker, including the cooldown and serving switching to the new champion. |
 | `tests/integration/test_api_rbac.py` | The 401/403 matrix for every role over every endpoint. |
+| `tests/integration/test_security_auth.py` | Every OpenAPI operation refuses anonymous requests (except the documented public routes) and enforces SPEC §7's minimum role; token revocation and login rate limiting. |
+| `tests/integration/test_registry_trust.py` | Pickle artifacts, bundled code and artifacts that whitelist extra types are refused; models trained by Driftwise still load. |
+| `tests/integration/test_aggregations.py` | Traffic and accuracy aggregates are correct at bucket boundaries, on SQLite and Postgres. |
 | `tests/integration/test_worker.py` | Three threads racing to claim one job, cancel while running, live log streaming, scheduler de-duplication. |
 | `tests/integration/test_api_serving.py` | Hot reload after a promotion made elsewhere; serving through an MLflow outage. |
 | `tests/integration/test_openapi_snapshot.py` | `docs/api/openapi.json` matches the code (regenerate with `driftwise export-openapi docs/api/openapi.json`). |
@@ -147,12 +158,13 @@ npm run test:e2e                       # desktop (1440×900) and mobile (Pixel 7
 npx playwright show-report             # HTML report; traces are kept for failed tests
 ```
 
-**Against a running stack** (real API, real data), set the base URL; the dev server is then not
-started:
+**Against a running stack** (real API, real data), set the base URL (`PW_BASE_URL`, or the older
+`E2E_BASE_URL`); the dev server is then not started. The core specs use the mock API's
+fixtures, so against a real stack run the dedicated real-backend spec:
 
 ```bash
 make demo
-E2E_BASE_URL=http://localhost:3000 npm run test:e2e
+PW_BASE_URL=http://localhost:3000 E2E_REAL_STACK=1 npx playwright test real-stack --project=chromium
 ```
 
 **In the Playwright Docker image** — useful on machines where browsers cannot be installed, and
@@ -169,14 +181,16 @@ docker run --rm -it --ipc=host -v "$PWD/frontend":/work -v /work/node_modules -w
 (PowerShell: replace `"$PWD/frontend"` with `"${PWD}\frontend"`.)
 
 **Screenshots for the docs** are produced by an opt-in spec that captures every page in both
-themes:
+themes; `npm run screenshots` runs it with the right settings and optimises the PNGs in place:
 
 ```bash
-SCREENSHOTS=1 SCREENSHOT_DIR=/tmp/shots npx playwright test screenshots --project=chromium
+npm run screenshots                                  # writes docs/assets/screenshots/ and the hero
+SCREENSHOTS=1 SCREENSHOT_SET=review SCREENSHOT_DIR=/tmp/shots \
+  npx playwright test e2e/screenshots.spec.ts --project=chromium   # review set, outside the repo
 ```
 
 The images under `docs/assets/screenshots/` and the hero image are generated
-this way, so they always show the current UI. The animated tour `docs/assets/demo.webp` is
+this way, with a pinned browser clock, so they always show the current UI. The animated tour `docs/assets/demo.webp` is
 recorded by `npm run demo:record` (`e2e/demo-tour.spec.ts` plus an ffmpeg conversion); see
 [`docs/assets/README.md`](assets/README.md).
 
@@ -196,17 +210,17 @@ to `master` and on demand. Superseded PR runs are cancelled.
 
 ```mermaid
 flowchart LR
-  PR([push / pull request]) --> B["backend<br/>py 3.11 + 3.12<br/>ruff · mypy · pytest --cov<br/>(Postgres service)"]
+  PR([push / pull request]) --> B["backend<br/>3.11 SQLite · 3.12 SQLite · 3.12 Postgres<br/>ruff · mypy · pytest --cov (≥ 85 %)"]
   PR --> F["frontend<br/>eslint · prettier · tsc<br/>vitest --coverage<br/>build + build:demo"]
   PR --> E["e2e<br/>Playwright (mock API)"]
   PR --> I["infra<br/>compose configs · shellcheck ·<br/>PowerShell parse · actionlint"]
   PR --> D["docker<br/>build backend, frontend,<br/>frontend-demo, mlflow"]
-  D --> S["compose-smoke<br/>stack + demo data<br/>scripts/smoke.sh"]
+  D --> S["compose-smoke<br/>stack + demo data<br/>smoke.sh + smoke.ps1"]
 ```
 
 | Job | Fails when |
 |---|---|
-| backend | lint, formatting, a type error, a failing test (on either Python version) |
+| backend | lint, formatting, a type error, a failing test (on any Python/database combination), coverage below 85 % |
 | frontend | lint warning, formatting, type error, failing test, coverage below threshold, build error |
 | e2e | a journey fails (report and traces uploaded as artifacts) |
 | infra | invalid compose file, shell or PowerShell error, invalid workflow or Dependabot config |
@@ -250,8 +264,8 @@ The owner's rule for this repository: **dry-run and test everything before every
 
    ```text
    Tests:
-   - pytest --cov → 411 passed, 2 skipped; coverage 97 %
-   - npm run test:coverage → 144 passed; lines 89.7 %
+   - pytest --cov → 526 passed, 2 skipped; coverage 97 %
+   - npm run test:coverage → 150 passed; lines 89.96 %
    - scripts/smoke.sh --base-url http://localhost:8000 → all checks passed
    ```
 
