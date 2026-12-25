@@ -103,6 +103,26 @@ def test_binary_dataset() -> None:
     assert len(result.confusion_matrix) == 2
 
 
+@pytest.mark.parametrize("labels", [(1, 2), (0, 1), ("no", "yes"), (3, 5)])
+def test_labels_from_data_train_and_evaluate(labels: tuple[object, object]) -> None:
+    """R-04: integer labels other than 0..k-1 (and strings) train, score and re-score cleanly."""
+    from driftwise.core.datasets import infer_schema
+    from driftwise.core.evaluation import evaluate
+
+    rng = np.random.default_rng(0)
+    n = 80
+    y = np.array([labels[i % 2] for i in range(n)], dtype=object)
+    x = rng.normal(size=n) + np.array([0.0 if v == labels[0] else 3.0 for v in y])
+    df = pd.DataFrame({"x": x, "noise": rng.normal(size=n), "label": list(y)})
+    schema = infer_schema(df, "label")
+    assert schema.class_names == tuple(str(v) for v in labels)
+    result = train(df, schema, TrainConfig(hyperparams={"n_estimators": 10}))
+    assert result.metrics["accuracy"] > 0.8
+    assert set(result.test_df["label"]) <= set(schema.class_names)
+    # the hold-out can be scored again by the public function (as the promotion gate does)
+    assert evaluate(result.model, result.test_df, schema) == pytest.approx(result.metrics)
+
+
 def test_model_trained_on_class_subset(iris_df: pd.DataFrame, iris_schema: DatasetSchema) -> None:
     subset = iris_df[iris_df["species"] != 2]
     result = train(subset, iris_schema, TrainConfig(hyperparams={"n_estimators": 10}))

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from driftwise.core.schema import DatasetSchema, FeatureSpec, SchemaError
+from driftwise.core.schema import DatasetSchema, FeatureSpec, SchemaError, canonical_label
 
 
 class TestConstruction:
@@ -177,3 +177,97 @@ class TestLabels:
     def test_decode_rejects_out_of_range(self, iris_schema: DatasetSchema) -> None:
         with pytest.raises(SchemaError):
             iris_schema.decode_labels([3])
+
+
+def _schema(class_names: tuple[str, ...]) -> DatasetSchema:
+    return DatasetSchema(features=(FeatureSpec("x"),), target="y", class_names=class_names)
+
+
+class TestDataLabels:
+    """R-04: labels that come from data are matched by name before they are read as positions."""
+
+    def test_zero_one_labels(self) -> None:
+        schema = _schema(("0", "1"))
+        assert schema.encode_labels([0, 1, "0", "1", 1.0, " 0 "]).tolist() == [0, 1, 0, 1, 1, 0]
+        assert schema.accepts_indices is False
+
+    def test_one_two_labels_are_names_not_positions(self) -> None:
+        schema = _schema(("1", "2"))
+        assert schema.encode_labels([1, 2, "1", "2", 2.0, np.int64(1)]).tolist() == [
+            0,
+            1,
+            0,
+            1,
+            1,
+            0,
+        ]
+        with pytest.raises(SchemaError) as info:
+            schema.encode_labels([0, 3])
+        assert info.value.invalid_labels == ["0", "3"]
+        assert "expected one of 1, 2)" in str(info.value)
+        assert "0..1" not in str(info.value)
+
+    def test_quality_scores(self) -> None:
+        schema = _schema(tuple(str(q) for q in range(3, 9)))
+        assert schema.encode_labels([3, 8, "5"]).tolist() == [0, 5, 2]
+        assert schema.label_names([8, 3]) == ["8", "3"]
+
+    def test_string_labels_still_accept_indices(self) -> None:
+        schema = _schema(("cat", "dog"))
+        assert schema.accepts_indices is True
+        assert schema.encode_labels(["dog", 0, "1"]).tolist() == [1, 0, 1]
+        with pytest.raises(SchemaError, match=r"cat, dog or an index 0\.\.1"):
+            schema.encode_labels(["bird"])
+
+    def test_mixed_names_disable_positions(self) -> None:
+        schema = _schema(("1", "cat"))
+        assert schema.encode_labels([1, "cat", "1"]).tolist() == [0, 1, 0]
+        with pytest.raises(SchemaError):
+            schema.encode_labels([0])
+
+    def test_booleans_are_never_labels(self) -> None:
+        with pytest.raises(SchemaError):
+            _schema(("0", "1")).encode_labels([True])
+        with pytest.raises(SchemaError):
+            _schema(("a", "b")).encode_labels([np.bool_(False)])
+
+    def test_indices_are_positions_even_with_numeric_names(self) -> None:
+        schema = _schema(("1", "2"))
+        assert schema.validate_indices([0, 1, np.int64(1), 1.0]).tolist() == [0, 1, 1, 1]
+        assert schema.decode_labels([0, 1]) == ["1", "2"]
+        assert schema.indices_of(["2", 0]).tolist() == [1, 0]
+        for bad in ([2], [-1], [True], ["x"], [0.5]):
+            with pytest.raises(SchemaError):
+                schema.indices_of(bad)
+
+    def test_canonical_names_must_be_unique(self) -> None:
+        with pytest.raises(SchemaError, match="unique"):
+            _schema(("1", "1.0"))
+
+    def test_frame_with_numeric_target(self) -> None:
+        schema = _schema(("1", "2"))
+        frame = pd.DataFrame({"x": [0.1, 0.2, 0.3], "y": [2, 1, 2]})
+        assert schema.validate_frame(frame, require_target=True)["y"].tolist() == [1, 0, 1]
+        flags = pd.DataFrame({"x": [0.1, 0.2], "y": [True, False]})
+        assert _schema(("False", "True")).validate_frame(flags)["y"].tolist() == [1, 0]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1, "1"),
+        (1.0, "1"),
+        (" 1 ", "1"),
+        ("2.0", "2"),
+        (1.5, "1.5"),
+        ("setosa ", "setosa"),
+        ("1e3", "1e3"),
+        (True, None),
+        (float("nan"), None),
+        (float("inf"), None),
+        (None, None),
+        ("", None),
+    ],
+)
+def test_canonical_label(value: object, expected: str | None) -> None:
+    assert canonical_label(value) == expected

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, StrictInt, StrictStr
 
 from driftwise.api.schemas.common import Schema
 
@@ -54,13 +54,21 @@ class Prediction(Schema):
     correct: bool | None = None
 
 
+#: A ground-truth label: a class name, or a class index when no class name is a number.
+#: Strict types: ``true`` is not silently read as class 1.
+Label = StrictStr | StrictInt
+
+
 class FeedbackRequest(Schema):
-    label: str | int = Field(description="Class name or class index.", examples=["versicolor"])
+    label: Label = Field(
+        description="Class name, or class index when the class names are not numbers.",
+        examples=["versicolor"],
+    )
 
 
 class FeedbackItem(Schema):
     prediction_id: str
-    label: str | int
+    label: Label
 
 
 class BulkFeedbackRequest(Schema):
