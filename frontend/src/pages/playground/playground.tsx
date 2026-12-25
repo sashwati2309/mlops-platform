@@ -286,7 +286,9 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
             </div>
           </CardHeader>
           <CardContent>
-            {dataset.isPending && reference ? (
+            {/* Wait for the reference profile: the inputs' ranges and defaults come from it, and
+                showing placeholder values first let early edits be lost when it arrived. */}
+            {datasets.isPending || (dataset.isPending && reference) ? (
               <div className="grid gap-5 md:grid-cols-2">
                 {features.slice(0, 6).map((f) => (
                   <Skeleton key={f.name} className="h-12" />
