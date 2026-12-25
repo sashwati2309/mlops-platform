@@ -16,14 +16,17 @@ import { useSystemInfo } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { APP_NAME, APP_TAGLINE, DEMO_ACCOUNTS } from "@/lib/constants";
 import { formatClock, useCountdown } from "@/lib/use-countdown";
+import { cn } from "@/lib/utils";
 
-/** One-line summary of what each demo role can do (see lib/permissions.ts). */
+/**
+ * One-line summary of what each demo role can do (see lib/permissions.ts). Kept short enough to
+ * fit a third of the sign-in column without truncating.
+ */
 const ROLE_HINT: Record<string, string> = {
-  admin: "Everything + users",
+  admin: "Full access",
   editor: "Train & promote",
   viewer: "Read-only",
 };
-import { cn } from "@/lib/utils";
 
 const schema = z.object({
   email: z.string().trim().min(1, "Email is required").email("Enter a valid email address"),
