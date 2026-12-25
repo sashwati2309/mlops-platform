@@ -153,3 +153,31 @@ first column was squeezed.
   `build` / `build:demo` OK · Playwright (Docker, :5491) **78 passed, 0 failed** (50 skipped).
 
 **Docs** — `docs/frontend.md` (Tabs), `frontend/README.md` (e2e table).
+
+---
+
+## 5 · Screenshots regenerated; targeted optimisation
+
+**What**
+- Regenerated `docs/assets/screenshots/settings-system-{dark,light}.png` (the card now says
+  "Object storage console" after `platform`'s rename) and `compare-{dark,light}.png` (fixed
+  column layout from step 4). Sizes after optimisation: 43–46 KB each.
+- Checked every other screenshot against the current UI: captured the whole docs set (42 shots)
+  into a scratch directory and compared each with the committed PNG pixel by pixel
+  (`/home/claude/fixweb-scripts/diff-shots.mjs`). Only those four differed materially; the rest
+  were ≤ 0.1 % of pixels apart (quantisation, a running job's elapsed time / prediction latency;
+  `jobs-light.png` 3.5 % = "just now" vs "45 seconds ago" for the running job, not stale). Opened
+  and reviewed settings-system, compare and drift-report. The hero is the overview page
+  (0 % changed), so it was left as is.
+- `scripts/optimize-images.mjs --changed` re-encodes only PNGs git reports as modified/new under
+  `docs/assets`; `npm run screenshots` (and `--optimize-only`) use it, `--all` re-optimises
+  everything. Before, `npm run screenshots -- -g settings-system` re-encoded all 43 images.
+
+**Tests / dry run** — capture in the Docker image (`-g "settings-system|compare"`, 4 passed),
+`npm run screenshots -- --optimize-only` → only the 4 files (0.46 MB → 0.17 MB);
+`node scripts/optimize-images.mjs --changed` on a clean tree → "no changed PNGs". `npm run lint` 0
+· `typecheck` clean · `format:check` clean · `test:coverage` 21 files, **185 passed** (88.85 /
+79.65 / 83.94 / 90.55 %) · `build` / `build:demo` OK · Playwright **78 passed, 0 failed**
+(50 skipped). `docs/assets` total 4.6 MB.
+
+**Docs** — `docs/assets/README.md` (regenerate section).

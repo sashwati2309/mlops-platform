@@ -26,10 +26,12 @@ npm run demo:record                 # record the tour and convert it (needs ffmp
 ```
 
 - `npm run screenshots` runs `e2e/screenshots.spec.ts` with `SCREENSHOTS=1`, then
-  `scripts/optimize-images.mjs` re-encodes every PNG here as a quantised palette PNG with
-  [sharp](https://sharp.pixelplumbing.com/) (≈ 60 % smaller; `hero-dark.png` is re-encoded with
-  fewer colours until it fits its 900 KB budget). `npm run screenshots -- --optimize-only` only
-  re-optimises. Extra arguments go to Playwright, e.g. `npm run screenshots -- -g overview`.
+  `scripts/optimize-images.mjs --changed` re-encodes the PNGs it wrote (those git reports as
+  modified or new here) as quantised palette PNGs with [sharp](https://sharp.pixelplumbing.com/)
+  (≈ 60 % smaller; `hero-dark.png` is re-encoded with fewer colours until it fits its 900 KB
+  budget). Extra arguments go to Playwright, so one page can be refreshed without touching the
+  rest: `npm run screenshots -- -g settings-system`. `npm run screenshots -- --optimize-only`
+  only optimises (again just the changed files); add `--all` to re-optimise every image.
 - `npm run demo:record` runs `e2e/demo-tour.spec.ts` with `DEMO_TOUR=1` (1280×800 video with a
   visible cursor), then `scripts/demo-tour.mjs` converts it with ffmpeg — sped up 1.55×, 960 px
   wide — to both an animated WebP and a GIF and keeps the smaller one (the WebP: ~2.3 MB vs
@@ -45,7 +47,7 @@ npm run demo:record                 # record the tour and convert it (needs ffmp
   docker run --rm --network host --ipc=host -e PW_BASE_URL=http://localhost:5173 -e SCREENSHOTS=1 \
     -v "$PWD":/work -v "$PWD/../docs":/docs -w /work \
     mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test e2e/screenshots.spec.ts --project=chromium
-  npm run screenshots -- --optimize-only
+  npm run screenshots -- --optimize-only   # optimises the files the container just wrote
   ```
 
   (`/work/../docs` resolves to the mounted `/docs`. Use `DEMO_TOUR=1` and `e2e/demo-tour.spec.ts`
