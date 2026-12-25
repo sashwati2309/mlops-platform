@@ -1,0 +1,36 @@
+# Caddy: automatic HTTPS (Let's Encrypt / ZeroSSL) in front of the Driftwise
+# web console. Used by docker/caddy/compose.caddy.yml — see docs/deployment.md.
+#
+# DRIFTWISE_DOMAIN  public hostname with a DNS A/AAAA record pointing here
+#                   ("localhost" gives a locally trusted certificate for testing)
+# ACME_EMAIL        contact address for the certificate authority
+{
+	email {$ACME_EMAIL}
+}
+
+{$DRIFTWISE_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# The web container serves the console and proxies /api, /healthz,
+	# /readyz and /metrics to the API.
+	reverse_proxy web:8080
+
+	# Optional: keep Prometheus metrics off the public internet.
+	# @metrics path /metrics
+	# respond @metrics 404
+}
+
+# Optional: expose the MLflow UI behind basic auth. MLflow itself has no login.
+# 1. Add the hostname to MLFLOW_ALLOWED_HOSTS in .env (e.g. mlflow.example.com).
+# 2. Generate a hash: docker compose exec caddy caddy hash-password
+# mlflow.example.com {
+# 	basic_auth {
+# 		admin <bcrypt-hash>
+# 	}
+# 	reverse_proxy mlflow:5000
+# }

@@ -1,0 +1,65 @@
+# Keep the Docker build context small and free of secrets.
+# Every Dockerfile in docker/ builds from the repository root.
+
+# VCS / tooling
+.git
+.github
+.gitignore
+.gitattributes
+.editorconfig
+.pre-commit-config.yaml
+**/.DS_Store
+**/Thumbs.db
+.idea
+.vscode
+
+# Secrets and local state — never send these to the daemon
+.env
+.env.*
+!.env.example
+**/*.pem
+**/*.key
+.driftwise
+**/.driftwise
+docker-compose.override.yml
+
+# Python
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.coverage
+**/coverage.xml
+**/htmlcov
+backend/tests
+backend/build
+backend/dist
+
+# Node
+**/node_modules
+frontend/dist
+frontend/coverage
+frontend/playwright-report
+frontend/test-results
+**/*.tsbuildinfo
+
+# Runtime data and legacy artefacts that images never need
+**/*.db
+**/*.sqlite
+**/mlruns
+**/mlartifacts
+mlruns
+mlartifacts
+mlflow
+minio-data
+objectstore-data
+data
+
+# Documentation (backend/README.md is kept: pyproject.toml references it)
+docs
+*.md
+!backend/README.md

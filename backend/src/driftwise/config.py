@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["development", "production", "test"]
@@ -35,6 +35,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        # Fields with an env alias (object_store_console_url) stay settable by name in code.
+        validate_by_name=True,
     )
 
     app_name: str = "Driftwise"
@@ -50,7 +52,14 @@ class Settings(BaseSettings):
     mlflow_registry_uri: str | None = None
     mlflow_artifact_root: str = "./.driftwise/mlartifacts"
     mlflow_ui_url: str = "http://localhost:5000"
-    minio_console_url: str = "http://localhost:9001"
+    object_store_console_url: str = Field(
+        default="http://localhost:9001/rustfs/console/",
+        # ``DRIFTWISE_MINIO_CONSOLE_URL`` is the pre-1.0 name, still read as a deprecated alias.
+        validation_alias=AliasChoices(
+            "DRIFTWISE_OBJECT_STORE_CONSOLE_URL", "DRIFTWISE_MINIO_CONSOLE_URL"
+        ),
+        description="Object storage (S3) web console link shown in the console's System page.",
+    )
 
     data_dir: Path = Path("./.driftwise/data")
 

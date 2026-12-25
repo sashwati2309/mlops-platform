@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function signIn(page: Page, email = "admin@driftwise.dev") {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill("driftwise");
+  await page.getByLabel("Password", { exact: true }).fill("driftwise");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
 }
@@ -12,7 +12,7 @@ test.describe("console smoke (mock mode)", () => {
   test("sign in and see the populated overview", async ({ page }) => {
     await signIn(page);
     await expect(page.getByText("Predictions · 24h")).toBeVisible();
-    await expect(page.getByText("Closed loop")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Closed loop" })).toBeVisible();
     await expect(page.getByText("Iris Species Classifier").first()).toBeVisible();
   });
 

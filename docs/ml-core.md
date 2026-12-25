@@ -315,8 +315,8 @@ ways.
   database folder and, when an experiment does not exist yet, creates it with
   `artifact_location = <artifact_root>/<experiment-slug>` (a `file://` URI), so artifacts
   stay inside `.driftwise/mlartifacts` instead of the current directory.
-* **Server (Docker):** `http://mlflow:5000`. The server owns artifact storage (MinIO via
-  `mlflow-artifacts:/`); `artifact_root` is ignored.
+* **Server (Docker):** `http://mlflow:5000`. The server owns artifact storage (the S3 object store,
+  RustFS by default, via `mlflow-artifacts:/`); `artifact_root` is ignored.
 
 ### 9.2 Logging a training run
 

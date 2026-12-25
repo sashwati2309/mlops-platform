@@ -35,7 +35,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.goto("/login");
     await page.screenshot({ path: `${DIR}/${theme}-login.png` });
     await page.getByLabel("Email").fill("admin@driftwise.dev");
-    await page.getByLabel("Password").fill("driftwise");
+    await page.getByLabel("Password", { exact: true }).fill("driftwise");
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
     for (const [name, path] of PAGES) {

@@ -9,17 +9,16 @@ __pycache__/
 .ruff_cache/
 .coverage
 coverage.xml
+junit.xml
 htmlcov/
 
 # Runtime state (dev mode)
 .driftwise/
 mlruns/
 mlartifacts/
-mlflow/
-minio-data/
-data/production.csv
-reports/drift_report_*.html
-reports/drift_summary.json
+/mlflow/
+/minio-data/
+/objectstore-data/
 
 # Node
 node_modules/
@@ -40,3 +39,6 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Local compose overrides (see docker-compose.override.example.yml)
+docker-compose.override.yml
