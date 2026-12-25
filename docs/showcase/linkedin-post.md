@@ -6,7 +6,11 @@
 
 **Suggested media** (pick one per post):
 
-* `docs/assets/demo.gif` — the closed loop in motion; best for the story post.
+* `docs/assets/demo.webp` — a 33-second animated tour of the console (drift report →
+  prediction → promote a challenger); best for the story post. LinkedIn plays videos reliably but
+  not animated WebP, so post it as an MP4: after `npm run demo:record` in `frontend/`, convert the raw
+  recording with
+  `ffmpeg -i test-results/demo-tour.webm -vf "setpts=PTS/1.55,scale=1280:-2" -c:v libx264 -pix_fmt yuv420p demo.mp4`.
 * `docs/assets/hero-dark.png` — the console overview; best first image of a carousel.
 * A carousel of 4–6 screenshots from `docs/assets/screenshots/`: `overview-dark.png`,
   `drift-report-dark.png`, `job-detail-dark.png` (promotion decision), `compare-dark.png`,
@@ -46,7 +50,7 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 >
 > #MLOps #MachineLearning #Python #FastAPI #React #DataScience
 
-**Media:** `demo.gif`.
+**Media:** the demo tour as an MP4 (see *Suggested media*).
 
 ---
 
@@ -101,8 +105,8 @@ LinkedIn shows about the first 200 characters before "…see more", so each draf
 
 ## Tips
 
-* Upload the GIF (or an MP4 export of it) directly instead of linking to it, so it shows in the feed.
+* Upload the demo video (the MP4 export of the tour) directly instead of linking to it, so it plays in the feed.
 * Put the repository link in the post or the first comment, and add the project with the hero
   image to your profile's *Featured* section.
-* Make sure the repository README, screenshots and demo GIF are on the default branch before
+* Make sure the repository README, screenshots and demo tour are on the default branch before
   posting — that is where people will click.
