@@ -206,3 +206,24 @@ binary churn.
 `format:check` clean · `test:coverage` 21 files, **185 passed** (statements 88.85 %, branches
 79.62 %, functions 83.94 %, lines 90.55 %) · `build` / `build:demo` OK · Playwright **78 passed,
 0 failed** (50 skipped).
+
+---
+
+## 7 · Playground: no placeholder inputs before the reference profile loads
+
+**What** — The playground form now shows its skeleton until both the model's dataset list and the
+reference profile have loaded (`datasets.isPending || (reference && dataset.isPending)`). Before,
+while the dataset *list* was loading the form rendered with placeholder ranges (every input 1),
+then swapped to a skeleton, then to the real form.
+
+**Why** — Found by the final double e2e run: `playground.spec.ts` "code snippets reflect the
+current inputs" failed once (1 of 128) under full-suite load — the snippet showed
+`"sepal_length":1` then the medians, i.e. the test's `fill("6.1")` had gone into the placeholder
+input just before it was swapped out. A fast user could lose an edit the same way. It did not
+reproduce in isolation (25 repeats before the fix, 75 after with `--repeat-each=25`, all green);
+the fix removes the window rather than retrying.
+
+**Tests** — `npm run lint` 0 · `typecheck` clean · `format:check` clean · `test:coverage` 21
+files, **185 passed** (statements 88.85 %, branches 79.65 %, functions 83.94 %, lines 90.55 %) ·
+`build` / `build:demo` OK · Playwright `playground.spec.ts --repeat-each=25` 75/75 · full suite
+**78 passed, 0 failed** (50 skipped).
