@@ -34,6 +34,8 @@ EVENT_TYPES = (
     "api_key.revoked",
     "user.created",
     "user.password_changed",
+    "reference.changed",
+    "dataset.deleted",
 )
 
 

@@ -54,6 +54,7 @@ ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/api-keys", None, "editor"),
     ("POST", "/api-keys", {"name": "k"}, "editor"),
     ("DELETE", "/api-keys/1", None, "editor"),
+    ("DELETE", "/datasets/99999", None, "admin"),
     ("GET", "/users", None, "admin"),
     ("POST", "/users", {"email": "z@example.com", "password": "longenough"}, "admin"),
     ("PATCH", "/users/1", {"name": "x"}, "admin"),

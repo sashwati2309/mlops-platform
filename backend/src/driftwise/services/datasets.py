@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from driftwise.db.base import utcnow
 from driftwise.db.models import DATASET_KINDS, Dataset, MLModel
-from driftwise.errors import NotFoundError, ValidationFailedError
+from driftwise.errors import ConflictError, NotFoundError, ValidationFailedError
 from driftwise.services import events
 
 if TYPE_CHECKING:
@@ -505,22 +505,65 @@ def set_reference(
     frame = read_frame(ctx, dataset)
     _validate_against(frame, schema, require_target=True)
     check_reference(frame, schema)
+    previous_id = model.reference_dataset_id
+    if previous_id == dataset.id:
+        return model  # already the reference: nothing changes, no event
     model.reference_dataset_id = dataset.id
     model.updated_at = utcnow()
     if dataset.model_name is None:
         dataset.model_name = model.name
     events.emit(
         session,
-        "dataset.uploaded",
+        "reference.changed",
         f"Reference data for {model.display_name} set to '{dataset.name}'",
-        message=f"{dataset.n_rows} rows; future drift checks compare against this dataset",
+        message=f"{dataset.n_rows} rows; future drift checks and retrains use this dataset",
+        severity="info",
         model_name=model.name,
-        payload={"dataset_id": dataset.id, "reference": True},
+        payload={"dataset_id": dataset.id, "previous_dataset_id": previous_id},
         actor=actor,
         commit=False,
     )
     session.commit()
     return model
+
+
+def delete_dataset(
+    ctx: AppContext, session: Session, dataset_id: int, *, actor: str | None
+) -> None:
+    """Delete a dataset row and its file. Refused (409) while it is a model's reference."""
+    dataset = get_dataset(session, dataset_id)
+    users = sorted(
+        session.scalars(select(MLModel.name).where(MLModel.reference_dataset_id == dataset.id))
+    )
+    if users:
+        raise ConflictError(
+            f"Dataset {dataset_id} is the reference of {', '.join(users)}; "
+            "point those models at another reference first",
+            code="dataset_in_use",
+            details={"models": users},
+        )
+    path = dataset_path(ctx, dataset)
+    name, model_name, kind, n_rows = dataset.name, dataset.model_name, dataset.kind, dataset.n_rows
+    session.delete(dataset)
+    events.emit(
+        session,
+        "dataset.deleted",
+        f"Dataset '{name}' deleted",
+        message=f"{kind} dataset, {n_rows} rows",
+        severity="info",
+        model_name=model_name,
+        payload={"dataset_id": dataset_id, "kind": kind},
+        actor=actor,
+        commit=False,
+    )
+    session.commit()
+    # Only files inside DATA_DIR are ever removed (a row could hold an absolute path).
+    data_dir = ctx.settings.data_dir.resolve()
+    resolved = path.resolve()
+    if resolved.is_relative_to(data_dir):
+        remove_file(resolved)
+    else:  # pragma: no cover - defensive: rows written by Driftwise are always relative
+        logger.warning("Not deleting %s: outside DATA_DIR", resolved)
 
 
 def ignored_columns(session: Session, model: MLModel) -> list[str]:
