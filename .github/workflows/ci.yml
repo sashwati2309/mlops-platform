@@ -90,8 +90,9 @@ jobs:
         run: |
           uv venv --python 3.12 /tmp/evidently
           uv pip install --python /tmp/evidently -e ".[dev,evidently]"
-          /tmp/evidently/bin/python -m pytest -q -rs tests/unit/core/test_drift.py | tee /tmp/evidently.log
-          grep -q " passed, 1 skipped" /tmp/evidently.log
+          # Fails here if Evidently cannot be imported; pytest would only skip its test.
+          /tmp/evidently/bin/python -c "import evidently"
+          /tmp/evidently/bin/python -m pytest -q -rs tests/unit/core/test_drift.py
 
       - name: Coverage summary
         if: always()

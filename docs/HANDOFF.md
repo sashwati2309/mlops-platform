@@ -441,7 +441,8 @@ review found open:
   banner and an *Archived* list. `services/models.py:get_active_model` is the guard for new work.
 - **Crash alerts:** jobs lost with their worker now write `job.failed` (`jobs.emit_failed`). An
   unexpected error while sending an alert uses up its attempts.
-- **Evidently extra** caps pandas below 3.1, and CI installs and tests it.
+- **Evidently extra** caps pandas below 3.1, and CI installs and tests it. The step imports the package
+  first, because pytest would only skip the test when the import fails.
 - **nginx tests** (`docker/nginx/test_nginx.py`): routing, client addresses, body limits, headers.
 - Tests that settings reach the code that uses them and that suite markers are right.
 - The logo is visible on phones; roomier rows on the alerts page; `backups/` is ignored by git.
