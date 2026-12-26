@@ -125,6 +125,66 @@ describe("Model detail", () => {
     expect(getDb().events.at(-1)!.type).toBe("model.rolled_back");
   });
 
+  it("archives a model and restores it", async () => {
+    const { user } = renderApp("/models/iris-classifier", { as: "editor" });
+    await findHeading("Iris Species Classifier");
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Archive model/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/stops serving predictions/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Archive model" }));
+
+    const restore = await screen.findByRole("button", { name: "Restore model" });
+    expect(getDb().model("iris-classifier")!.archivedMs).not.toBeNull();
+    expect(getDb().events.at(-1)!.type).toBe("model.archived");
+    expect(screen.queryByRole("button", { name: "Train" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Try it" })).not.toBeInTheDocument();
+
+    await user.click(restore);
+    expect(await screen.findByRole("button", { name: "Train" })).toBeInTheDocument();
+    expect(getDb().model("iris-classifier")!.archivedMs).toBeNull();
+  });
+
+  it("explains why a model with unfinished jobs can't be archived", async () => {
+    const { user } = renderApp("/models/iris-classifier", { as: "editor" });
+    await findHeading("Iris Species Classifier");
+    const db = getDb();
+    db.enqueue({
+      type: "train",
+      model: db.model("iris-classifier")!,
+      params: {},
+      createdBy: "e@example.com",
+      trigger: "manual",
+    });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: /Archive model/ }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Archive model" }));
+    expect(await screen.findByText(/Wait for it or cancel it/)).toBeInTheDocument();
+    expect(db.model("iris-classifier")!.archivedMs).toBeNull();
+  });
+
+  it("doesn't let viewers archive", async () => {
+    const { user } = renderApp("/models/iris-classifier", { as: "viewer" });
+    await findHeading("Iris Species Classifier");
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    expect(await screen.findByRole("menuitem", { name: /Archive model/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("lists archived models separately", async () => {
+    const { user } = renderApp("/models", { as: "editor" });
+    expect(await screen.findByText("Iris Species Classifier")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Archived" }));
+    expect(await screen.findByText("No archived models")).toBeInTheDocument();
+    const db = getDb();
+    db.setArchived(db.model("iris-classifier")!, true, "e@example.com");
+    renderApp("/models?archived=1", { as: "editor" });
+    expect(await screen.findByText("Iris Species Classifier")).toBeInTheDocument();
+  });
+
   it("renders monitoring with the heatmap and latest report", async () => {
     renderApp("/models/iris-classifier/monitoring");
     await findHeading("Iris Species Classifier");

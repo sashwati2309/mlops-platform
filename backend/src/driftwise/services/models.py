@@ -54,8 +54,30 @@ def get_model(session: Session, name: str) -> MLModel:
     return model
 
 
-def list_model_rows(session: Session) -> list[MLModel]:
-    return list(session.scalars(select(MLModel).order_by(MLModel.created_at, MLModel.id)).all())
+def ensure_active(model: MLModel) -> None:
+    """409 ``model_archived`` unless the model is in use."""
+    if model.archived_at is not None:
+        raise ConflictError(
+            f"Model '{model.name}' is archived. Restore it first.",
+            code="model_archived",
+            details={"model": model.name},
+        )
+
+
+def get_active_model(session: Session, name: str) -> MLModel:
+    model = get_model(session, name)
+    ensure_active(model)
+    return model
+
+
+def list_model_rows(session: Session, *, archived: bool | None = False) -> list[MLModel]:
+    """Models in creation order: those in use, the archived ones (``True``) or all (``None``)."""
+    query = select(MLModel).order_by(MLModel.created_at, MLModel.id)
+    if archived is not None:
+        query = query.where(
+            MLModel.archived_at.is_not(None) if archived else MLModel.archived_at.is_(None)
+        )
+    return list(session.scalars(query).all())
 
 
 def schema_of(model: MLModel) -> DatasetSchema:
@@ -288,6 +310,7 @@ def _summary(
         "drift_share": state.drift_share,
         "predictions_24h": predictions_24h,
         "live_accuracy": live_accuracy,
+        "archived_at": model.archived_at,
         "created_at": model.created_at,
         "updated_at": model.updated_at,
     }
@@ -442,6 +465,38 @@ def update_model(
     return model
 
 
+def set_archived(
+    ctx: AppContext, session: Session, model: MLModel, archived: bool, *, actor: str
+) -> MLModel:
+    """Archive a model or bring it back. Asking for the state it is already in changes nothing.
+
+    Everything stays stored. A model with queued or running jobs cannot be archived, so that no
+    job finishes, or promotes a version, after the model was put away.
+    """
+    with ctx.model_lock(model.name):
+        session.refresh(model)
+        if (model.archived_at is not None) == archived:
+            return model
+        if archived:
+            busy = jobs.find_active(session, model.name, jobs.JOB_TYPES)
+            if busy is not None:
+                raise ConflictError(
+                    f"Job #{busy.id} of this model is still {busy.status}. "
+                    "Wait for it or cancel it, then archive the model.",
+                    code="model_busy",
+                    details={"model": model.name, "job_id": busy.id},
+                )
+        model.archived_at = utcnow() if archived else None
+        events.emit(
+            session,
+            "model.archived" if archived else "model.restored",
+            f"{model.display_name} {'archived' if archived else 'restored'}",
+            model_name=model.name,
+            actor=actor,
+        )
+    return model
+
+
 def promote(
     ctx: AppContext,
     session: Session,
@@ -456,6 +511,7 @@ def promote(
     """Point ``champion`` at ``version``; the serving cache picks it up immediately."""
     from driftwise.core.registry import CHAMPION
 
+    ensure_active(model)
     # The lock spans reading the old champion, moving the alias and recording the event, so racing
     # promotions (also from other API processes and workers) each tell one consistent "v2 -> v3"
     # story.

@@ -143,11 +143,13 @@ export function MonitoringTab({
                 )}
               </CardDescription>
             </div>
-            <PermissionGate capability="train">
-              <Button size="xs" variant="secondary" onClick={onRunCheck} loading={running}>
-                <Radar /> Run now
-              </Button>
-            </PermissionGate>
+            {!model.archived_at && (
+              <PermissionGate capability="train">
+                <Button size="xs" variant="secondary" onClick={onRunCheck} loading={running}>
+                  <Radar /> Run now
+                </Button>
+              </PermissionGate>
+            )}
           </CardHeader>
           <CardContent className="flex flex-1 flex-col">
             {reports.isPending || (latest.isPending && latestId) ? (

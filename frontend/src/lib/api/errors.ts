@@ -156,6 +156,8 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   no_reference: keep("No reference dataset"),
   no_previous_version: keep("Nothing to roll back to"),
   model_exists: keep("Name already taken"),
+  model_archived: keep("Model is archived"),
+  model_busy: keep("Model has unfinished jobs"),
   invalid_dataset: keep("Unknown dataset"),
   invalid_params: keep("Invalid hyper-parameters"),
   dataset_in_use: keep("Dataset in use"),

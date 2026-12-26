@@ -84,38 +84,39 @@ export function VersionsTab({
   const prevOf = (v: ModelVersion) =>
     list.find((x) => x.version < v.version && x.status !== "rejected");
 
-  const actions = (v: ModelVersion) => (
-    <div className="flex items-center gap-1">
-      {!v.aliases.includes("champion") && v.aliases.includes("previous") && champion && (
-        <PermissionGate capability="promote">
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={(e) => {
-              e.stopPropagation();
-              setRollbackTarget(v);
-            }}
-          >
-            <RotateCcw /> Roll back
-          </Button>
-        </PermissionGate>
-      )}
-      {!v.aliases.includes("champion") && !v.aliases.includes("previous") && (
-        <PermissionGate capability="promote">
-          <Button
-            size="xs"
-            variant={v.aliases.includes("challenger") ? "primary" : "ghost"}
-            onClick={(e) => {
-              e.stopPropagation();
-              setPromoteTarget(v);
-            }}
-          >
-            <Crown /> Promote
-          </Button>
-        </PermissionGate>
-      )}
-    </div>
-  );
+  const actions = (v: ModelVersion) =>
+    model.archived_at ? null : (
+      <div className="flex items-center gap-1">
+        {!v.aliases.includes("champion") && v.aliases.includes("previous") && champion && (
+          <PermissionGate capability="promote">
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={(e) => {
+                e.stopPropagation();
+                setRollbackTarget(v);
+              }}
+            >
+              <RotateCcw /> Roll back
+            </Button>
+          </PermissionGate>
+        )}
+        {!v.aliases.includes("champion") && !v.aliases.includes("previous") && (
+          <PermissionGate capability="promote">
+            <Button
+              size="xs"
+              variant={v.aliases.includes("challenger") ? "primary" : "ghost"}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPromoteTarget(v);
+              }}
+            >
+              <Crown /> Promote
+            </Button>
+          </PermissionGate>
+        )}
+      </div>
+    );
 
   const columns: Column<ModelVersion>[] = [
     {

@@ -229,6 +229,8 @@ export interface ModelSummary {
   drift_share: number | null;
   predictions_24h: number;
   live_accuracy: number | null;
+  /** When the model was archived; null while it is in use. */
+  archived_at: string | null;
   created_at: ISODateString;
   updated_at: ISODateString;
 }
@@ -694,6 +696,8 @@ export type EventType =
   | "model.promoted"
   | "model.rejected"
   | "model.rolled_back"
+  | "model.archived"
+  | "model.restored"
   | "drift.detected"
   | "drift.cleared"
   | "retrain.triggered"

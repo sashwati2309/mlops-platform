@@ -37,7 +37,7 @@ def list_runs(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
 ) -> list[Run]:
     """Training runs, newest first, linked to the model version they registered."""
-    known = [m.name for m in model_service.list_model_rows(session)]
+    known = [m.name for m in model_service.list_model_rows(session, archived=None)]
     if model:
         model_service.get_model(session, model)
     return [
@@ -56,5 +56,5 @@ def list_runs(
 )
 def get_run(run_id: str, _: Viewer, ctx: CtxDep, session: SessionDep) -> RunDetail:
     """Metrics, params, tags, metric history and artifact list."""
-    known = [m.name for m in model_service.list_model_rows(session)]
+    known = [m.name for m in model_service.list_model_rows(session, archived=None)]
     return RunDetail.model_validate(experiments.get_run(ctx, run_id, known_models=known))

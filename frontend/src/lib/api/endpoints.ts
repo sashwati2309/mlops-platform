@@ -39,6 +39,9 @@ export const api = {
 
   // 7.4 models & versions
   listModels: () => http.get<T.ModelSummary[]>("/models"),
+  listArchivedModels: () => http.get<T.ModelSummary[]>("/models", { archived: true }),
+  archiveModel: (name: string) => http.post<T.ModelDetail>(`/models/${enc(name)}/archive`),
+  restoreModel: (name: string) => http.post<T.ModelDetail>(`/models/${enc(name)}/restore`),
   createModel: (body: T.CreateModelRequest) => http.post<T.ModelDetail>("/models", body),
   getModel: (name: string) => http.get<T.ModelDetail>(`/models/${enc(name)}`),
   updateModel: (name: string, body: T.UpdateModelRequest) =>

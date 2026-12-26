@@ -1,5 +1,7 @@
 import {
   Anchor,
+  Archive,
+  ArchiveRestore,
   AlertTriangle,
   ArrowUpCircle,
   Brain,
@@ -31,6 +33,8 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   "model.promoted": ArrowUpCircle,
   "model.rejected": ShieldX,
   "model.rolled_back": RotateCcw,
+  "model.archived": Archive,
+  "model.restored": ArchiveRestore,
   "drift.detected": Radar,
   "drift.cleared": CheckCircle2,
   "retrain.triggered": RefreshCcw,

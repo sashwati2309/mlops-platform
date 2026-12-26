@@ -44,10 +44,11 @@ def predict(
 ) -> PredictResponse:
     """Score one or more rows with the current champion and log every prediction.
 
-    Returns 409 `no_champion` until a version has been promoted and 422 `schema_error` listing
+    Returns 409 `no_champion` until a version has been promoted, 409 `model_archived` for an
+    archived model and 422 `schema_error` listing
     missing or non-numeric fields.
     """
-    model = model_service.get_model(session, name)
+    model = model_service.get_active_model(session, name)
     outcome = ctx.serving.predict(
         session,
         model,

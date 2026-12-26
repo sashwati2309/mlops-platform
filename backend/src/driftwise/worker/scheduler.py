@@ -25,7 +25,9 @@ BLOCKING_TYPES = ("drift_check", "retrain_pipeline")
 def tick(session: Session, *, now: datetime | None = None) -> list[int]:
     """Queue due drift checks; returns the ids of the jobs created."""
     now = now or utcnow()
-    known_models = set(session.scalars(select(MLModel.name)).all())
+    known_models = set(
+        session.scalars(select(MLModel.name).where(MLModel.archived_at.is_(None))).all()
+    )
     last_checks = dict(
         session.execute(
             select(Job.model_name, func.max(Job.created_at))

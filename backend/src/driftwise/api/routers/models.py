@@ -33,9 +33,14 @@ router = APIRouter(prefix="/models", tags=["models"])
 @router.get(
     "", response_model=list[ModelSummary], summary="List models", responses=error_responses(401)
 )
-def list_models(_: Viewer, ctx: CtxDep, session: SessionDep) -> list[ModelSummary]:
+def list_models(
+    _: Viewer,
+    ctx: CtxDep,
+    session: SessionDep,
+    archived: Annotated[bool, Query(description="List the archived models instead.")] = False,
+) -> list[ModelSummary]:
     """Every managed model with its champion, challenger, drift status and live accuracy."""
-    rows = model_service.list_model_rows(session)
+    rows = model_service.list_model_rows(session, archived=archived)
     return [
         ModelSummary.model_validate(s) for s in model_service.summarize_many(ctx, session, rows)
     ]
@@ -158,7 +163,7 @@ def get_version(
     "/{name}/versions/{version}/promote",
     response_model=ModelVersion,
     summary="Promote a version to champion",
-    responses=error_responses(401, 403, 404),
+    responses=error_responses(401, 403, 404, 409),
 )
 def promote_version(
     name: str,
@@ -200,6 +205,36 @@ def rollback(
         reason=body.reason if body else None,
     )
     return ModelVersion.model_validate(data)
+
+
+@router.post(
+    "/{name}/archive",
+    response_model=ModelDetail,
+    summary="Archive a model",
+    responses=error_responses(401, 403, 404, 409),
+)
+def archive_model(name: str, principal: Editor, ctx: CtxDep, session: SessionDep) -> ModelDetail:
+    """Put a model away: it leaves the lists and its scheduled checks stop.
+
+    Predictions, jobs and promotions answer 409 `model_archived` until it is restored. Versions,
+    predictions and reports are kept. Returns 409 `model_busy` while a job is queued or running.
+    """
+    model = model_service.get_model(session, name)
+    model_service.set_archived(ctx, session, model, True, actor=principal.email)
+    return ModelDetail.model_validate(model_service.detail(ctx, session, model))
+
+
+@router.post(
+    "/{name}/restore",
+    response_model=ModelDetail,
+    summary="Restore an archived model",
+    responses=error_responses(401, 403, 404),
+)
+def restore_model(name: str, principal: Editor, ctx: CtxDep, session: SessionDep) -> ModelDetail:
+    """Bring an archived model back with its champion, policy and history."""
+    model = model_service.get_model(session, name)
+    model_service.set_archived(ctx, session, model, False, actor=principal.email)
+    return ModelDetail.model_validate(model_service.detail(ctx, session, model))
 
 
 @router.get(

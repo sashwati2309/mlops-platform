@@ -78,6 +78,7 @@ interface ModelRec {
   def: DatasetDef;
   createdMs: number;
   updatedMs: number;
+  archivedMs: number | null;
   versions: VersionRec[];
   policy: T.Policy;
   buckets: Bucket[];
@@ -492,6 +493,7 @@ export class MockDb {
       def,
       createdMs,
       updatedMs: createdMs,
+      archivedMs: null,
       versions: [],
       policy,
       buckets: [],
@@ -2050,6 +2052,7 @@ export class MockDb {
       drift_share: report?.share ?? null,
       predictions_24h: this.predictions24h(m),
       live_accuracy: this.liveAccuracy(m),
+      archived_at: m.archivedMs === null ? null : iso(m.archivedMs),
       created_at: iso(m.createdMs),
       updated_at: iso(m.updatedMs),
     };
@@ -2310,6 +2313,20 @@ export class MockDb {
     return v;
   }
 
+  setArchived(m: ModelRec, archived: boolean, actor: string) {
+    if ((m.archivedMs !== null) === archived) return;
+    m.archivedMs = archived ? Date.now() : null;
+    this.addEvent({
+      type: archived ? "model.archived" : "model.restored",
+      severity: "info",
+      model_name: m.name,
+      title: `${m.displayName} ${archived ? "archived" : "restored"}`,
+      message: "",
+      payload: {},
+      actor,
+    });
+  }
+
   report(r: ReportRec): T.DriftReport {
     const m = this.model(r.model)!;
     return {
@@ -2343,7 +2360,8 @@ export class MockDb {
   }
 
   overview(): T.Overview {
-    const models = this.models.map((m) => this.summary(m));
+    const active = this.models.filter((m) => m.archivedMs === null);
+    const models = active.map((m) => this.summary(m));
     let count24 = 0;
     let latSum = 0;
     let p95Max = 0;
@@ -2397,7 +2415,7 @@ export class MockDb {
     const weekAgo = Date.now() - 7 * 24 * H;
     return {
       kpis: {
-        models: this.models.length,
+        models: active.length,
         predictions_24h: count24,
         avg_latency_ms_24h: count24 ? round(latSum / count24, 2) : 0,
         p95_latency_ms_24h: round(p95Max, 2),
@@ -2648,6 +2666,7 @@ export class MockDb {
       def,
       createdMs: now,
       updatedMs: now,
+      archivedMs: null,
       versions: [],
       policy: {
         ...this.models[0]!.policy,

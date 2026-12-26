@@ -25,6 +25,8 @@ EVENT_TYPES = (
     "model.promoted",
     "model.rejected",
     "model.rolled_back",
+    "model.archived",
+    "model.restored",
     "drift.detected",
     "drift.cleared",
     "retrain.triggered",

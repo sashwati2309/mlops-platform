@@ -69,7 +69,7 @@ def _run_inline(ctx: Any, job_type: str, model_name: str | None, params: dict[st
     with ctx.db.session() as session:
         try:
             if model_name:
-                model_service.get_model(session, model_name)
+                model_service.get_active_model(session, model_name)
             job = jobs.enqueue(
                 session, job_type, model_name=model_name, params=params, created_by="cli"
             )
@@ -337,7 +337,7 @@ def simulate(
         while True:
             with ctx.db.session() as session:
                 try:
-                    row = model_service.get_model(session, model)
+                    row = model_service.get_active_model(session, model)
                     result = simulation.simulate(
                         ctx,
                         session,

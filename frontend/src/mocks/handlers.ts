@@ -38,6 +38,9 @@ function error(
   return HttpResponse.json({ error: { code, message, details } }, { status });
 }
 
+const modelArchived = (name: string) =>
+  error(409, "model_archived", `Model '${name}' is archived. Restore it first.`);
+
 const notFound = (what: string) => error(404, "not_found", `${what} not found.`);
 
 /**
@@ -567,7 +570,11 @@ export const handlers = [
   // --- models & versions -----------------------------------------------------
   http.get(
     `${API}/models`,
-    route("viewer", ({ db }) => HttpResponse.json(db.models.map((m) => db.summary(m)))),
+    route("viewer", ({ db, request }) => {
+      const archived = new URL(request.url).searchParams.get("archived") === "true";
+      const rows = db.models.filter((m) => (m.archivedMs !== null) === archived);
+      return HttpResponse.json(rows.map((m) => db.summary(m)));
+    }),
   ),
   http.post(
     `${API}/models`,
@@ -638,6 +645,33 @@ export const handlers = [
       return HttpResponse.json(db.detail(m));
     }),
   ),
+  http.post(
+    `${API}/models/:name/archive`,
+    route<{ name: string }>("editor", ({ db, params, user }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const busy = db.jobs.find(
+        (j) => j.model_name === m.name && ["queued", "running"].includes(j.status),
+      );
+      if (busy && m.archivedMs === null)
+        return error(
+          409,
+          "model_busy",
+          `Job #${busy.id} of this model is still ${busy.status}. Wait for it or cancel it, then archive the model.`,
+        );
+      db.setArchived(m, true, user.email);
+      return HttpResponse.json(db.detail(m));
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/restore`,
+    route<{ name: string }>("editor", ({ db, params, user }) => {
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      db.setArchived(m, false, user.email);
+      return HttpResponse.json(db.detail(m));
+    }),
+  ),
   http.get(
     `${API}/models/:name/versions`,
     route<{ name: string }>("viewer", ({ db, params }) => {
@@ -661,6 +695,7 @@ export const handlers = [
       const m = db.model(params.name);
       const v = m?.versions.find((x) => x.version === Number(params.v));
       if (!m || !v) return notFound(`Version ${params.v} of '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
       if (v.status === "rejected" && !body?.reason) {
         return error(422, "reason_required", "Promoting a rejected version requires a reason.", {
           field: "reason",
@@ -676,6 +711,7 @@ export const handlers = [
     route<{ name: string }, T.RollbackRequest>("editor", ({ db, params, body, user }) => {
       const m = db.model(params.name);
       if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
       const v = db.rollback(m, body?.version, user.email, body?.reason ?? null);
       if (!v) return error(409, "no_previous", "There is no previous champion to roll back to.");
       return HttpResponse.json(db.version(m, v));
@@ -767,6 +803,7 @@ export const handlers = [
         return error(422, "validation_error", "Unknown job type.", { field: "type" });
       const m = db.model(body.model_name);
       if (!m) return notFound(`Model '${body.model_name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
       if (body.type === "simulate_traffic") {
         const p = body.params as T.SimulateTrafficJobParams;
         if (p.drift !== undefined && (p.drift < 0 || p.drift > 1))
@@ -808,6 +845,7 @@ export const handlers = [
     route<{ name: string }, T.PredictRequest>("editor", ({ db, params, body, request }) => {
       const m = db.model(params.name);
       if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
       const champ = m.versions.find((v) => v.aliases.includes("champion"));
       if (!champ)
         return error(
@@ -947,6 +985,7 @@ export const handlers = [
     route<{ name: string }, T.DriftCheckJobParams>("editor", ({ db, params, body, user }) => {
       const m = db.model(params.name);
       if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
       const job = db.enqueue({
         type: "drift_check",
         model: m,
@@ -981,19 +1020,21 @@ export const handlers = [
     `${API}/monitoring/summary`,
     route("viewer", ({ db }) => {
       return HttpResponse.json<T.MonitoringSummaryRow[]>(
-        db.models.map((m) => {
-          const s = db.summary(m);
-          const last = db.reports.filter((r) => r.model === m.name).at(-1);
-          return {
-            model_name: m.name,
-            display_name: m.displayName,
-            drift_status: s.drift_status,
-            drift_share: s.drift_share,
-            last_check_at: s.last_drift_check_at,
-            n_drifted: last?.nDrifted ?? 0,
-            n_features: m.def.features.length,
-          };
-        }),
+        db.models
+          .filter((m) => m.archivedMs === null)
+          .map((m) => {
+            const s = db.summary(m);
+            const last = db.reports.filter((r) => r.model === m.name).at(-1);
+            return {
+              model_name: m.name,
+              display_name: m.displayName,
+              drift_status: s.drift_status,
+              drift_share: s.drift_share,
+              last_check_at: s.last_drift_check_at,
+              n_drifted: last?.nDrifted ?? 0,
+              n_features: m.def.features.length,
+            };
+          }),
       );
     }),
   ),

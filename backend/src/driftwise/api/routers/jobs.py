@@ -66,7 +66,7 @@ def list_jobs(
     response_model=Job,
     status_code=status.HTTP_201_CREATED,
     summary="Launch a job",
-    responses=error_responses(401, 403, 404, 422),
+    responses=error_responses(401, 403, 404, 409, 422),
 )
 def create_job(body: JobCreate, principal: Editor, session: SessionDep) -> Job:
     """Queue `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic` or `seed_demo`."""
@@ -95,7 +95,7 @@ def create_job(body: JobCreate, principal: Editor, session: SessionDep) -> Job:
             raise ValidationFailedError(
                 "model_name is required", code="invalid_params", details={"fields": ["model_name"]}
             )
-        model_name = model_service.get_model(session, body.model_name).name
+        model_name = model_service.get_active_model(session, body.model_name).name
         if body.type == "simulate_traffic":
             unknown = sorted(
                 set(params.model_dump().get("drift_features") or [])

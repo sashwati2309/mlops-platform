@@ -22,6 +22,8 @@ export const qk = {
   systemHealth: ["system", "health"] as const,
   overview: ["overview"] as const,
   models: ["models"] as const,
+  // Not under "models": a model could be called "archived".
+  archivedModels: ["archived-models"] as const,
   model: (name: string) => ["models", name] as const,
   versions: (name: string) => ["models", name, "versions"] as const,
   version: (name: string, v: number) => ["models", name, "versions", v] as const,
@@ -82,6 +84,15 @@ export function useOverview() {
 
 export function useModels() {
   return useQuery({ queryKey: qk.models, queryFn: api.listModels, staleTime: 30_000 });
+}
+
+export function useArchivedModels(enabled: boolean) {
+  return useQuery({
+    queryKey: qk.archivedModels,
+    queryFn: api.listArchivedModels,
+    enabled,
+    staleTime: 30_000,
+  });
 }
 
 export function useModel(name: string | undefined) {
@@ -156,6 +167,7 @@ export function usePredictions(
 
 function invalidateModel(qc: QueryClient, name: string) {
   void qc.invalidateQueries({ queryKey: qk.models });
+  void qc.invalidateQueries({ queryKey: qk.archivedModels });
   void qc.invalidateQueries({ queryKey: qk.model(name) });
   void qc.invalidateQueries({ queryKey: qk.overview });
   void qc.invalidateQueries({ queryKey: ["events"] });
@@ -178,6 +190,17 @@ export function usePromote(name: string) {
     mutationFn: ({ version, reason }: { version: number; reason?: string }) =>
       api.promote(name, version, { reason }),
     onSuccess: () => invalidateModel(qc, name),
+  });
+}
+
+export function useSetArchived(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (archived: boolean) => (archived ? api.archiveModel(name) : api.restoreModel(name)),
+    onSuccess: () => {
+      invalidateModel(qc, name);
+      void qc.invalidateQueries({ queryKey: ["monitoring"] });
+    },
   });
 }
 

@@ -21,7 +21,7 @@ Handler = Callable[[JobContext], dict[str, Any]]
 def _model(job: JobContext, session: Any) -> Any:
     if not job.model_name:
         raise ValidationFailedError(f"Job type {job.type} needs a model_name")
-    return model_service.get_model(session, job.model_name)
+    return model_service.get_active_model(session, job.model_name)
 
 
 def handle_train(job: JobContext) -> dict[str, Any]:

@@ -46,6 +46,9 @@ class ModelSummary(Schema):
     live_accuracy: float | None = Field(
         default=None, description="Accuracy on labelled predictions of the last 7 days."
     )
+    archived_at: datetime | None = Field(
+        default=None, description="When the model was archived; null while it is in use."
+    )
     created_at: datetime
     updated_at: datetime
 

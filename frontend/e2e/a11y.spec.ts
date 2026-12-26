@@ -9,6 +9,7 @@ import { settle, startSignedIn, type Theme } from "./support";
 const PAGES: [string, string][] = [
   ["overview", "/"],
   ["models", "/models"],
+  ["archived models", "/models?archived=1"],
   ["model detail", "/models/iris-classifier"],
   ["versions", "/models/iris-classifier/versions"],
   ["model monitoring", "/models/iris-classifier/monitoring"],

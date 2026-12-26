@@ -22,6 +22,26 @@ test.describe("overview and models", () => {
     await expect(page.getByRole("heading", { name: "Recent activity" })).toBeVisible();
   });
 
+  test("archives a model, finds it among the archived ones and restores it", async ({ page }) => {
+    await page.goto("/models/breast-cancer-screening");
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: /Archive model/ }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog.getByText(/Nothing is deleted/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Archive model" }).click();
+    await expect(page.getByRole("button", { name: "Restore model" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Train", exact: true })).toHaveCount(0);
+
+    // Client-side navigation: the mocked API keeps its state only within one page load.
+    await navTo(page, "Models");
+    await expect(page.getByText("Iris Species Classifier").first()).toBeVisible();
+    await expect(page.getByText("breast-cancer-screening")).toHaveCount(0);
+    await page.getByRole("radio", { name: "Archived" }).click();
+    await page.getByText("breast-cancer-screening").first().click();
+    await page.getByRole("button", { name: "Restore model" }).click();
+    await expect(page.getByRole("button", { name: "Train", exact: true })).toBeVisible();
+  });
+
   test("models list filters, then opens a model and its tabs", async ({ page }) => {
     await page.goto("/models");
     await expect(pageHeading(page, "Models")).toBeVisible();

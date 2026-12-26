@@ -61,13 +61,13 @@ def get_report(report_id: int, _: Viewer, session: SessionDep) -> DriftReport:
     response_model=Job,
     status_code=status.HTTP_201_CREATED,
     summary="Run a drift check now",
-    responses=error_responses(401, 403, 404, 422),
+    responses=error_responses(401, 403, 404, 409, 422),
 )
 def check_drift(
     name: str, principal: Editor, session: SessionDep, body: DriftCheckRequest | None = None
 ) -> Job:
     """Queue a `drift_check` job (the worker runs it within a few seconds)."""
-    model = model_service.get_model(session, name)
+    model = model_service.get_active_model(session, name)
     params = body.model_dump(exclude_none=True) if body else {}
     job = job_service.enqueue(
         session,

@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Boxes, LayoutGrid, List, Plus, Search } from "lucide-react";
+import { Archive, Boxes, LayoutGrid, List, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { Link, useNavigate, useSearchParams } from "react-router";
@@ -40,7 +40,13 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/lib/api/errors";
-import { useCreateModel, useDatasets, useModels, usePerformance } from "@/lib/api/hooks";
+import {
+  useArchivedModels,
+  useCreateModel,
+  useDatasets,
+  useModels,
+  usePerformance,
+} from "@/lib/api/hooks";
 import type { DriftStatus, ModelSummary } from "@/lib/api/types";
 import { STORAGE_KEYS } from "@/lib/constants";
 import { ALGORITHMS, BUILTIN_DATASETS, slugify } from "@/lib/domain";
@@ -337,7 +343,11 @@ function ModelCard({ m }: { m: ModelSummary }) {
             <p className="line-clamp-2 text-sm leading-snug font-semibold">{m.display_name}</p>
             <p className="truncate font-mono text-[11px] text-muted-foreground">{m.name}</p>
           </div>
-          <StatusBadge status={m.drift_status} />
+          {m.archived_at ? (
+            <Badge variant="neutral">Archived</Badge>
+          ) : (
+            <StatusBadge status={m.drift_status} />
+          )}
         </div>
         {m.description && (
           <p className="mt-3 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
@@ -418,7 +428,12 @@ const columns: Column<ModelSummary>[] = [
     id: "status",
     header: "Drift",
     sortValue: (m) => m.drift_share ?? -1,
-    cell: (m) => <StatusBadge status={m.drift_status} />,
+    cell: (m) =>
+      m.archived_at ? (
+        <Badge variant="neutral">Archived</Badge>
+      ) : (
+        <StatusBadge status={m.drift_status} />
+      ),
   },
   {
     id: "champion",
@@ -479,9 +494,12 @@ function readView(): "cards" | "table" {
 }
 
 export default function ModelsListPage() {
-  const models = useModels();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const showArchived = params.get("archived") === "1";
+  const active = useModels();
+  const archived = useArchivedModels(showArchived);
+  const models = showArchived ? archived : active;
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<DriftStatus | "all">("all");
   const [view, setView] = useState<"cards" | "table">(readView);
@@ -491,6 +509,14 @@ export default function ModelsListPage() {
     if (open) next.set("create", "1");
     else next.delete("create");
     setParams(next, { replace: true });
+  };
+
+  const setShowArchived = (show: boolean) => {
+    const next = new URLSearchParams(params);
+    if (show) next.set("archived", "1");
+    else next.delete("archived");
+    setParams(next, { replace: true });
+    setStatus("all");
   };
 
   useEffect(() => {
@@ -562,16 +588,26 @@ export default function ModelsListPage() {
             }))}
           />
         </div>
-        <Segmented
-          className="md:ml-auto"
-          label="View"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "cards", label: "", icon: <LayoutGrid />, ariaLabel: "Card view" },
-            { value: "table", label: "", icon: <List />, ariaLabel: "Table view" },
-          ]}
-        />
+        <div className="flex items-center gap-3 md:ml-auto">
+          <Segmented
+            label="Show models"
+            value={showArchived ? "archived" : "active"}
+            onChange={(v) => setShowArchived(v === "archived")}
+            options={[
+              { value: "active", label: "In use" },
+              { value: "archived", label: "Archived" },
+            ]}
+          />
+          <Segmented
+            label="View"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "cards", label: "", icon: <LayoutGrid />, ariaLabel: "Card view" },
+              { value: "table", label: "", icon: <List />, ariaLabel: "Table view" },
+            ]}
+          />
+        </div>
       </div>
 
       {models.isError ? (
@@ -584,6 +620,14 @@ export default function ModelsListPage() {
             <Skeleton key={i} className="h-[232px] rounded-xl" />
           ))}
         </div>
+      ) : (models.data ?? []).length === 0 && showArchived ? (
+        <Card>
+          <EmptyState
+            icon={Archive}
+            title="No archived models"
+            description="Archive a model from its page when it is no longer needed. Its history is kept and you can restore it."
+          />
+        </Card>
       ) : (models.data ?? []).length === 0 ? (
         <Card>
           <EmptyState

@@ -1389,16 +1389,38 @@
         "summary": "List models",
         "description": "Every managed model with its champion, challenger, drift status and live accuracy.",
         "operationId": "list_models_api_v1_models_get",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "List the archived models instead.",
+              "default": false,
+              "title": "Archived"
+            },
+            "description": "List the archived models instead."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
+                  "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/ModelSummary"
                   },
-                  "type": "array",
                   "title": "Response List Models Api V1 Models Get"
                 }
               }
@@ -1413,16 +1435,18 @@
                 }
               }
             }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
           },
-          {
-            "ApiKeyAuth": []
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
-        ]
+        }
       },
       "post": {
         "tags": [
@@ -1431,15 +1455,23 @@
         "summary": "Create a model",
         "description": "Register a model on a built-in dataset or an uploaded one and (by default) queue training.\n\nThe model's reference data is snapshotted to its own file and only changes when set explicitly\nvia `POST /models/{name}/reference`.",
         "operationId": "create_model_api_v1_models_post",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ModelCreate"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -1502,15 +1534,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/models/{name}": {
@@ -2001,6 +2025,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -2101,6 +2135,178 @@
           },
           "409": {
             "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/{name}/archive": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Archive a model",
+        "description": "Put a model away: it leaves the lists and its scheduled checks stop.\n\nPredictions, jobs and promotions answer 409 `model_archived` until it is restored. Versions,\npredictions and reports are kept. Returns 409 `model_busy` while a job is queued or running.",
+        "operationId": "archive_model_api_v1_models__name__archive_post",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/{name}/restore": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Restore an archived model",
+        "description": "Bring an archived model back with its champion, policy and history.",
+        "operationId": "restore_model_api_v1_models__name__restore_post",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2381,7 +2587,7 @@
           "predictions"
         ],
         "summary": "Predict with the champion",
-        "description": "Score one or more rows with the current champion and log every prediction.\n\nReturns 409 `no_champion` until a version has been promoted and 422 `schema_error` listing\nmissing or non-numeric fields.",
+        "description": "Score one or more rows with the current champion and log every prediction.\n\nReturns 409 `no_champion` until a version has been promoted, 409 `model_archived` for an\narchived model and 422 `schema_error` listing\nmissing or non-numeric fields.",
         "operationId": "predict_api_v1_models__name__predict_post",
         "security": [
           {
@@ -3213,6 +3419,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation error",
             "content": {
@@ -3539,6 +3755,16 @@
           },
           "404": {
             "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
             "content": {
               "application/json": {
                 "schema": {
@@ -6216,6 +6442,19 @@
             "title": "Live Accuracy",
             "description": "Accuracy on labelled predictions of the last 7 days."
           },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At",
+            "description": "When the model was archived; null while it is in use."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -6467,6 +6706,19 @@
             ],
             "title": "Live Accuracy",
             "description": "Accuracy on labelled predictions of the last 7 days."
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At",
+            "description": "When the model was archived; null while it is in use."
           },
           "created_at": {
             "type": "string",

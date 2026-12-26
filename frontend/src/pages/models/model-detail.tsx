@@ -1,4 +1,6 @@
 import {
+  Archive,
+  ArchiveRestore,
   ChevronDown,
   GitCompareArrows,
   Play,
@@ -11,10 +13,12 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { LaunchJobDialog } from "@/components/jobs/launch-job-dialog";
+import { ArchiveDialog } from "@/components/models/archive-dialog";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
+import { TimeAgo } from "@/components/common/time-ago";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -28,7 +32,13 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toastError } from "@/lib/notify";
-import { useDatasets, useModel, useRunDriftCheck, useVersions } from "@/lib/api/hooks";
+import {
+  useDatasets,
+  useModel,
+  useRunDriftCheck,
+  useSetArchived,
+  useVersions,
+} from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { MODEL_TABS } from "@/lib/constants";
 import { displayReason, formatInterval } from "@/lib/domain";
@@ -55,6 +65,8 @@ export default function ModelDetailPage() {
   const versions = useVersions(name);
   const datasets = useDatasets(name);
   const driftCheck = useRunDriftCheck(name);
+  const setArchived = useSetArchived(name);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [launchOpen, setLaunchOpen] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
@@ -91,6 +103,16 @@ export default function ModelDetailPage() {
     }
   };
 
+  const archived = !!m?.archived_at;
+  const restore = async () => {
+    try {
+      const restored = await setArchived.mutateAsync(false);
+      toast.success(`${restored.display_name} is back in use`);
+    } catch (err) {
+      toastError(err, { title: "Couldn't restore the model" });
+    }
+  };
+
   return (
     <>
       <header className="mb-6">
@@ -101,7 +123,11 @@ export default function ModelDetailPage() {
                 <h1 className="text-xl font-semibold tracking-tight md:text-2xl">
                   {m.display_name}
                 </h1>
-                <StatusBadge status={m.drift_status} />
+                {archived ? (
+                  <Badge variant="neutral">Archived</Badge>
+                ) : (
+                  <StatusBadge status={m.drift_status} />
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
                 <code className="font-mono text-xs text-foreground/80">{m.name}</code>
@@ -125,7 +151,7 @@ export default function ModelDetailPage() {
                 </span>
                 <span aria-hidden>·</span>
                 <span>
-                  {m.policy.enabled
+                  {m.policy.enabled && !archived
                     ? `drift checks every ${formatInterval(m.policy.drift_check_interval_minutes)}`
                     : "scheduled drift checks paused"}
                 </span>
@@ -143,26 +169,30 @@ export default function ModelDetailPage() {
               )}
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button variant="secondary" size="sm" asChild>
-                <Link to={`/playground?model=${m.name}`}>
-                  <SquareTerminal /> Try it
-                </Link>
-              </Button>
-              <PermissionGate capability="train">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={runCheck}
-                  loading={driftCheck.isPending}
-                >
-                  <Radar /> Run drift check
-                </Button>
-              </PermissionGate>
-              <PermissionGate capability="train">
-                <Button variant="primary" size="sm" onClick={() => setLaunchOpen(true)}>
-                  <Play /> Train
-                </Button>
-              </PermissionGate>
+              {!archived && (
+                <>
+                  <Button variant="secondary" size="sm" asChild>
+                    <Link to={`/playground?model=${m.name}`}>
+                      <SquareTerminal /> Try it
+                    </Link>
+                  </Button>
+                  <PermissionGate capability="train">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={runCheck}
+                      loading={driftCheck.isPending}
+                    >
+                      <Radar /> Run drift check
+                    </Button>
+                  </PermissionGate>
+                  <PermissionGate capability="train">
+                    <Button variant="primary" size="sm" onClick={() => setLaunchOpen(true)}>
+                      <Play /> Train
+                    </Button>
+                  </PermissionGate>
+                </>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="secondary" size="icon-sm" aria-label="More actions">
@@ -171,13 +201,13 @@ export default function ModelDetailPage() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent className="w-56">
                   <DropdownMenuItem
-                    disabled={!challenger || !can("promote")}
+                    disabled={archived || !challenger || !can("promote")}
                     onSelect={() => setPromoteOpen(true)}
                   >
                     <Crown /> Promote challenger{challenger ? ` v${challenger.version}` : ""}
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    disabled={!previous || !can("promote")}
+                    disabled={archived || !previous || !can("promote")}
                     onSelect={() => setRollbackOpen(true)}
                   >
                     <RotateCcw /> Roll back{previous ? ` to v${previous.version}` : ""}
@@ -197,6 +227,17 @@ export default function ModelDetailPage() {
                   >
                     <GitCompareArrows /> Compare latest versions
                   </DropdownMenuItem>
+                  {!archived && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        disabled={!can("train")}
+                        onSelect={() => setArchiveOpen(true)}
+                      >
+                        <Archive /> Archive model…
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -209,7 +250,26 @@ export default function ModelDetailPage() {
         )}
       </header>
 
-      {m && challenger && challenger.status === "candidate" && (
+      {m?.archived_at && (
+        <Card className="mb-6 flex flex-col gap-3 bg-muted/40 p-4 sm:flex-row sm:items-center">
+          <div className="flex-1">
+            <p className="text-[13px] font-medium">
+              Archived <TimeAgo value={m.archived_at} />
+            </p>
+            <p className="text-[13px] text-muted-foreground">
+              It serves no predictions and runs no jobs or scheduled checks. Versions, reports and
+              predictions are kept.
+            </p>
+          </div>
+          <PermissionGate capability="train">
+            <Button size="sm" onClick={restore} loading={setArchived.isPending}>
+              <ArchiveRestore /> Restore model
+            </Button>
+          </PermissionGate>
+        </Card>
+      )}
+
+      {m && !archived && challenger && challenger.status === "candidate" && (
         <Card className="mb-6 flex flex-col gap-3 border-info/30 bg-info-soft/40 p-4 sm:flex-row sm:items-center">
           <div className="flex-1">
             <p className="text-[13px] font-medium">
@@ -284,6 +344,14 @@ export default function ModelDetailPage() {
           champion={champion}
           open={promoteOpen}
           onOpenChange={setPromoteOpen}
+        />
+      )}
+      {m && (
+        <ArchiveDialog
+          model={m}
+          open={archiveOpen}
+          onOpenChange={setArchiveOpen}
+          onConfirm={() => setArchived.mutateAsync(true)}
         />
       )}
       {m && (

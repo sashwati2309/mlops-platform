@@ -57,7 +57,12 @@ def kpis(session: Session, *, now: datetime | None = None) -> dict[str, Any]:
         )
     ).one()
     return {
-        "models": int(session.scalar(select(func.count()).select_from(MLModel)) or 0),
+        "models": int(
+            session.scalar(
+                select(func.count()).select_from(MLModel).where(MLModel.archived_at.is_(None))
+            )
+            or 0
+        ),
         "predictions_24h": count,
         "avg_latency_ms_24h": avg,
         "p95_latency_ms_24h": p95,
