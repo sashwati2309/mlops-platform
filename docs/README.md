@@ -20,6 +20,7 @@ New here? Start with the [setup guide](setup-guide.md), then the
 | [User guide](user-guide.md) | Every screen and workflow: models, training, versions, compare, promote/rollback, serving, feedback, drift, policies, jobs, datasets, activity, settings. |
 | [Use cases](use-cases.md) | Personas, six real-world scenarios with recommended policy settings, when not to use Driftwise, comparison with other tools. |
 | [Deployment guide](deployment.md) | A single production VM with HTTPS (Caddy), published images, backups and restore, upgrades, monitoring, production checklist. |
+| [Kubernetes guide](kubernetes.md) | The Helm chart: trying it out, production values, scaling, security, upgrades, testing the chart. |
 | [Testing guide](testing.md) | Running every suite (backend, Postgres mode, frontend, Playwright, compose smoke), coverage, CI, conventions. |
 | [Contributing](../CONTRIBUTING.md) | Development setup, branches, Conventional Commits, pull requests, testing rules, releasing. |
 | [Frontend how-tos](frontend.md#7-how-to) | Add an endpoint, a page or a mock scenario to the console. |

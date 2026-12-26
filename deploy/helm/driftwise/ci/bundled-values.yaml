@@ -1,0 +1,12 @@
+# Everything in the cluster, with the demo data. Used by CI on a throwaway kind cluster.
+secrets:
+  secretKey: ci-only-7f3a9c1e5b8d2046af91c37e60d4b8f2
+admin:
+  email: admin@driftwise.dev
+  password: ci-only-Passw0rd
+postgresql:
+  password: "ci only: p@ss/w+rd%"
+objectStore:
+  secretKey: ci-only-object-store
+demo:
+  enabled: true

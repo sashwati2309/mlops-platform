@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "driftwise.fullname" . }}-test
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets: {{ toYaml . | nindent 4 }}
+  {{- end }}
+  securityContext:
+    {{- include "driftwise.podSecurity" 10001 | nindent 4 }}
+  containers:
+    - name: smoke
+      image: {{ include "driftwise.image" (list . "backend") }}
+      imagePullPolicy: {{ .Values.image.pullPolicy }}
+      # Through the web pod, like a browser: the console, a sign-in, and the health of every part.
+      command:
+        - python
+        - -c
+        - |
+          import json, os, urllib.request
+          base = os.environ["BASE_URL"]
+          def call(path, body=None, token=None):
+              headers = {"Content-Type": "application/json"}
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              data = None if body is None else json.dumps(body).encode()
+              request = urllib.request.Request(base + path, data=data, headers=headers)
+              return urllib.request.urlopen(request, timeout=20).read()
+          assert b'<div id="root">' in call("/")
+          login = {"email": os.environ["EMAIL"], "password": os.environ["PASSWORD"]}
+          token = json.loads(call("/api/v1/auth/login", login))["access_token"]
+          health = json.loads(call("/api/v1/system/health", token=token))
+          print(json.dumps(health, indent=2))
+          assert health["status"] == "healthy"
+      env:
+        - name: BASE_URL
+          value: http://{{ include "driftwise.fullname" . }}-web:{{ .Values.web.service.port }}
+        - name: EMAIL
+          value: {{ .Values.admin.email | quote }}
+        {{- include "driftwise.secretEnv" (list . "PASSWORD" "admin-password") | nindent 8 }}
+      securityContext:
+        {{- include "driftwise.containerSecurity" . | nindent 8 }}

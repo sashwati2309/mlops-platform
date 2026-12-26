@@ -1,0 +1,19 @@
+Driftwise {{ .Chart.AppVersion }} is starting. Follow it with:
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }} -w
+
+{{ if .Values.ingress.enabled -}}
+Console: {{ include "driftwise.publicUrl" . }}
+{{- else -}}
+Console: run this, then open http://localhost:3000
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "driftwise.fullname" . }}-web 3000:{{ .Values.web.service.port }}
+{{- end }}
+
+Sign in as {{ .Values.admin.email }}. Check the installation with:
+
+  helm -n {{ .Release.Namespace }} test {{ .Release.Name }}
+{{- if or .Values.postgresql.enabled .Values.objectStore.enabled }}
+
+NOTE: the bundled {{ if .Values.postgresql.enabled }}Postgres{{ end }}{{ if and .Values.postgresql.enabled .Values.objectStore.enabled }} and {{ end }}{{ if .Values.objectStore.enabled }}object store{{ end }} run as a single pod without backups. Use external services in production.
+{{- end }}

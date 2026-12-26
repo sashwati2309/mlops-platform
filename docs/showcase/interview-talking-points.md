@@ -17,8 +17,8 @@ code; file references point to where to look if asked to go deeper.
    FastAPI API, a background worker and a CLI; MLflow 3 as the registry using aliases; Postgres
    (SQLite in dev mode); a React + TypeScript console; Docker Compose for one-command setup.
 4. **How I know it works.** An integration test runs the whole loop and checks that the retrained
-   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 637
-   backend tests at 97 % coverage, 241 frontend tests, 118 Playwright end-to-end tests, a CI job
+   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 702
+   backend tests at 97 % coverage, 250 frontend tests, 123 Playwright end-to-end tests, a CI job
    that boots the real stack and smoke-tests it, and an independent review whose findings were
    fixed and tracked.
 5. **Demo.** `make demo`, open the overview, show the drifting model, the drift report, a retrain
@@ -43,16 +43,15 @@ code; file references point to where to look if asked to go deeper.
 
 ## What I would do next
 
-1. **Alerting** — Slack/email/webhook notifications on `drift.detected`, `model.promoted` and
-   `job.failed` (the event bus is already there).
+1. **Alerts by email** — next to the Slack-compatible and generic webhooks that exist today.
 2. **Better drift science** — multivariate drift (e.g. a domain classifier), performance-based
    triggers on live accuracy, and adaptive thresholds by sample size.
 3. **Safer deployment** — shadow and canary releases with traffic splitting and automatic rollback
    on live-accuracy regressions.
 4. **Broader models** — regression tasks, categorical features with encoders in the pipeline, and
    importing externally trained models.
-5. **Scale** — batched prediction logging, Postgres `SKIP LOCKED`, horizontal API replicas, a Helm
-   chart.
+5. **Scale** — batched prediction logging, Postgres `SKIP LOCKED`, and a sign-in limit
+   shared by all API replicas.
 6. **Enterprise** — OIDC single sign-on, workspaces, retention policies for prediction logs.
 
 ## Likely questions, with answers
@@ -115,12 +114,12 @@ defining the architecture and contracts, reviewing and testing, debugging, and t
 the table above. Interviewers care most that you understand and can defend the design.
 
 **"What would you change if you started again?"**
-A time-based hold-out for the gate, categorical feature support from day one, and an
-event/notification abstraction before the UI, since alerting is the most requested next feature.
+A time-based hold-out for the gate, categorical feature support from day one, and alerts designed in
+before the UI instead of added afterwards.
 
 ## Numbers to remember
 
-* 637 backend tests · 97 % coverage · 241 frontend tests · 91 % line coverage · 118 Playwright tests
+* 702 backend tests · 97 % coverage · 250 frontend tests · 91 % line coverage · 123 Playwright tests
 * Security review: 13 findings fixed (1 high — model loading no longer trusts MLflow artifacts)
 * Independent review: 39 findings — 36 fixed, 2 partly (the licence is the owner's choice;
   models cannot be archived yet), 1 owner decision

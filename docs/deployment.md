@@ -2,7 +2,7 @@
 
 This guide takes Driftwise from `docker compose up` on a laptop to a single production
 server with HTTPS, backups and upgrades. Every setting mentioned here is described in the
-[configuration reference](configuration.md).
+[configuration reference](configuration.md). For a cluster, see the [Kubernetes guide](kubernetes.md).
 
 * [Architecture of the stack](#architecture-of-the-stack)
 * [Sizing](#sizing)

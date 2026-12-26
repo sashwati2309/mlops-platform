@@ -1,0 +1,10 @@
+apiVersion: v2
+name: driftwise
+description: Self-healing MLOps platform that trains, ships, monitors and retrains models.
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/sashwati2309/mlops-platform
+sources:
+  - https://github.com/sashwati2309/mlops-platform

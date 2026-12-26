@@ -56,7 +56,7 @@ export default function SystemSettings() {
               },
             ]
           : []),
-      ]
+      ].filter((l) => l.href) // an empty address means that the service is not published
     : [];
   return (
     <div className="space-y-4">

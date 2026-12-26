@@ -411,3 +411,23 @@ Playwright 123 passed, 50 skipped (opt-in). `make demo` healthy, `make smoke` 6 
 **Docs updated:** deployment guide (Static demo), configuration, user guide, testing guide, frontend
 README, `CHANGELOG.md`, README roadmap.
 **Next / caveats:** needs HTTPS, because of the service worker that plays the API.
+
+### W6-04 — Helm chart  (2026-12-26, branch `release/10-helm`)
+**What:** `deploy/helm/driftwise` installs the web, api, worker and MLflow pods, with Postgres and the
+object store bundled or external, optional ingress, demo data and extra workers.
+- `scripts/test-helm.sh` installs it on kind, trains a model, checks isolation, upgrades, uninstalls.
+- CI job "Helm chart on kind": lint, schema check of the rendered files, then that script.
+- The System page leaves out platform links whose address is empty, as on Kubernetes by default.
+**Why:** Many teams run everything on Kubernetes; this was on the backlog.
+**Decisions:** One scheduler worker, more job workers through `worker.extraReplicas`. Secrets come from
+values or from a Secret the operator manages. Bundled Postgres and storage are for trying it out.
+**Tests / dry run:** `scripts/test-helm.sh` on kind passed, except network isolation: the development
+container's kernel cannot enforce NetworkPolicy, so CI runs that check. Lint clean, all rendered
+objects valid (1.34). Backend 702 passed, 2 skipped (SQLite) and 703 passed, 1 skipped (Postgres 16).
+Frontend 250 passed; lint, types and both builds OK. Playwright 123 passed, 50 skipped (opt-in);
+static demo 4 passed. `make demo` healthy, `make smoke` 6 of 6. External services and the ingress were
+checked as rendered files, not installed.
+**Docs updated:** new `docs/kubernetes.md`, docs index, deployment guide, testing guide,
+`CHANGELOG.md`, README, test numbers.
+**Next / caveats:** no images are published, so users build and push their own. Isolation needs a
+network plugin that enforces NetworkPolicy.
