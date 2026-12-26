@@ -82,6 +82,47 @@ export interface ApiKeyCreated extends ApiKey {
   key: string;
 }
 
+export type AlertKind = "slack" | "webhook";
+export type AlertMinSeverity = "info" | "warning" | "error";
+
+/** An outgoing webhook. Its URL and signing secret are write-only. */
+export interface AlertChannel {
+  id: number;
+  name: string;
+  kind: AlertKind;
+  /** Host and last characters of the URL, enough to recognise it. */
+  url_hint: string;
+  has_secret: boolean;
+  min_severity: AlertMinSeverity;
+  /** Event types (`drift.detected`) or groups (`drift.`); empty = every event. */
+  event_types: string[];
+  enabled: boolean;
+  created_by: string | null;
+  created_at: ISODateString;
+  updated_at: ISODateString;
+  last_success_at: ISODateString | null;
+  last_error: string | null;
+  last_error_at: ISODateString | null;
+}
+
+export interface CreateAlertChannelRequest {
+  name: string;
+  kind: AlertKind;
+  url: string;
+  secret?: string;
+  min_severity: AlertMinSeverity;
+  event_types: string[];
+  enabled?: boolean;
+}
+
+/** Fields left out stay as they are; an empty `secret` removes it. */
+export type UpdateAlertChannelRequest = Partial<CreateAlertChannelRequest>;
+
+export interface AlertTestResult {
+  ok: boolean;
+  error: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // 7.2 System
 // ---------------------------------------------------------------------------
@@ -663,7 +704,11 @@ export type EventType =
   | "policy.updated"
   | "api_key.created"
   | "api_key.revoked"
-  | "user.created";
+  | "user.created"
+  | "user.password_changed"
+  | "alert_channel.created"
+  | "alert_channel.updated"
+  | "alert_channel.deleted";
 
 export interface Event {
   id: number;

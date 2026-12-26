@@ -3,7 +3,7 @@
   "info": {
     "title": "Driftwise API",
     "summary": "Self-healing MLOps \u2014 train, ship, monitor and retrain models on autopilot.",
-    "description": "\n**Driftwise** is a self-healing MLOps control plane: train models, gate promotions, serve\npredictions, collect ground truth, detect data drift and retrain on production data \u2014 on autopilot.\n\n### Authentication\n* **Console users** log in with `POST /api/v1/auth/login` and send `Authorization: Bearer <token>`.\n* **Machines** send `X-API-Key: dw_...` (create keys under *Settings \u2192 API keys*). A key acts with\n  the role of the user who created it.\n\n### Roles\n`viewer` can read everything \u00b7 `editor` can also train, promote, predict, send feedback, upload\ndatasets and edit policies \u00b7 `admin` can also manage users.\n\n### Conventions\nJSON is snake_case and timestamps are ISO-8601 UTC. Lists that can grow are paginated with\n`limit` (default 50, max 500) and `offset` and return `{\"items\": [...], \"total\": n}`.\nErrors always look like `{\"error\": {\"code\": \"not_found\", \"message\": \"...\", \"details\": {}}}`.\n",
+    "description": "\n**Driftwise** is a self-healing MLOps control plane: train models, gate promotions, serve\npredictions, collect ground truth, detect data drift and retrain on production data \u2014 on autopilot.\n\n### Authentication\n* **Console users** log in with `POST /api/v1/auth/login` and send `Authorization: Bearer <token>`.\n* **Machines** send `X-API-Key: dw_...` (create keys under *Settings \u2192 API keys*). A key acts with\n  the role of the user who created it.\n\n### Roles\n`viewer` can read everything \u00b7 `editor` can also train, promote, predict, send feedback, upload\ndatasets and edit policies \u00b7 `admin` can also manage users and alert channels.\n\n### Conventions\nJSON is snake_case and timestamps are ISO-8601 UTC. Lists that can grow are paginated with\n`limit` (default 50, max 500) and `offset` and return `{\"items\": [...], \"total\": n}`.\nErrors always look like `{\"error\": {\"code\": \"not_found\", \"message\": \"...\", \"details\": {}}}`.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -745,6 +745,370 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alert-channels": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "List alert channels",
+        "operationId": "list_alert_channels_api_v1_alert_channels_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AlertChannel"
+                  },
+                  "type": "array",
+                  "title": "Response List Alert Channels Api V1 Alert Channels Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Create an alert channel",
+        "description": "Send matching events to a Slack-compatible or generic webhook.\n\nThe worker delivers them and retries failures for a little over an hour. The URL is not\nreturned again, because a Slack webhook URL is a credential.",
+        "operationId": "create_alert_channel_api_v1_alert_channels_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertChannelCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertChannel"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/alert-channels/{channel_id}": {
+      "patch": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Update an alert channel",
+        "description": "Disabling a channel also drops the alerts that are still waiting for it.",
+        "operationId": "update_alert_channel_api_v1_alert_channels__channel_id__patch",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Channel Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlertChannelUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertChannel"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Delete an alert channel",
+        "operationId": "delete_alert_channel_api_v1_alert_channels__channel_id__delete",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Channel Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alert-channels/{channel_id}/test": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Send a test alert",
+        "description": "Call the webhook now and report whether it accepted the alert (waits up to 10 s).",
+        "operationId": "test_alert_channel_api_v1_alert_channels__channel_id__test_post",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Channel Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertTestResult"
+                }
+              }
+            }
           },
           "401": {
             "description": "Missing or invalid credentials",
@@ -3917,6 +4281,344 @@
   },
   "components": {
     "schemas": {
+      "AlertChannel": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "#ml-alerts"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "slack",
+              "webhook"
+            ],
+            "title": "Kind"
+          },
+          "url_hint": {
+            "type": "string",
+            "title": "Url Hint",
+            "examples": [
+              "https://hooks.slack.com/\u2026a1b2"
+            ]
+          },
+          "has_secret": {
+            "type": "boolean",
+            "title": "Has Secret"
+          },
+          "min_severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ],
+            "title": "Min Severity"
+          },
+          "event_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Event Types"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error",
+            "examples": [
+              "HTTP 404"
+            ]
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "url_hint",
+          "has_secret",
+          "min_severity",
+          "event_types",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AlertChannel",
+        "description": "Where alerts go. The URL and the signing secret are write-only."
+      },
+      "AlertChannelCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "examples": [
+              "#ml-alerts"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "slack",
+              "webhook"
+            ],
+            "title": "Kind",
+            "description": "`slack`: Slack-compatible text (also Mattermost, and Discord URLs ending in `/slack`). `webhook`: Driftwise's JSON.",
+            "default": "webhook"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Url",
+            "examples": [
+              "https://example.com/hooks/driftwise"
+            ]
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret",
+            "description": "Signs each request (HMAC-SHA256)."
+          },
+          "min_severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ],
+            "title": "Min Severity",
+            "default": "warning"
+          },
+          "event_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Event Types",
+            "description": "Event types (`drift.detected`) or groups (`drift.`) to send; empty = all.",
+            "examples": [
+              [
+                "drift.",
+                "job.failed"
+              ]
+            ]
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "AlertChannelCreate"
+      },
+      "AlertChannelUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "slack",
+                  "webhook"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "min_severity": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warning",
+                  "error"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Severity"
+          },
+          "event_types": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Types"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "title": "AlertChannelUpdate",
+        "description": "Fields left out stay as they are; an empty `secret` removes it."
+      },
+      "AlertTestResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "examples": [
+              "HTTP 404"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "title": "AlertTestResult"
+      },
       "ApiKey": {
         "properties": {
           "id": {
@@ -7877,6 +8579,10 @@
     {
       "name": "events",
       "description": "Audit and activity log."
+    },
+    {
+      "name": "alerts",
+      "description": "Outgoing webhooks for events (admin only)."
     }
   ]
 }

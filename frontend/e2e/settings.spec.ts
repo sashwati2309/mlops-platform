@@ -98,6 +98,34 @@ test.describe("settings", () => {
     await expect(dialog).toBeHidden();
   });
 
+  test("adds an alert channel, tests it, switches it off and deletes it", async ({ page }) => {
+    await startSignedIn(page, "admin");
+    await page.goto("/settings/alerts");
+    await page.getByRole("button", { name: "Add channel" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("e2e alerts");
+    await dialog.getByLabel("Webhook URL").fill("https://hooks.example.com/services/secret-9f9f");
+    await dialog.getByRole("checkbox", { name: "Drift" }).click();
+    await dialog.getByRole("button", { name: "Add channel" }).click();
+    await expect(dialog).toBeHidden();
+
+    const row = page.getByRole("row").filter({ hasText: "e2e alerts" });
+    await expect(row).toContainText("https://hooks.example.com/…9f9f");
+    await expect(row).toContainText("Warnings and errors · Drift");
+    await expect(page.getByText("services/secret")).toHaveCount(0);
+
+    await row.getByRole("button", { name: "Send a test to e2e alerts" }).click();
+    await expect(page.getByText("Test alert delivered to e2e alerts")).toBeVisible();
+
+    const toggle = row.getByRole("switch", { name: "Send alerts to e2e alerts" });
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+
+    await row.getByRole("button", { name: "Delete e2e alerts" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete channel" }).click();
+    await expect(row).toHaveCount(0);
+  });
+
   test("appearance and system pages render", async ({ page }) => {
     await startSignedIn(page, "admin");
     await page.goto("/settings/appearance");

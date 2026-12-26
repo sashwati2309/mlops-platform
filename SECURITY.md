@@ -116,6 +116,12 @@ the test that covers it.
   goes to the server log only). Client
   request ids are accepted only in a safe format, and text logs escape control characters, so
   user input cannot forge log lines.
+* **Alert webhooks** can only be managed by a signed-in admin. The URL and signing secret are
+  write-only in the API and kept out of events, logs and error texts, but they are stored in the
+  database in clear text, because the worker needs them to send. Redirects are not followed, and
+  link-local addresses (cloud metadata services) are refused. Requests to private addresses are
+  allowed on purpose, for self-hosted chat servers; the answer's body is never shown. An event's
+  title, message and payload leave your network, so point channels only at services you trust.
 * The Driftwise images (backend, MLflow, web) run as **non-root** users.
 
 ### Model artifacts
@@ -174,6 +180,10 @@ otherwise, with the reason logged). Keep MLflow and the object store on a privat
   self-hosted).
 * Token revocation has one-second resolution: a token issued in the same second as a password
   change survives until it expires.
+
+* The address check for alert webhooks looks the name up just before the call. A malicious DNS
+  server could answer differently the second time; block the metadata address from the containers
+  if you do not trust your admins.
 
 ### Supply chain
 

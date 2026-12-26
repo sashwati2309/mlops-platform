@@ -80,6 +80,11 @@ class Settings(BaseSettings):
         description="Object storage (S3) web console link shown in the console's System page.",
     )
 
+    public_url: str = Field(
+        default="",
+        description="Address of the web console, used for links in alerts (empty = no links).",
+    )
+
     data_dir: Path = Path("./.driftwise/data")
 
     secret_key: str | None = None

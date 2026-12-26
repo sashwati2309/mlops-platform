@@ -69,7 +69,7 @@ describe("describeError", () => {
     expect(describeError(err(403, "session_required", "API keys cannot do this"))).toEqual({
       title: "Sign in to do this",
       message:
-        "API keys can't manage API keys, users or passwords. Sign in to the console with your account and try again.",
+        "API keys can't manage API keys, users, alert channels or passwords. Sign in to the console with your account and try again.",
     });
     expect(describeError(err(400, "invalid_password")).title).toBe("Current password is incorrect");
     expect(

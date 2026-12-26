@@ -22,6 +22,7 @@ const PAGES: [string, string][] = [
   ["activity", "/activity"],
   ["settings · API keys", "/settings/api-keys"],
   ["settings · users", "/settings/users"],
+  ["settings · alerts", "/settings/alerts"],
 ];
 
 async function audit(page: Page, name: string) {

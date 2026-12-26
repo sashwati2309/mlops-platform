@@ -25,6 +25,7 @@ x-backend-env: &backend-env
   DRIFTWISE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-driftwise}:${POSTGRES_PASSWORD:-driftwise-dev-password}@postgres:5432/${POSTGRES_DB:-driftwise}
   DRIFTWISE_MLFLOW_TRACKING_URI: http://mlflow:5000
   DRIFTWISE_MLFLOW_REGISTRY_URI: http://mlflow:5000
+  DRIFTWISE_PUBLIC_URL: ${DRIFTWISE_PUBLIC_URL:-http://localhost:${DRIFTWISE_WEB_PORT:-3000}}
   DRIFTWISE_MLFLOW_UI_URL: ${DRIFTWISE_MLFLOW_UI_URL:-http://localhost:5000}
   DRIFTWISE_OBJECT_STORE_CONSOLE_URL: ${DRIFTWISE_OBJECT_STORE_CONSOLE_URL:-http://localhost:9001/rustfs/console/}
   DRIFTWISE_DATA_DIR: /data/datasets

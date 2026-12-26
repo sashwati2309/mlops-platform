@@ -154,6 +154,11 @@ export const routes: RouteObject[] = [
                 handle: h(() => ({ label: "Users" })),
               },
               {
+                path: "alerts",
+                lazy: page(() => import("@/pages/settings/alerts")),
+                handle: h(() => ({ label: "Alerts" })),
+              },
+              {
                 path: "system",
                 lazy: page(() => import("@/pages/settings/system")),
                 handle: h(() => ({ label: "System" })),

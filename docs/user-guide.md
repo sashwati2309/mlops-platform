@@ -159,7 +159,7 @@ server. Every change is recorded as `user.password_changed` in the activity log.
 |---|---|
 | **viewer** | See everything: models, versions, experiments, jobs and logs, drift reports, predictions, datasets, activity; change their own password. Pages explain why an action is unavailable (for example, the playground says that sending predictions needs the Editor role). |
 | **editor** | Everything a viewer can, plus create and train models, promote and roll back, predict and send feedback, upload datasets and set references, edit policies, launch and cancel jobs, manage their own API keys. |
-| **admin** | Everything, plus manage users (including resetting passwords), delete datasets and see every API key. |
+| **admin** | Everything, plus manage users (including resetting passwords) and alert channels, delete datasets and see every API key. |
 
 Buttons you are not allowed to use are hidden or disabled with an explanation, and the API
 enforces the same rules (`403 forbidden` with the required role). The bootstrap admin is created
@@ -621,9 +621,10 @@ recorded as `reference.changed`.
 **Activity** is the audit trail: a timeline grouped by day of every lifecycle event — models
 created, trained, promoted, rejected, rolled back; drift detected and cleared; retrains
 triggered; jobs failed; datasets uploaded and deleted; references changed; policies updated;
-API keys created and revoked; users created; passwords changed. Filter by severity, type and model, and load older entries. Each event records the actor
+API keys created and revoked; users created; passwords changed;
+alert channels added, changed and deleted. Filter by severity, type and model, and load older entries. Each event records the actor
 (a user's email, or `system` for automation) and a payload with the details. The same data is
-available from `GET /api/v1/events`.
+available from `GET /api/v1/events`, and [alert channels](#alerts) push events to you.
 
 ## Settings
 
@@ -633,6 +634,7 @@ available from `GET /api/v1/events`.
 | **Appearance** | Theme (light, dark or system) and table density (comfortable or compact), stored in your browser. |
 | **API keys** | Create a key (editor) — it is shown once in a dialog that cannot be dismissed by accident — see prefix, creation and last-used times, and revoke. Admins see everyone's keys. |
 | **Users** | (admin) Add users, change roles, deactivate, and **Reset password** for someone else (your own row links to the profile form instead). You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
+| **Alerts** | (admin) Send events to a chat or your own service, see [Alerts](#alerts). |
 | **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console, the Swagger UI and Prometheus metrics. The metrics link works in no-Docker dev mode (the Vite server forwards `/metrics`); behind the bundled web container `/metrics` is deliberately not public and answers `404` — scrape the API port instead (see [Monitoring and logs](deployment.md#monitoring-and-logs)). |
 
 <picture>
@@ -644,6 +646,34 @@ available from `GET /api/v1/events`.
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-system-dark.png">
   <img src="assets/screenshots/settings-system-light.png" alt="System settings with component health and platform links">
 </picture>
+
+## Alerts
+
+An **alert channel** sends events from the activity log to a webhook, so you hear about drift and
+failed jobs without opening the console. Admins manage channels under **Settings → Alerts**:
+
+1. In your chat tool, create an *incoming webhook* and copy its URL.
+2. Choose **Add channel**, name it, and paste the URL. Pick the format:
+   * **Slack-compatible** for Slack and Mattermost, and for Discord when you add `/slack` to the
+     end of the Discord webhook URL.
+   * **Generic webhook (JSON)** for your own service or an automation tool. The body and the
+     signature are described in the [API guide](api.md#alert-channels).
+3. Choose what to send. *Warnings and errors* (the default) covers drift, rejected versions and
+   failed jobs; tick kinds of events under **Only about** to narrow it down.
+4. Press **Test**. The result appears at once, and the *Last delivery* column keeps showing how
+   the most recent attempt went.
+
+Good to know:
+
+* The URL and the signing secret are not shown again after saving, because anyone who has a chat
+  webhook URL can post with it. To change one, enter a new value; an empty field keeps the old one.
+* Drift is announced once, when it starts, and again when it clears; not at every check.
+* If the other side is down or answers with a server error, Driftwise tries again after 30 seconds,
+  2 minutes, 10 minutes and 1 hour, and then gives up. Other refusals, such as `404`, are final.
+* Switching a channel off drops alerts that are still waiting, so nothing stale arrives when you
+  switch it on again.
+* In rare cases (a worker that stops in the middle of a delivery) an alert arrives twice.
+* Alerts are sent by the worker. Without a running worker they wait until one starts.
 
 ## Keyboard shortcuts
 

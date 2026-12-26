@@ -25,6 +25,7 @@ from driftwise.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from driftwise.api.routers import (
+    alerts,
     auth,
     datasets,
     events,
@@ -56,7 +57,7 @@ predictions, collect ground truth, detect data drift and retrain on production d
 
 ### Roles
 `viewer` can read everything · `editor` can also train, promote, predict, send feedback, upload
-datasets and edit policies · `admin` can also manage users.
+datasets and edit policies · `admin` can also manage users and alert channels.
 
 ### Conventions
 JSON is snake_case and timestamps are ISO-8601 UTC. Lists that can grow are paginated with
@@ -78,6 +79,7 @@ TAGS = [
     {"name": "datasets", "description": "CSV uploads, profiles and reference data."},
     {"name": "policies", "description": "Per-model automation policies."},
     {"name": "events", "description": "Audit and activity log."},
+    {"name": "alerts", "description": "Outgoing webhooks for events (admin only)."},
 ]
 
 
@@ -153,6 +155,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
     app.include_router(system.ops_router)
     for module in (
         auth,
+        alerts,
         system,
         events,
         overview,

@@ -12,7 +12,7 @@ import {
 } from "msw";
 import type * as T from "@/lib/api/types";
 import { UPLOAD_LIMITS } from "@/lib/constants";
-import { APP_VERSION, getDb, type MockDb } from "./db";
+import { APP_VERSION, getDb, type AlertChannelRec, type MockDb } from "./db";
 import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
 import { rngFor } from "./prng";
 
@@ -27,7 +27,7 @@ type Via = "session" | "api_key";
  * Routes the API only accepts from a signed-in session, never from an API key (W4 contract §2): a
  * leaked key must not be able to mint more keys, manage users or change a password.
  */
-const SESSION_ONLY = /\/api\/v1\/(api-keys|users|auth\/password)(\/|$)/;
+const SESSION_ONLY = /\/api\/v1\/(api-keys|users|alert-channels|auth\/password)(\/|$)/;
 
 function error(
   status: number,
@@ -96,6 +96,50 @@ function currentUser(db: MockDb, request: Request): { user: T.User; via: Via } |
 function stripPassword(u: T.User & { password?: string; tokenVersion?: number }): T.User {
   const { password: _p, tokenVersion: _v, ...rest } = u;
   return rest;
+}
+
+function publicChannel({ url: _u, ...rest }: AlertChannelRec): T.AlertChannel {
+  return rest;
+}
+
+function urlHint(url: string) {
+  const { protocol, host, pathname, search } = new URL(url);
+  return `${protocol}//${host}/…${(pathname + search).length > 8 ? url.slice(-4) : ""}`;
+}
+
+/** The checks of the API that the console can run into (it has more, see `services/alerts.py`). */
+function channelProblem(body: T.UpdateAlertChannelRequest): Response | null {
+  const fields: Record<string, string> = {};
+  if (body.name !== undefined && !body.name.trim()) fields.name = "must not be empty";
+  if (body.url !== undefined && !(/^https?:\/\//.test(body.url) && URL.canParse(body.url))) {
+    fields.url = "must start with http:// or https://";
+  }
+  const problems = Object.entries(fields);
+  if (!problems.length) return null;
+  return error(
+    422,
+    "invalid_alert_channel",
+    `Invalid alert channel: ${problems.map((p) => p.join(" ")).join("; ")}`,
+    { fields },
+  );
+}
+
+function channelEvent(
+  db: MockDb,
+  rec: AlertChannelRec,
+  action: "created" | "updated" | "deleted",
+  actor: string,
+  message: string,
+) {
+  db.addEvent({
+    type: `alert_channel.${action}`,
+    severity: "info",
+    model_name: null,
+    title: `Alert channel '${rec.name}' ${action}`,
+    message,
+    payload: { alert_channel_id: rec.id },
+    actor,
+  });
 }
 
 const ROLE_RANK: Record<T.Role, number> = { viewer: 0, editor: 1, admin: 2 };
@@ -435,6 +479,82 @@ export const handlers = [
         actor: user.email,
       });
       return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+
+  // --- alert channels ----------------------------------------------------------
+  http.get(
+    `${API}/alert-channels`,
+    route("admin", ({ db }) => HttpResponse.json(db.alertChannels.map(publicChannel))),
+  ),
+  http.post(
+    `${API}/alert-channels`,
+    route<PathParams, T.CreateAlertChannelRequest>("admin", ({ db, body, user }) => {
+      const invalid = channelProblem(body);
+      if (invalid) return invalid;
+      const now = new Date().toISOString();
+      const rec: AlertChannelRec = {
+        id: Math.max(0, ...db.alertChannels.map((c) => c.id)) + 1,
+        name: body.name.trim(),
+        kind: body.kind ?? "webhook",
+        url: body.url,
+        url_hint: urlHint(body.url),
+        has_secret: !!body.secret,
+        min_severity: body.min_severity ?? "warning",
+        event_types: [...(body.event_types ?? [])].sort(),
+        enabled: body.enabled ?? true,
+        created_by: user.email,
+        created_at: now,
+        updated_at: now,
+        last_success_at: null,
+        last_error: null,
+        last_error_at: null,
+      };
+      db.alertChannels.push(rec);
+      channelEvent(db, rec, "created", user.email, `${rec.kind} · ${rec.url_hint}`);
+      return HttpResponse.json(publicChannel(rec), { status: 201 });
+    }),
+  ),
+  http.patch(
+    `${API}/alert-channels/:id`,
+    route<{ id: string }, T.UpdateAlertChannelRequest>("admin", ({ db, params, body, user }) => {
+      const rec = db.alertChannels.find((c) => c.id === Number(params.id));
+      if (!rec) return notFound("Alert channel");
+      const invalid = channelProblem(body);
+      if (invalid) return invalid;
+      const { secret, url, ...rest } = body;
+      Object.assign(rec, rest, { updated_at: new Date().toISOString() });
+      if (url !== undefined) Object.assign(rec, { url, url_hint: urlHint(url) });
+      if (secret !== undefined) rec.has_secret = secret !== "";
+      if (url !== undefined || secret !== undefined) {
+        Object.assign(rec, { last_error: null, last_error_at: null });
+      }
+      channelEvent(db, rec, "updated", user.email, Object.keys(body).sort().join(", "));
+      return HttpResponse.json(publicChannel(rec));
+    }),
+  ),
+  http.delete(
+    `${API}/alert-channels/:id`,
+    route<{ id: string }>("admin", ({ db, params, user }) => {
+      const rec = db.alertChannels.find((c) => c.id === Number(params.id));
+      if (!rec) return notFound("Alert channel");
+      db.alertChannels = db.alertChannels.filter((c) => c !== rec);
+      channelEvent(db, rec, "deleted", user.email, "");
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+  http.post(
+    `${API}/alert-channels/:id/test`,
+    route<{ id: string }>("admin", ({ db, params }) => {
+      const rec = db.alertChannels.find((c) => c.id === Number(params.id));
+      if (!rec) return notFound("Alert channel");
+      // Nothing leaves the browser: a URL with "fail" in it plays an endpoint that is gone.
+      const failure = /fail/.test(rec.url) ? "HTTP 404" : null;
+      const now = new Date().toISOString();
+      rec.last_error = failure;
+      if (failure) rec.last_error_at = now;
+      else Object.assign(rec, { last_success_at: now, last_error_at: null });
+      return HttpResponse.json<T.AlertTestResult>({ ok: !failure, error: failure });
     }),
   ),
 

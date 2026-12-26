@@ -7,6 +7,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
+  generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
+  and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for
+  about an hour, and alerts survive restarts. Links use the new setting `DRIFTWISE_PUBLIC_URL`.
+
 ### Fixed
 
 - **Promotion gate:** two trainings of one model on different workers, or a promotion or rollback
@@ -15,6 +22,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Sign-in limit:** parallel wrong passwords were all checked before the first failure counted.
 - Creating the same user or model twice at the same moment answers `409` instead of `500`, and
   several API processes can start on an empty database.
+- The Activity page grouped events by UTC day, so other time zones could see a day twice.
 - The OpenAPI document no longer points to a `LICENSE` file that does not exist.
 
 ## [1.0.0] - Unreleased

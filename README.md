@@ -260,7 +260,7 @@ The full index, organised by purpose, is in [`docs/README.md`](docs/README.md).
 v1.0 focuses on **classification on tabular data**. Highlights of what comes next
 (full plan in [`docs/ROADMAP.md`](docs/ROADMAP.md)):
 
-- Alerting to Slack, email and webhooks
+- Alerts by email (Slack-compatible and generic webhooks are built in)
 - Regression tasks and more model families
 - Canary and shadow deployments
 - SSO (OIDC) and multi-tenant workspaces

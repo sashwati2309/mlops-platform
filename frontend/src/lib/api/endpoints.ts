@@ -22,6 +22,13 @@ export const api = {
   listApiKeys: () => http.get<T.ApiKey[]>("/api-keys"),
   createApiKey: (name: string) => http.post<T.ApiKeyCreated>("/api-keys", { name }),
   revokeApiKey: (id: number) => http.delete(`/api-keys/${id}`),
+  listAlertChannels: () => http.get<T.AlertChannel[]>("/alert-channels"),
+  createAlertChannel: (body: T.CreateAlertChannelRequest) =>
+    http.post<T.AlertChannel>("/alert-channels", body),
+  updateAlertChannel: (id: number, body: T.UpdateAlertChannelRequest) =>
+    http.patch<T.AlertChannel>(`/alert-channels/${id}`, body),
+  deleteAlertChannel: (id: number) => http.delete(`/alert-channels/${id}`),
+  testAlertChannel: (id: number) => http.post<T.AlertTestResult>(`/alert-channels/${id}/test`),
 
   // 7.2 system
   systemInfo: () => http.get<T.SystemInfo>("/system/info"),

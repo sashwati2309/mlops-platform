@@ -28,7 +28,7 @@ export B=http://localhost:8000/api/v1
 8. [Datasets](#8-datasets)
 9. [Policies](#9-policies)
 10. [Overview, events, experiments](#10-overview-events-experiments)
-11. [Users and API keys](#11-users-and-api-keys)
+11. [Users, API keys and alert channels](#11-users-api-keys-and-alert-channels)
 
 ---
 
@@ -46,11 +46,11 @@ Roles are ordered **viewer < editor < admin**:
 * `viewer` — read everything
 * `editor` — also train, promote, roll back, predict, send feedback, upload datasets, edit policies,
   launch jobs, manage their own API keys
-* `admin` — also manage users and see every API key
+* `admin` — also manage users and alert channels, and see every API key
 
 An API key acts with the role of the user who created it, with one exception: keys are machine
-credentials, so the **session-only** routes — `/api-keys` (all methods), `/users` (all methods)
-and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
+credentials, so the **session-only** routes — `/api-keys`, `/users` and `/alert-channels`
+(all methods) and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
 A leaked key can therefore never mint its own successor or touch accounts.
 
 ```bash
@@ -815,7 +815,7 @@ curl -s "$B/events?type=drift.&limit=2" -H "$H"
 model version they registered; `GET /runs/{run_id}` adds `metric_history` and the `artifacts` list
 (`confusion_matrix.json`, `feature_importance.json`, `schema.json`, `dataset.json`, the model).
 
-## 11. Users and API keys
+## 11. Users, API keys and alert channels
 
 | Method | Path | Role |
 |---|---|---|
@@ -824,13 +824,16 @@ model version they registered; `GET /runs/{run_id}` adds `metric_history` and th
 | PATCH / DELETE | `/users/{id}` | admin |
 | GET / POST | `/api-keys` | editor (own keys; admins see all) |
 | DELETE | `/api-keys/{id}` | editor (revoke) |
+| GET / POST | `/alert-channels` | admin |
+| PATCH / DELETE | `/alert-channels/{id}` | admin |
+| POST | `/alert-channels/{id}/test` | admin |
 
 All of these need a console session (`Authorization: Bearer`); an API key gets
 `403 session_required`:
 
 ```json
 {"error": {"code": "session_required",
-  "message": "This action needs a signed-in console session; API keys cannot manage API keys, users or passwords",
+  "message": "This action needs a signed-in console session; API keys cannot manage API keys, users, alert channels or passwords",
   "details": {"auth": "api_key"}}}
 ```
 
@@ -863,6 +866,65 @@ stored, together with the 8-character `prefix` for recognition. `last_used_at` i
 use, and `DELETE /api-keys/{id}` revokes the key immediately.
 
 ---
+
+### Alert channels
+
+A channel posts events from the [activity log](#10-overview-events-experiments) to a URL.
+
+```bash
+curl -s -X POST $B/alert-channels -H "$H" -H 'Content-Type: application/json' -d '{
+  "name": "incidents", "kind": "webhook", "url": "https://example.com/hooks/driftwise",
+  "secret": "<a long random string>", "min_severity": "warning", "event_types": ["drift.", "job.failed"]}'
+```
+
+```json
+{"id": 1, "name": "incidents", "kind": "webhook", "url_hint": "https://example.com/…wise", "has_secret": true,
+ "min_severity": "warning", "event_types": ["drift.", "job.failed"], "enabled": true,
+ "created_by": "admin@driftwise.dev", "created_at": "2026-12-25T17:00:00Z", "updated_at": "2026-12-25T17:00:00Z",
+ "last_success_at": null, "last_error": null, "last_error_at": null}
+```
+
+`url` and `secret` are write-only: responses carry `url_hint` and `has_secret` instead.
+`event_types` takes full types or groups ending in a dot; empty means every type. `min_severity`
+is `info` (everything), `warning` or `error`. In a `PATCH`, fields left out keep their value and
+`"secret": ""` removes the secret. An address that alerts may not be sent to, or an unknown event
+type, gives `422 invalid_alert_channel` with the reason per field.
+
+`POST /alert-channels/{id}/test` sends a sample now, also when the channel is off, and answers
+`{"ok": true, "error": null}` or, for example, `{"ok": false, "error": "HTTP 404"}`.
+
+A `webhook` channel receives this body (a `slack` channel gets `{"text": "…"}`):
+
+```json
+{"delivery_id": "42", "source": "Driftwise",
+ "event": {"id": 317, "type": "drift.detected", "severity": "warning", "title": "…", "message": "…",
+           "model_name": "iris-classifier", "payload": {}, "actor": "system", "created_at": "…"},
+ "url": "https://mlops.example.com/models/iris-classifier"}
+```
+
+| Header | Content |
+|---|---|
+| `X-Driftwise-Event` | The event type |
+| `X-Driftwise-Delivery` | Id of the delivery, the same on every retry: use it to ignore duplicates |
+| `X-Driftwise-Timestamp` | Unix time of the attempt (with a secret only) |
+| `X-Driftwise-Signature` | `sha256=` + hex HMAC-SHA256 of `<timestamp>.<raw body>` (with a secret only) |
+
+Verify the signature over the raw bytes, and refuse old timestamps so that a recorded request
+cannot be replayed:
+
+```python
+import hashlib, hmac, time
+
+def is_from_driftwise(headers, raw_body: bytes, secret: str) -> bool:
+    timestamp = headers["X-Driftwise-Timestamp"]
+    signed = timestamp.encode() + b"." + raw_body
+    expected = "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    fresh = abs(time.time() - int(timestamp)) < 300
+    return fresh and hmac.compare_digest(expected, headers["X-Driftwise-Signature"])
+```
+
+Answer with any `2xx` within 10 seconds. `408`, `429`, `5xx` and connection problems are retried
+after 30 s, 2 min, 10 min and 1 h; every other answer is final. Redirects are not followed.
 
 ### Python example
 

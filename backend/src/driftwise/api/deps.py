@@ -123,7 +123,7 @@ def require_session(minimum: Role) -> Callable[..., Principal]:
         if principal.via != "jwt":
             raise PermissionDeniedError(
                 "This action needs a signed-in console session; API keys cannot manage API "
-                "keys, users or passwords",
+                "keys, users, alert channels or passwords",
                 code="session_required",
                 details={"auth": principal.via},
             )
@@ -136,7 +136,7 @@ def require_session(minimum: Role) -> Callable[..., Principal]:
 Viewer = Annotated[Principal, Depends(require_role("viewer"))]
 Editor = Annotated[Principal, Depends(require_role("editor"))]
 Admin = Annotated[Principal, Depends(require_role("admin"))]
-#: Session-only variants (W4 contract item 2): ``/api-keys``, ``/users``, ``/auth/password``.
+#: Session-only variants (W4 contract item 2): API keys, users, alert channels, own password.
 ViewerSession = Annotated[Principal, Depends(require_session("viewer"))]
 EditorSession = Annotated[Principal, Depends(require_session("editor"))]
 AdminSession = Annotated[Principal, Depends(require_session("admin"))]

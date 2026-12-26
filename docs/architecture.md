@@ -74,7 +74,7 @@ flowchart TB
 | **Web console** | Static SPA served by nginx | All screens; talks only to `/api/v1`. A mock mode (MSW) runs it without a backend. See [frontend architecture](frontend.md). |
 | **nginx** (`web`) | `nginx-unprivileged` | Serves the SPA with an SPA fallback, proxies the API on the same origin (no CORS), caching and security headers (CSP), upload size limit. |
 | **API** (`driftwise api`) | uvicorn + FastAPI | Authentication, RBAC, REST endpoints, serving with a champion cache, prediction logging, enqueuing jobs, health probes and Prometheus metrics. Applies migrations on start-up. |
-| **Worker** (`driftwise worker`) | Python process | Claims queued jobs atomically, streams their logs into the database, records results; heartbeats; recovers orphaned jobs; runs the **policy scheduler** (in one worker only). |
+| **Worker** (`driftwise worker`) | Python process | Claims queued jobs atomically, streams their logs into the database, records results; heartbeats; recovers orphaned jobs; runs the **policy scheduler** (in one worker only); sends [alerts](#alert-delivery) in a thread of its own. |
 | **Postgres** | `postgres:16-alpine` | Application database (`driftwise`) and MLflow's backend store (`mlflow`). |
 | **MLflow server** | MLflow 3 | Experiments, runs, metrics, the model registry (aliases, tags), artifact proxy. |
 | **Object store** | RustFS (S3-compatible; MinIO or AWS S3 also work) | Model artifacts and run JSON artifacts, bucket created by the one-shot `objectstore-init`. |
@@ -87,7 +87,7 @@ flowchart TB
   cli["cli.py<br/>Typer commands"] --> services
   api["api/<br/>routers · schemas · deps · middleware"] --> services
   worker["worker/<br/>runner · handlers · scheduler"] --> services
-  services["services/<br/>models · training · serving · monitoring ·<br/>predictions · datasets · jobs · users · events · seed"] --> core
+  services["services/<br/>models · training · serving · monitoring ·<br/>predictions · datasets · jobs · users · events · alerts · seed"] --> core
   services --> db["db/<br/>SQLAlchemy models · sessions · Alembic"]
   core["core/ (pure ML)<br/>schema · datasets · training · evaluation ·<br/>drift · promotion · registry · simulate"] --> libs["numpy · pandas · scipy ·<br/>scikit-learn · MLflow"]
 ```
@@ -230,6 +230,32 @@ stateDiagram-v2
 * **Job types:** `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`.
   **Triggers:** `manual`, `api`, `schedule`, `drift`, `seed`.
 
+### Alert delivery
+
+```mermaid
+sequenceDiagram
+  participant S as Any service (API or worker)
+  participant DB as Application database
+  participant D as Alert thread (worker)
+  participant H as Webhook
+  S->>DB: event + one alert_deliveries row per matching channel (same transaction)
+  loop every poll interval
+    D->>DB: claim the next due row (60 s lease)
+    D->>H: POST, signed when the channel has a secret
+    alt 2xx
+      D->>DB: delivered
+    else 408, 425, 429, 5xx, no connection
+      D->>DB: due again after 30 s, 2 min, 10 min, 1 h, then failed
+    else any other answer
+      D->>DB: failed
+    end
+  end
+```
+
+The outbox row commits or rolls back with its event, so an alert is neither lost nor sent for
+something that did not happen. A worker that dies in the middle of a delivery loses its lease and
+the alert is sent again: delivery is *at least once*. Finished rows are deleted after 30 days.
+
 ## 7. Data model
 
 The application database (SQLAlchemy 2.0, migrations with Alembic, identical on SQLite and
@@ -238,6 +264,8 @@ the `ml_models.name` column equals the MLflow registered-model name.
 
 ```mermaid
 erDiagram
+  alert_channels ||--o{ alert_deliveries : "sends"
+  events ||--o{ alert_deliveries : "is sent as"
   users ||--o{ api_keys : owns
   datasets |o--o{ ml_models : "is reference of"
   ml_models ||--|| policies : "configured by"
@@ -345,6 +373,25 @@ erDiagram
     string promotion_metric
     float promotion_min_delta
   }
+  alert_channels {
+    int id PK
+    string name
+    string kind "slack or webhook"
+    text url "write-only in the API"
+    text secret "write-only, nullable"
+    string min_severity
+    json event_types "empty = all"
+    bool enabled
+    text last_error
+  }
+  alert_deliveries {
+    int id PK
+    int channel_id FK
+    int event_id FK
+    string status "pending, delivered or failed"
+    int attempts
+    datetime next_attempt_at "also the lease"
+  }
   worker_heartbeats {
     string worker_id PK
     datetime last_seen_at
@@ -398,7 +445,7 @@ with a signature and an input example). Runs carry `driftwise.model_name` and
 |---|---|
 | **Passwords** | bcrypt cost 12 (inputs above bcrypt's 72-byte limit are SHA-256 pre-hashed). Minimum 8 characters. A dummy bcrypt check runs for unknown e-mails, so timing does not reveal which accounts exist. |
 | **Console sessions** | JWT (HS256 only — `none` and other algorithms are rejected) signed with `DRIFTWISE_SECRET_KEY`, `typ=access`, required `exp`/`iat`/`sub`, 12-hour default lifetime; sent as `Authorization: Bearer`. A password change sets `users.password_changed_at` and revokes every older token (`401 token_revoked`). Expired or invalid tokens return `401` and the console signs the user out. |
-| **Machine access** | API keys `dw_` + 32 URL-safe random characters, shown once. Only the **SHA-256 digest** is stored (plus an 8-character display prefix); requests are looked up by digest and re-checked in constant time, so the plaintext never touches the database; `last_used_at` is recorded; revocation is immediate. A key acts with its owner's *current* role, but session-only routes (`/api-keys`, `/users`, `/auth/password`) answer `403 session_required` to any key, so a leaked key cannot mint a successor or manage users. |
+| **Machine access** | API keys `dw_` + 32 URL-safe random characters, shown once. Only the **SHA-256 digest** is stored (plus an 8-character display prefix); requests are looked up by digest and re-checked in constant time, so the plaintext never touches the database; `last_used_at` is recorded; revocation is immediate. A key acts with its owner's *current* role, but session-only routes (`/api-keys`, `/users`, `/alert-channels`, `/auth/password`) answer `403 session_required` to any key, so a leaked key cannot mint a successor or manage users. |
 | **Authorization** | Ordered roles `viewer` < `editor` < `admin`, enforced per endpoint by a single dependency (`require_role`); the role is read from the database on every request. Two integration tests enumerate every OpenAPI operation: one fails if a route answers without credentials, the other checks each route's minimum role against SPEC §7. |
 | **Account safety** | Login errors do not reveal whether an email exists; 5 failures for one e-mail from one address within 5 minutes → `429 rate_limited` with `Retry-After` (in-process sliding window); disabled users are rejected; you cannot delete yourself or remove the last admin. |
 | **Production guard** | With `DRIFTWISE_ENVIRONMENT=production` the API refuses to start without an explicit secret key and admin password, with a short, repetitive or placeholder secret key (including the compose default), with the development or a short admin password, or with `CORS_ORIGINS=*`. |
@@ -495,7 +542,8 @@ Further deliberate trade-offs, documented in the handoff logs:
 | A drift statistic | `core/drift.py` (`FeatureDrift`, `compute_drift`, `DriftThresholds`) | Keep `to_dict()` JSON-safe; the console renders new numbers per feature. |
 | A promotion metric | `core/evaluation.py` (`METRIC_DIRECTIONS`) and `services/policies.py` (`PROMOTION_METRICS`) | Direction-aware deltas follow automatically. |
 | A job type | `worker/handlers.py` (handler) + `db/models.py` (`JOB_TYPES`) + the launch dialog | Handlers get a context with logging, progress and cancel checks. |
-| An event type / notifications | `services/events.py` (`emit`) | A webhook or Slack notifier can subscribe where events are emitted (roadmap). |
+| An event type / notifications | `services/events.py` (`EVENT_TYPES`, `emit`) | Alert channels pick up new types by themselves. |
+| An alert format | `services/alerts.py` (`build_body`) + `ALERT_KINDS` in `db/models.py` | One function from event to request body; retries and signing are shared. |
 | An endpoint | router in `api/routers/`, schema in `api/schemas/`, service function, then `driftwise export-openapi docs/api/openapi.json` (a snapshot test enforces it), typed client in `frontend/src/lib/api/`, and an MSW handler | See [Add an endpoint](frontend.md#add-an-endpoint). |
 | Another object store | environment variables only | Any S3-compatible endpoint; see [configuration](configuration.md). |
 | Another database | `DRIFTWISE_DATABASE_URL` | SQLite and Postgres are tested; others supported by SQLAlchemy may work. |

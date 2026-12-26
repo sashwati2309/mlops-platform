@@ -152,6 +152,7 @@ const SHOTS: Shot[] = [
   { name: "settings-profile", path: "/settings/profile", reviewOnly: true },
   { name: "settings-appearance", path: "/settings/appearance", reviewOnly: true },
   { name: "settings-users", path: "/settings/users", reviewOnly: true },
+  { name: "settings-alerts", path: "/settings/alerts", reviewOnly: true },
   { name: "not-found", path: "/this-page-does-not-exist", reviewOnly: true },
 ];
 
