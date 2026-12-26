@@ -1,0 +1,464 @@
+# Handoff log
+
+One entry per task, newest at the bottom. Each entry says what changed, how it was tested,
+and what the next person needs to know. Task IDs refer to [`ROADMAP.md`](ROADMAP.md).
+
+Template:
+
+```markdown
+### <ID> — <title>  (<date>, branch `<branch>`)
+**What:** ...
+**Why:** ...
+**Tests / dry run:** commands run and results
+**Docs updated:** ...
+**Next / caveats:** ...
+```
+
+---
+
+### P0-01..P0-07 — Research, spec, roadmap, foundation  (2026-12-20, branch `polish/01-foundation`)
+**What:** Audited the legacy code, researched comparable products, defined the product (Driftwise),
+wrote the technical spec and API contract, the roadmap, ADRs 0001–0006 and repo hygiene files.
+**Why:** Parallel workstreams (core, API, UI, platform) need one shared contract to build against.
+**Tests / dry run:** Docs-only change. Markdown checked for broken relative links; Mermaid blocks
+validated by rendering syntax review. Legacy code untouched, so existing behaviour is unchanged.
+**Docs updated:** `docs/research.md`, `docs/design/SPEC.md`, `docs/ROADMAP.md`, `docs/adr/*`, this file.
+**Next / caveats:** Legacy `src/` and `docker/` stay until PR 2 / PR 4 replace them.
+
+---
+
+## Consolidated workstream entries (waves 1 and 2)
+
+The build ran as parallel workstreams in git worktrees. Wave 1 (core, api, web, infra) was
+integrated linearly into the stacked branches `polish/02-backend` … `polish/04-platform`; wave 2
+(platform, e2e, docs, hardening) was integrated into `duet/04-platform` (= `polish/04-platform` +
+platform) and `duet/05-docs-demo` (+ hardening, e2e, docs). Each entry below summarises one
+workstream; the linked `docs/handoff/<name>.md` file has one detailed entry per task with exact
+commands and results. The raw `wip/*` branches are fully integrated and must not be re-merged.
+
+### P1-01..P1-09 — ML core library  (2026-12-20, workstream `core`, in `polish/02-backend`)
+**What:** The pure, framework-free library `backend/src/driftwise/core/`: schemas with
+structured validation errors, built-in datasets (iris, wine, breast cancer) with snake_case
+features and units, `build_training_frame` (reference + labelled feedback, `_source` column,
+`max_feedback_fraction` cap), deterministic training of three scikit-learn algorithms, full
+evaluation (accuracy, F1, precision, recall, log loss, ROC AUC, confusion matrix, normalised
+importance), a native drift engine (KS, PSI with tie-robust bin edges, Jensen–Shannon, prediction
+drift, JSON-safe output), the promotion gate with five reason codes, the MLflow wrapper on aliases
+(`champion`/`challenger`/`previous`, rollback), the traffic simulator and an optional Evidently
+export.
+**Why:** Every other layer (API, worker, CLI, seed) builds on one tested library that can be
+used without a server.
+**Tests / dry run:** `ruff`, `ruff format --check`, `mypy` clean; `pytest --cov` → 220 passed,
+1 skipped (Evidently extra absent), **99 %** core coverage (registry 97 %), including a real
+`mlflow server` round trip and a core closed-loop test (accuracy ≈ 0.56 on drifted traffic →
+≈ 0.96 after retraining on feedback).
+**Docs updated:** `docs/ml-core.md`.
+**Next / caveats:** additive spec deviations only (extra helpers, `config=None` defaults) —
+listed in [`handoff/core.md`](handoff/core.md#spec-deviations). Details:
+[`handoff/core.md`](handoff/core.md).
+
+### P2-01..P2-18 — Control-plane API, worker, CLI and demo seed  (2026-12-20, workstream `api`, in `polish/02-backend`)
+**What:** Settings (`DRIFTWISE_*`), JSON/text logging, domain errors and the error envelope,
+SQLAlchemy 2.0 models with packaged Alembic migrations (advisory lock so API and worker migrate
+safely), auth (bcrypt, HS256 JWT, hashed API keys, viewer/editor/admin), every SPEC §7 endpoint
+(models, versions, compare, promote, rollback, serving with alias hot-reload, feedback, live
+accuracy, monitoring, datasets, policies, jobs, events, overview, system), the DB-backed job
+queue with atomic claim, worker and policy scheduler, `/healthz`, `/readyz`, `/metrics`, the
+`driftwise` CLI, the 14-day demo seed and the API guide with the exported OpenAPI document.
+Removed the legacy `src/` scripts after checking feature parity.
+**Why:** The console, machine clients and the Docker stack need one authenticated, consistent
+control plane; the seed makes the console alive on first start.
+**Tests / dry run:** 409 passed, 1 skipped, 97 % coverage (branch); the same suite against
+Postgres 16 → 190 passed; end-to-end dry run of the documented curl flow (login → seed → predict
+with JWT and API key → feedback → drift check → drift retrain → gate decision). After
+integration on `polish/02-backend`: 411 passed, 2 skipped.
+**Docs updated:** `backend/README.md`, `docs/api.md`, `docs/api/openapi.json`.
+**Next / caveats:** a 200-tree forest misses the 20 ms single-row p95 target under load
+(sklearn per-tree overhead; improved in P6-02); seeded registry versions carry a
+`driftwise.created_at` tag for their backdated time. Details: [`handoff/api.md`](handoff/api.md).
+
+### P3-01..P3-19 — Web console  (2026-12-20, workstream `web`, in `polish/03-frontend`)
+**What:** Vite + React 19 + TypeScript (strict) + Tailwind v4 console: design tokens for light and
+dark, ~30 UI primitives and a charts kit, the app shell (collapsible sidebar, breadcrumbs, ⌘K
+palette, theme menu, mobile drawer), a typed API client mirroring SPEC §7 with TanStack Query
+hooks and role-aware UI, MSW mock mode backed by a deterministic 14-day story, and every page
+(login, overview, models, model detail with five tabs, version detail, compare, experiments,
+runs, jobs with live logs, monitoring and drift reports, playground, datasets, activity,
+settings). Brand assets, OG image, `/__ui` gallery, axe and contrast tests.
+**Why:** A product-grade console is what makes the closed loop visible and demoable, with or
+without a backend.
+**Tests / dry run:** `lint`, `typecheck`, `format:check` clean; `npm run test:coverage` → 144
+passed, 89.7 % lines; `build` and `build:demo` OK. Fixed a session-expiry redirect bug found
+while writing tests.
+**Docs updated:** `frontend/README.md`, `docs/frontend.md`.
+**Next / caveats:** Playwright browsers could not be downloaded in this sandbox, so no visual
+review or e2e run happened in wave 1 (done by `e2e` in wave 2). Details:
+[`handoff/web.md`](handoff/web.md).
+
+### P4-01..P4-08 — Images, compose stack, scripts, CI and repo hygiene  (2026-12-20, workstream `infra`, in `polish/04-platform`)
+**What:** Multi-stage non-root images for the backend, the console (nginx-unprivileged with SPA
+fallback, `/api` proxy, gzip, cache and security headers) and MLflow; the rewritten
+`docker-compose.yml` (Postgres, object store + one-shot bucket init, MLflow, API, worker, web;
+`demo` profile with seed and simulator; health-gated start-up; named volumes; every value
+overridable, host ports on `127.0.0.1`), `.env.example`, a dev override and a Caddy HTTPS overlay;
+`Makefile`, `scripts/dev.sh` / `dev.ps1` with identical commands, smoke tests in Bash and
+PowerShell; the CI workflow, a tag-triggered release workflow (prepared, not triggered),
+pre-commit, Dependabot, issue/PR templates, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CHANGELOG;
+`docs/configuration.md` and `docs/deployment.md`.
+**Why:** One command must bring up the whole product on Windows, macOS and Linux, and every PR
+must be checked automatically.
+**Tests / dry run:** all images built; `docker compose config -q` for every profile/overlay;
+infra services healthy with an S3 stand-in; Caddy overlay validated; backup/restore round trip;
+shellcheck, PowerShell parse check and actionlint clean.
+**Docs updated:** `docs/configuration.md`, `docs/deployment.md`, `CONTRIBUTING.md`,
+`SECURITY.md`, `CHANGELOG.md`.
+**Next / caveats:** the MinIO default could not be pulled here (resolved in wave 2 by switching to
+RustFS). Details: [`handoff/infra.md`](handoff/infra.md).
+
+### PL-01..PL-04 — RustFS object store, real full-stack run, CI alignment  (2026-12-20, workstream `platform`, in `duet/04-platform`)
+**What:** Replaced MinIO (Community Edition images no longer published) with RustFS as the
+default S3 store — services `objectstore` / `objectstore-init`, `DRIFTWISE_OBJECT_STORE_*`
+settings, API field `object_store_console_url` (old name read as a deprecated alias), ADR 0005
+updated; removed the remaining legacy files; ran the real stack with `make demo` for the first
+time and fixed what it surfaced (MLflow GenAI job runner disabled: 2.2 GiB → 0.7 GiB idle; demo
+simulator 200 → 20 predictions per 10 s; a seed/scheduler race); CI now tests SQLite and
+Postgres, enforces the 85 % coverage floor and runs the PowerShell smoke test.
+**Why:** The previous default had never run end to end, and CI never exercised the SQLite path.
+**Tests / dry run:** `make demo` → healthy in 63 s from clean (incl. a 24–29 s seed),
+`make smoke` and `smoke.ps1` 6/6, closed loop through nginx on :3000, data kept across
+`make down` / `make up`; predict via nginx p50 30.7 ms / p95 42.0 ms; backend 413–414 passed on
+3.11/3.12 × SQLite/Postgres with 97 % coverage; actionlint 0 findings.
+**Docs updated:** `docs/configuration.md`, `docs/deployment.md` (measured numbers), ADR 0005,
+`SECURITY.md`, `CHANGELOG.md`, `CONTRIBUTING.md`.
+**Next / caveats:** a load-sensitive frontend test (`models.test.tsx` create-model `waitFor`)
+flaked under full-suite load; MLflow logs harmless duplicate-key noise in Postgres; Swagger UI
+loads from jsDelivr. Details: [`handoff/platform.md`](handoff/platform.md).
+
+### P5-01, P5-03 — Visual QA, Playwright e2e, screenshots and demo tour  (2026-12-20, workstream `e2e`, in `duet/05-docs-demo`)
+**What:** Three capture → review → fix passes over every page in both themes and on a phone
+(chart axes, partial-hour cliffs, sparklines, KPI layout, playground mobile overflow, …); a
+Playwright suite of 10 specs (74 tests incl. axe checks on 16 pages × 2 themes) with fixes for
+the contrast and label issues a real browser found; `npm run screenshots` (42 PNGs + hero, pinned
+clock, optimised to ≈ 2.1 MB) and `npm run demo:record` (`docs/assets/demo.webp`, 2.3 MB; the GIF
+was 17 MB); an opt-in real-backend spec that found and fixed a drift-report crash on the API's
+categorical prediction-drift shape.
+**Why:** P5-01/P5-03 — the console had never been seen in a real browser, and the docs needed
+reproducible images.
+**Tests / dry run:** Playwright (official Docker image) 74 passed, 0 failed, three runs without
+flakes; real-stack spec 2 passed; unit `test:coverage` 149–150 passed, ≈ 90 % lines; `build` and
+`build:demo` OK.
+**Docs updated:** `frontend/README.md`, `docs/frontend.md`, `docs/assets/README.md`.
+**Next / caveats:** regenerate `settings-system-*.png` after the object-store rename; model-detail
+tabs scroll sideways at 390 px. Details: [`handoff/e2e.md`](handoff/e2e.md).
+
+### P5-04..P5-12 — README, guides, use cases, architecture, testing, showcase  (2026-12-20, workstream `docs`, in `duet/05-docs-demo`)
+**What:** The README as the product landing page; the setup guide (Windows/macOS/Linux, Docker
+and no-Docker, troubleshooting); the user guide with a 10-minute closed-loop tutorial and every
+screen; use cases (personas, six scenarios, limits, comparison); the architecture guide (nine
+Mermaid diagrams incl. ERD and sequence diagrams); the testing guide; a Diátaxis docs index and
+glossary; the showcase kit (project summary, resume bullets, LinkedIn drafts, interview talking
+points — drafts only, nothing posted).
+**Why:** The owner asked for a proper setup and usage guide and a use-case document; the project
+is shown to recruiters.
+**Tests / dry run:** no-Docker path run end to end (`driftwise dev --demo` → seed → login →
+predict with JWT and API key → drift check → retrain; `smoke.sh` and `smoke.ps1` 6/6 against it);
+tutorial CLI loop executed; 379 links/anchors checked, 0 broken; 15 Mermaid blocks parse with
+`mermaid.parse`.
+**Docs updated:** `README.md`, `docs/{setup-guide,user-guide,use-cases,architecture,testing,glossary,README}.md`,
+`docs/showcase/*`, `docs/assets/logo.svg`.
+**Next / caveats:** written against the RustFS naming before the merge; referenced `demo.gif`
+(fixed in wave 3). Details: [`handoff/docs.md`](handoff/docs.md).
+
+### P6-01..P6-03 — Security review, performance, cross-platform  (2026-12-20, workstream `hardening`, in `duet/05-docs-demo`)
+**What:** 13 security findings fixed (1 high: models are now loaded only as skops files with
+Driftwise's own allow-list; 5 medium: token revocation on password change, login rate limiting,
+streaming body limits, production refusal of weak/placeholder secrets, bounded predict frames;
+7 low: login timing, CORS and admin-password guards, API security headers, log injection,
+non-finite values, upload hardening, `LIKE` escaping), bandit triage (API binds `127.0.0.1` by
+default), dependency floors raised; migrations `0002`/`0003`; indexes, SQL bucketing, a predict
+fast path and background champion refresh with benchmarks; UTF-8/LF writes and portable SQLite
+URLs for Windows.
+**Why:** Phase 6 — a security-engineer review, measured performance and Windows parity before
+release.
+**Tests / dry run:** `pytest --cov` → **524 passed, 2 skipped**, 97 % (branch); Postgres 16 →
+325 passed; `bandit` 0 issues; `pip-audit` and `npm audit` clean; route-guard tests over all
+49 operations and the SPEC role matrix. 7-day traffic 104 → 66 ms, LR predict p50 25 → 7 ms.
+**Docs updated:** `backend/README.md`, `docs/api.md`, `docs/ml-core.md`, `docs/performance.md`,
+`backend/benchmarks/README.md`.
+**Next / caveats:** nginx should stop proxying `/metrics`/`/readyz` and set
+`FORWARDED_ALLOW_IPS`; the token stays in `localStorage` (CSP-mitigated). Spec deviations
+(new settings, `token_revoked`, `429`/`413`) are listed in
+[`handoff/hardening.md`](handoff/hardening.md#spec-deviations). Details:
+[`handoff/hardening.md`](handoff/hardening.md).
+
+### Integration of wave 2  (2026-12-25, branches `duet/04-platform`, `duet/05-docs-demo`)
+**What:** `duet/04-platform` = `polish/04-platform` + the 7 platform commits;
+`duet/05-docs-demo` = `duet/04-platform` + hardening (10), e2e (5) and docs (8) commits, with the
+known conflicts resolved (OpenAPI re-exported, platform's `object_store_console_url` kept
+together with hardening's new settings). On the integrated tree the backend suite is
+**526 passed, 2 skipped (~97 %)**, the frontend **150 passed (~90 % lines)** and Playwright
+**74 passed**.
+**Next / caveats:** wave 3 below works on top of `duet/05-docs-demo`.
+
+## Consolidated workstream entries (waves 3 and 4)
+
+Wave 3 (fix-platform, fix-web, fix-docs, review) worked on top of the integrated wave-2 product
+(`duet/05-docs-demo` @ `e3bf2f3`); wave 4 (w4-backend, w4-web, w4-docs) fixed the review's
+findings on top of wave 3. All 47 wave-3/4 product commits are integrated into
+`duet/05-docs-demo` (`git log e3bf2f3..duet/05-docs-demo`: fix-platform 9, fix-web 8,
+fix-docs 9, review 1, w4-backend 12, w4-web 8), followed by the w4-docs commits. As before,
+each linked `docs/handoff/<name>.md` has one detailed entry per task with exact commands and
+results, and the `wip/*` branches must not be re-merged. Phase 7 (commercial) has not started.
+
+### W3-01..W3-04 — Platform follow-up fixes  (2026-12-25, workstream `fix-platform`, in `duet/05-docs-demo`)
+**What:** Dataset uploads are parsed off the event loop (worst `/healthz` gap during a 48 MB
+upload 3.9 s → 65 ms); every integration module carries the `integration` marker
+(`-m integration` 229 + `-m "not integration"` 302 = the whole suite); nginx answers `404` for
+`/readyz` and `/metrics` on the public port and derives `client_max_body_size` from
+`DRIFTWISE_MAX_UPLOAD_MB` + 1 MB; the login limiter sees real client IPs behind nginx
+(`driftwise api --forwarded-allow-ips`, `DRIFTWISE_FORWARDED_ALLOW_IPS`,
+`DRIFTWISE_TRUSTED_PROXIES`; nginx overwrites `X-Forwarded-For`); `make dev-demo` /
+`scripts/dev.sh dev-demo` / `.\scripts\dev.ps1 dev-demo`; a CI `security` job (pip-audit,
+bandit, npm audit); ADR 0005 retitled; the hardening settings reach the containers.
+**Why:** The wave-2 follow-up list (security review of the proxy setup, a seeded no-Docker
+start, enforced audits).
+**Tests / dry run:** `pytest --cov` → **531 passed, 2 skipped, 97 %**; live compose stacks
+(`-p fixplat`) with `smoke.sh`/`smoke.ps1` 6/6, `/readyz`/`/metrics` 404 through `:13000`,
+forged `X-Forwarded-For` does not reset the login budget (also through the Caddy overlay); the
+three `dev-demo` front doors run; pip-audit / bandit / npm audit exit 0; actionlint 0.
+**Docs updated:** `docs/deployment.md`, `docs/configuration.md`, `docs/performance.md`,
+`backend/README.md`, ADR 0005.
+**Next / caveats:** pip-audit ignores CVE-2026-137940 (Pillow, no fixed release, not reachable)
+— drop the ignore once Pillow ships a fix. Details:
+[`handoff/fix-platform.md`](handoff/fix-platform.md).
+
+### W3-05..W3-07 — Console follow-up fixes  (2026-12-25, workstream `fix-web`, in `duet/05-docs-demo`)
+**What:** The load-sensitive unit test fixed at its root (async-util timeout for lazy routes;
+185/185 in every run under CPU stress); every API error code mapped to a friendly title and
+message (one toast per error, a live `Retry-After` countdown on the sign-in form, a
+"signed out everywhere" notice for revoked tokens); uploads checked against the API's types and
+size before sending; the model tab bar scrolls inside itself on phones with faded edges; the
+compare table keeps its columns; stale screenshots regenerated; playground inputs hidden until
+their ranges load.
+**Why:** The wave-2 follow-up list and the hardening workstream's new error codes.
+**Tests / dry run:** `test:coverage` 21 files, **185 passed** (lines 90.55 %); Playwright
+**78 passed** twice in a row; `real-stack.spec.ts` 2 passed against `driftwise dev --demo`.
+**Docs updated:** `docs/frontend.md`, `frontend/README.md`, `docs/assets/README.md`.
+**Next / caveats:** none open (the `max_upload_mb` field it asked for landed in wave 4).
+Details: [`handoff/fix-web.md`](handoff/fix-web.md).
+
+### W3-08 — Docs consolidation  (2026-12-25, workstream `fix-docs`, in `duet/05-docs-demo`)
+**What:** `demo.webp` replaces every broken `demo.gif` reference; SECURITY.md rewritten against
+the hardened code; CHANGELOG `[1.0.0]` completed from every wave-1/2 handoff; the wave-1/2
+entries of this log; ROADMAP statuses and the real PR branches; fresh numbers and service URLs;
+every document linked from the docs index; Windows notes in the setup guide; the user guide
+describes lockout, revocation and upload rules.
+**Why:** The docs still described wave-1 numbers and the pre-hardening security model.
+**Tests / dry run:** strict link check (no allow-list) → 414 links, 0 broken; 15/15 Mermaid
+blocks parse; table check 0 bad rows in owned files; measured backend 526 passed / 2 skipped
+(96.9 %), frontend 150 passed.
+**Docs updated:** `README.md`, `SECURITY.md`, `CHANGELOG.md`, `docs/README.md`, this file,
+`docs/ROADMAP.md`, the user-facing guides and `docs/showcase/`.
+**Next / caveats:** its follow-ups (`dev-demo`, `/readyz` wording, metrics link, testing-guide
+notes, wave-3 CHANGELOG lines) were done by `w4-docs`. Details:
+[`handoff/fix-docs.md`](handoff/fix-docs.md).
+
+### W3-09 — Fresh-eyes staff and hiring-manager review  (2026-12-25, workstream `review`, in `duet/05-docs-demo`)
+**What:** A read-only review of the integrated product (API probes with 17 edge-case CSVs, mock
+and real console runs, static checks, history and licence scans): 39 findings R-01..R-39
+(1 blocker, 10 major, 15 minor, 13 polish), a list of what is correct and material for the
+showcase docs.
+**Why:** An independent check before the project is shown publicly.
+**Tests / dry run:** reproducible steps in the review file (backend 526 passed, 97 %; static
+checks clean). No product change.
+**Docs updated:** `docs/handoff/review.md` only; its *Resolution* section (added by `w4-docs`)
+records what became of every finding.
+**Next / caveats:** R-01 (licence) and R-02 (commit authorship) are the owner's decisions.
+Details: [`handoff/review.md`](handoff/review.md).
+
+### W4-01..W4-08 — Review fixes in the backend  (2026-12-25, workstream `w4-backend`, in `duet/05-docs-demo`)
+**What:** Promotions serialised per model with status derived from the alias (R-03); class
+labels matched by name first (R-04) with strict, non-boolean labels (R-17); references must be
+able to train, float32-range checks, one `schema_error` shape, `ignored_columns`, duplicate
+headers refused (R-05, R-06, R-18, R-20, R-21); `POST /auth/password`, admin reset and
+`driftwise reset-password` with `user.password_changed`, and session-only routes for API keys
+(R-07, R-11); guardrail metrics in the promotion gate with `guardrail_failed`, migration `0004`
+and one source of metric direction (R-09, R-34); hyperparameters validated at enqueue, path-free
+job logs, enum filters (R-12, R-19); traffic buckets that sum to the KPIs, null latency,
+`percentile_cont` on Postgres (R-13, R-14, R-38); `reference.changed`, `DELETE /datasets/{id}`,
+`max_upload_mb` (R-23, R-24); a fresh demo does not retrain at once and one seed timeline
+(R-16, R-35); pinned API docs assets with SRI and rollback toggling documented (R-33, R-36);
+locked dependencies used as constraints by the image and CI (R-10).
+**Why:** The review's backend findings and the coordinator-approved wave-4 API contract
+(recorded in `docs/design/SPEC.md` §11).
+**Tests / dry run:** every commit ran ruff, mypy and the full suite; final **629 passed,
+2 skipped, 97 %**; Postgres subset **153 passed**; a live `driftwise dev --demo` run exercised
+the new contract end to end; `driftwise/backend:w4` built from the lock.
+**Docs updated:** `docs/api.md`, `docs/design/SPEC.md` §7.10/§11, `backend/README.md`,
+OpenAPI regenerated.
+**Next / caveats:** contract deviations (the `user.password_changed` event, the guardrail
+policy field names, fixed `schema_error.details` keys, class names in training frames) are
+listed under [Spec deviations](handoff/w4-backend.md#spec-deviations). Details:
+[`handoff/w4-backend.md`](handoff/w4-backend.md).
+
+### W4-09..W4-15 — Review fixes in the console  (2026-12-25, workstream `w4-web`, in `duet/05-docs-demo`)
+**What:** No "open source" claim and no mock-only copy in the real UI; schedule and autopilot
+copy derived from policies; theme follows the OS (R-01 UI, R-08, R-39); change-password form
+and admin reset (R-07, R-11); guardrail table and the gate's own verdict apart from the manual
+reason, honest mock events (R-09 UI, R-37, R-26); time axes, gaps for missing data, clipped
+labels (R-13, R-15, R-30, R-31); models from uploads with a target picker and ignored columns,
+the current reference in the header, admin dataset delete (R-20, R-22, R-24); ways out of error
+states, viewer notes, a console-clean e2e sweep over 29 routes (R-27, R-28, R-29); a production
+bundle without mock or dev artefacts, 13 MB → 2.6 MB (R-32); screenshots and the demo tour
+regenerated.
+**Why:** The review's frontend findings and the console side of the wave-4 contract.
+**Tests / dry run:** `test:coverage` 25 files, **241 passed** (lines 91.22 %); Playwright
+**118 passed** twice in a row; demo build served by `vite preview` 39 passed; `check-dist`
+bites on the old bundle.
+**Docs updated:** `docs/frontend.md`, `frontend/README.md`, `docs/assets/README.md`.
+**Next / caveats:** re-run `E2E_REAL_STACK=1` against the wave-4 backend (its real-stack check
+ran against the wave-3 backend). Details: [`handoff/w4-web.md`](handoff/w4-web.md).
+
+### W4-16..W4-19 — Docs for waves 3 and 4  (2026-12-25, workstream `w4-docs`, in `duet/05-docs-demo`)
+**What:** CHANGELOG `[1.0.0]` gains the wave-3/4 changes; this section; ROADMAP W3/W4 rows;
+the review's *Resolution* table; accuracy pass over the README, guides, SECURITY.md,
+CONTRIBUTING.md and the showcase kit (new numbers, `make dev-demo`, internal-only `/readyz`
+and `/metrics`, password management, guardrails, dataset delete, models from uploads, no
+"open source" claim).
+**Why:** The wave-3/4 handoffs listed these doc follow-ups.
+**Tests / dry run:** link check 0 broken, table check 0 bad rows, Mermaid blocks parse (see the
+handoff file).
+**Docs updated:** see the handoff file.
+**Next / caveats:** Details: [`handoff/w4-docs.md`](handoff/w4-docs.md).
+
+### W5-01..W5-03 — Reliability fixes on the final stack  (2026-12-25, branch `release/05-docs-demo`)
+**What:** On top of `duet/05-docs-demo`:
+- **SQLite CI failure (PR #5):** SQLite 3.45 rounds fractional seconds, so rows at .9995 s fell
+  into the next traffic bucket and two aggregation tests failed in CI. Fractions are now cut off.
+- **Jobs and worker:** heartbeats during long jobs; jobs of killed workers are recovered without a
+  second restart; cancelling a finished job answers `409`; a cancel during the promotion decision
+  no longer hides a promotion.
+- **Promotion gate:** a champion that cannot be scored is no longer treated as "no champion".
+- **Auth:** the token of a deleted user no longer works for a later account with the same id
+  (SQLite reuses ids).
+- **Tooling:** `scripts/check-docs-links.py` runs in CI; `make setup` / `dev.ps1 setup` install
+  from `backend/requirements-dev.lock`.
+**Why:** Red CI on PR #5, and bugs found in a review of the auth, job queue and promotion code.
+**Tests / dry run:** every bug has a regression test that failed before its fix. Full run on this
+branch: backend 637 passed, 2 skipped, 96.80% coverage; frontend 241 passed, 91.2 % lines; Playwright 118 passed, 50 skipped (opt-in specs); `make demo` healthy
+and `make smoke` 6 of 6.
+**Docs updated:** `CHANGELOG.md`, `docs/ROADMAP.md`, `docs/testing.md`, this file.
+**Next / caveats:** found by reading, not fixed: two trainings of one model on two workers can both
+be judged against the same old champion; concurrent requests can remove the last two admins;
+parallel sign-ins can pass the rate limit before their failures are counted; creating the same
+user or model at the same moment may answer 500 instead of 409.
+
+### W6-01 — Races between requests and processes  (2026-12-25, branch `release/07-concurrency`)
+**What:** Fixes the four races listed under W5 and the wrong license reference:
+- `driftwise.db.locks.exclusive` is a named lock across processes (Postgres advisory lock; a lock
+  file next to a SQLite database). `AppContext.model_lock` wraps it, re-entrant, and is held by
+  promote, rollback and the end of a training. Scoring stays outside the lock; if the champion
+  changed meanwhile, the candidate is judged again.
+- Removing an admin locks the admin rows before counting them.
+- `AttemptLimiter.attempt` counts running attempts, so excess parallel attempts wait for a result.
+- Unique-constraint errors on users, models, policies and the first admin are handled.
+- `license_info` is gone from the OpenAPI document until the owner chooses a license.
+**Why:** Found by reading the code; the new tests showed that every one was real (both admins gone,
+15 guesses checked with a limit of 5).
+**Tests / dry run:** `tests/integration/test_races.py` forces each race; 11 of its 12 tests failed
+before the fix. Full run: backend 653 passed,
+2 skipped on SQLite (96.68 % coverage) and 654 passed, 1 skipped on Postgres 16; frontend 241
+passed and both builds; Playwright 118 passed, 50 skipped (opt-in); `make demo` and `make smoke`
+(6 of 6).
+**Docs updated:** `SECURITY.md`, `docs/architecture.md`, `docs/testing.md`, `CHANGELOG.md`, OpenAPI.
+**Next / caveats:** the sign-in limit is still counted per API process.
+
+### W6-02 — Alert channels  (2026-12-25, branch `release/08-alerts`)
+**What:** Admins send events to webhooks (Settings → Alerts, `/api/v1/alert-channels`):
+- `services/alerts.py`: matching, the transactional outbox, message formats, HMAC signature, the
+  address check and the `Dispatcher` thread that every worker runs. `services/alert_channels.py`:
+  administration with audit events. Migration `0005_alert_channels` adds two tables.
+- Console page with add, edit, test, on/off and delete, plus the mock API behind it.
+- New setting `DRIFTWISE_PUBLIC_URL` for links in alerts.
+**Why:** Drift only helps when someone hears about it; this was first on the backlog.
+**Decisions:** Python's own HTTP client, no new dependency. URL and secret are write-only.
+Private addresses are allowed (self-hosted chat), link-local ones are not. Event history written by
+the demo seed sends nothing. Email is left out: it needs an SMTP server to configure and test.
+**Tests / dry run:** backend 702 passed, 2 skipped on SQLite (96.58 % coverage), 703 passed, 1 skipped
+on Postgres 16; ruff and mypy clean. Frontend 249 passed, also with a Los Angeles clock; lint, types
+and both builds OK. Playwright 123 passed, 50 skipped (opt-in). `make demo` healthy, `make smoke` 6 of
+6. Live on the stack: a signed test alert, trained and rejected alerts in Slack format, and an alert
+queued during an outage that arrived after the worker restarted.
+**Docs updated:** user guide, API guide, configuration, architecture, `SECURITY.md`, testing guide,
+`CHANGELOG.md`, OpenAPI, README roadmap, `.env.example`.
+**Also:** the Activity page groups events by the viewer's day instead of the UTC day. Three older tests
+no longer depend on timing, test order or the time of day (`test_logs_stream_while_running`,
+`test_overview`, "groups events by day").
+**Next / caveats:** at-least-once delivery (receivers can use `delivery_id`); secrets are stored in
+clear text in the database.
+
+### W6-03 — Static demo  (2026-12-26, branch `release/09-static-demo`)
+**What:** The demo build runs on a plain file host, also below a sub-path:
+- `vite.config.ts` writes `404.html` (deep links) and `.nojekyll`; the web manifest uses relative URLs.
+- The System page hides links to services that a static demo does not have.
+- `npm run test:static` builds for a sub-path, serves the files like GitHub Pages
+  (`scripts/serve-static.mjs`) and runs `e2e-static/`. The CI e2e job runs it.
+**Why:** A link that anyone can open is the quickest way to show the product.
+**Decisions:** Nothing is published. Where to host it, and whether, is the owner's choice.
+**Tests / dry run:** `test:static` 4 passed. Backend 702 passed, 2 skipped (SQLite, 96.54 % coverage)
+and 703 passed, 1 skipped (Postgres 16). Frontend 249 passed; lint, types and both builds OK.
+Playwright 123 passed, 50 skipped (opt-in). `make demo` healthy, `make smoke` 6 of 6.
+**Docs updated:** deployment guide (Static demo), configuration, user guide, testing guide, frontend
+README, `CHANGELOG.md`, README roadmap.
+**Next / caveats:** needs HTTPS, because of the service worker that plays the API.
+
+### W6-04 — Helm chart  (2026-12-26, branch `release/10-helm`)
+**What:** `deploy/helm/driftwise` installs the web, api, worker and MLflow pods, with Postgres and the
+object store bundled or external, optional ingress, demo data and extra workers.
+- `scripts/test-helm.sh` installs it on kind, trains a model, checks isolation, upgrades, uninstalls.
+- CI job "Helm chart on kind": lint, schema check of the rendered files, then that script.
+- The System page leaves out platform links whose address is empty, as on Kubernetes by default.
+**Why:** Many teams run everything on Kubernetes; this was on the backlog.
+**Decisions:** One scheduler worker, more job workers through `worker.extraReplicas`. Secrets come from
+values or from a Secret the operator manages. Bundled Postgres and storage are for trying it out.
+**Tests / dry run:** `scripts/test-helm.sh` on kind passed, except network isolation: the development
+container's kernel cannot enforce NetworkPolicy, so CI runs that check. Lint clean, all rendered
+objects valid (1.34). Backend 702 passed, 2 skipped (SQLite) and 703 passed, 1 skipped (Postgres 16).
+Frontend 250 passed; lint, types and both builds OK. Playwright 123 passed, 50 skipped (opt-in);
+static demo 4 passed. `make demo` healthy, `make smoke` 6 of 6. External services and the ingress were
+checked as rendered files, not installed.
+**Docs updated:** new `docs/kubernetes.md`, docs index, deployment guide, testing guide,
+`CHANGELOG.md`, README, test numbers.
+**Next / caveats:** no images are published, so users build and push their own. Isolation needs a
+network plugin that enforces NetworkPolicy.
+
+### W6-05 — Release candidate: one branch with everything, model archive, final review  (2026-12-26, branch `release/v1.0-candidate`)
+**What:** `release/v1.0-candidate` contains every earlier branch (PRs #1–#11) and closes what the final
+review found open:
+- **Archive and restore models** (R-24): column `ml_models.archived_at` (migration
+  `0006_model_archive`), `POST /models/{name}/archive` and `/restore`, `GET /models?archived=true`,
+  events `model.archived` and `model.restored`; in the console a menu entry with a confirmation, a
+  banner and an *Archived* list. `services/models.py:get_active_model` is the guard for new work.
+- **Crash alerts:** jobs lost with their worker now write `job.failed` (`jobs.emit_failed`). An
+  unexpected error while sending an alert uses up its attempts.
+- **Evidently extra** caps pandas below 3.1, and CI installs and tests it. The step imports the package
+  first, because pytest would only skip the test when the import fails.
+- **nginx tests** (`docker/nginx/test_nginx.py`): routing, client addresses, body limits, headers.
+- Tests that settings reach the code that uses them and that suite markers are right.
+- The logo is visible on phones; roomier rows on the alerts page; `backups/` is ignored by git.
+**Why:** the owner tests one branch, which then merges into `master`.
+**Decisions:** archiving instead of deleting, because the history is the audit trail. A model with
+unfinished jobs cannot be archived, so no job promotes a version afterwards. The commercial notes of
+Phase 7 stay out of this public repository until the owner decides.
+**Tests / dry run:** backend 774 passed, 2 skipped on SQLite (96.62 % coverage), 775 passed, 1 skipped
+on Postgres 16; the skipped Evidently test passes in its own environment. Frontend 255 passed; lint,
+types and both builds OK. Playwright 126 passed; static demo 4 passed. nginx 29 passed. `make demo`
+healthy, `make smoke` 6 of 6. Opt-in suites, all run: real stack 2 passed, screenshots 65 passed, demo
+tour passed. Live on the stack: archive and restore, a killed worker reported after two minutes, the
+documented backup and restore (same row counts after). Migration `0006` up and down with existing
+data on SQLite and Postgres. `scripts/test-helm.sh` on kind passed without network isolation, which CI
+checks.
+**Docs updated:** user guide, API guide, SPEC, architecture, ML core, testing guide, roadmap, review
+resolution, showcase numbers, `CHANGELOG.md`, OpenAPI, screenshots.
+**Next / caveats:** open owner decisions: licence (R-01), authorship and AI presentation (R-02), final
+name, commercial notes. After the merge the stacked PRs can be closed.

@@ -1,0 +1,32 @@
+# External database and S3, an ingress with TLS, shared storage and extra replicas.
+secrets:
+  existingSecret: driftwise-credentials
+postgresql:
+  enabled: false
+externalDatabase:
+  host: db.example.com
+  options: sslmode=require
+objectStore:
+  enabled: false
+data:
+  accessMode: ReadWriteMany
+api:
+  replicas: 3
+worker:
+  extraReplicas: 2
+web:
+  replicas: 2
+  trustedProxies: 10.0.0.0/8
+ingress:
+  enabled: true
+  className: nginx
+  host: mlops.example.com
+  tlsSecretName: mlops-tls
+networkPolicy:
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+config:
+  DRIFTWISE_LOG_LEVEL: DEBUG
+  DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES: 120

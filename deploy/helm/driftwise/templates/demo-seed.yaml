@@ -1,0 +1,77 @@
+{{- if .Values.demo.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "driftwise.fullname" . }}-seed
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seed
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "driftwise.labels" . | nindent 8 }}
+        app.kubernetes.io/component: seed
+        driftwise.dev/uses-data: "true"
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "driftwise.podSecurity" 10001 | nindent 8 }}
+      affinity:
+        {{- include "driftwise.dataAffinity" . | nindent 8 }}
+      initContainers:
+        # The database, its migrations and MLflow can take minutes on a new cluster.
+        - name: wait-for-api
+          image: {{ include "driftwise.image" (list . "backend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - python
+            - -c
+            - |
+              import sys, time, urllib.request
+              for _ in range(180):
+                  try:
+                      urllib.request.urlopen("http://{{ include "driftwise.fullname" . }}-api:8000/readyz", timeout=5)
+                      sys.exit(0)
+                  except OSError as exc:
+                      print(f"waiting for the API: {exc}", flush=True)
+                      time.sleep(5)
+              sys.exit(1)
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            {{- include "driftwise.containerSecurity" . | nindent 12 }}
+      containers:
+        - name: seed
+          image: {{ include "driftwise.image" (list . "backend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [seed, --demo]
+          envFrom:
+            - configMapRef:
+                name: {{ include "driftwise.fullname" . }}
+          env:
+            {{- include "driftwise.backendEnv" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.worker.resources | nindent 12 }}
+          securityContext:
+            {{- include "driftwise.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "driftwise.dataClaim" . }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

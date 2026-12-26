@@ -1,0 +1,75 @@
+{{- /* One worker with the scheduler, and optionally more that only run jobs. */ -}}
+{{- $root := . -}}
+{{- $roles := list (dict "component" "worker" "replicas" 1 "args" (list "worker")) -}}
+{{- if gt (int .Values.worker.extraReplicas) 0 -}}
+{{- $roles = append $roles (dict "component" "worker-extra" "replicas" .Values.worker.extraReplicas "args" (list "worker" "--no-scheduler")) -}}
+{{- end -}}
+{{- range $role := $roles }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "driftwise.fullname" $root }}-{{ $role.component }}
+  labels:
+    {{- include "driftwise.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $role.component }}
+spec:
+  replicas: {{ $role.replicas }}
+  # Never two schedulers at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "driftwise.selector" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $role.component }}
+  template:
+    metadata:
+      labels:
+        {{- include "driftwise.labels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $role.component }}
+        driftwise.dev/uses-data: "true"
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $root | sha256sum }}
+        {{- include "driftwise.secretChecksum" $root | nindent 8 }}
+        {{- with $root.Values.worker.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ $root.Values.worker.terminationGracePeriodSeconds }}
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "driftwise.podSecurity" 10001 | nindent 8 }}
+      affinity:
+        {{- include "driftwise.dataAffinity" $root | nindent 8 }}
+      {{- with $root.Values.worker.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $root.Values.worker.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "driftwise.image" (list $root "backend") }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: {{ toJson $role.args }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "driftwise.fullname" $root }}
+          env:
+            {{- include "driftwise.backendEnv" $root | nindent 12 }}
+          resources:
+            {{- toYaml $root.Values.worker.resources | nindent 12 }}
+          securityContext:
+            {{- include "driftwise.containerSecurity" $root | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "driftwise.dataClaim" $root }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}

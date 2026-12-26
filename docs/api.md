@@ -1,0 +1,949 @@
+# Driftwise REST API guide
+
+The control plane exposes a JSON REST API under `/api/v1`. This guide explains authentication and
+conventions, then walks through every endpoint group with `curl` examples. **Every response below
+was captured from a real `driftwise dev` server seeded with `driftwise seed --demo`** (long values
+trimmed with `…`; tokens and keys replaced by placeholders).
+
+* Interactive docs: **Swagger UI** at `/api/docs`, **ReDoc** at `/api/redoc`
+* Machine-readable contract: `/api/v1/openapi.json`, also committed as
+  [`docs/api/openapi.json`](api/openapi.json) (regenerate with
+  `driftwise export-openapi docs/api/openapi.json`)
+* Design contract: [`docs/design/SPEC.md`](design/SPEC.md) §7
+
+```bash
+cd backend && driftwise dev --demo        # API on http://localhost:8000, admin / driftwise
+export B=http://localhost:8000/api/v1
+```
+
+## Contents
+
+1. [Authentication and roles](#1-authentication-and-roles)
+2. [Conventions and errors](#2-conventions-and-errors)
+3. [System and operations](#3-system-and-operations)
+4. [Models and versions](#4-models-and-versions)
+5. [Predictions and feedback](#5-predictions-and-feedback)
+6. [Monitoring and drift](#6-monitoring-and-drift)
+7. [Jobs](#7-jobs)
+8. [Datasets](#8-datasets)
+9. [Policies](#9-policies)
+10. [Overview, events, experiments](#10-overview-events-experiments)
+11. [Users, API keys and alert channels](#11-users-api-keys-and-alert-channels)
+
+---
+
+## 1. Authentication and roles
+
+Two credentials are accepted on every protected endpoint:
+
+| Credential | Header | Typical client |
+|---|---|---|
+| Access token (JWT, HS256) from `POST /auth/login` | `Authorization: Bearer <token>` | Web console, humans |
+| API key `dw_…` created under *Settings → API keys* | `X-API-Key: dw_…` | CI pipelines, services |
+
+Roles are ordered **viewer < editor < admin**:
+
+* `viewer` — read everything
+* `editor` — also train, promote, roll back, predict, send feedback, upload datasets, edit policies,
+  launch jobs, manage their own API keys
+* `admin` — also manage users and alert channels, and see every API key
+
+An API key acts with the role of the user who created it, with one exception: keys are machine
+credentials, so the **session-only** routes — `/api-keys`, `/users` and `/alert-channels`
+(all methods) and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
+A leaked key can therefore never mint its own successor or touch accounts.
+
+```bash
+curl -s -X POST $B/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"admin@driftwise.dev","password":"driftwise"}'
+```
+
+```json
+{
+  "access_token": "<jwt>",
+  "token_type": "bearer",
+  "expires_in": 43200,
+  "user": {
+    "id": 1, "email": "admin@driftwise.dev", "name": "Administrator", "role": "admin",
+    "is_active": true, "created_at": "2026-12-20T16:29:06.962986Z",
+    "last_login_at": "2026-12-20T16:29:14.733047Z"
+  }
+}
+```
+
+```bash
+export H="Authorization: Bearer <jwt>"
+curl -s $B/auth/me -H "$H"
+```
+
+```json
+{"id":1,"email":"admin@driftwise.dev","name":"Administrator","role":"admin","is_active":true,
+ "created_at":"2026-12-20T16:29:06.962986Z","last_login_at":"2026-12-20T16:29:14.733047Z"}
+```
+
+Wrong credentials return `401 invalid_credentials` (the same answer for unknown emails, so accounts
+cannot be enumerated); a disabled account returns `403 account_disabled`; an expired token returns
+`401 token_expired`, and a token issued before the user's password was changed returns
+`401 token_revoked`. The role is always read from the database, so a role change takes effect on
+the next request, and an API key always acts with its owner's current role. Five failed logins
+for the same e-mail from the same address within five minutes lock that combination out with
+`429 rate_limited` and a `Retry-After` header (configurable, see the backend README).
+
+```json
+{"error":{"code":"invalid_credentials","message":"Invalid email or password","details":{}}}
+```
+
+**Change your own password** (any role, console session only):
+
+```bash
+curl -s -X POST $B/auth/password -H "$H" -H 'Content-Type: application/json' \
+  -d '{"current_password":"driftwise","new_password":"<at least 8 characters>"}'
+```
+
+The answer has the same shape as `POST /auth/login`: a **fresh token** to keep using. Every token
+issued before the change is revoked (`401 token_revoked`, so other browsers are signed out); API
+keys keep working. Errors: `400 invalid_password` (wrong `current_password`, throttled like failed
+sign-ins with `429 rate_limited`), `422 password_unchanged` (same as the current one),
+`422 validation_error` (shorter than 8 characters), `403 session_required` (called with an API
+key). Admins reset someone else's password with `PATCH /users/{id} {"password": ...}`, which
+revokes that user's tokens the same way; operators without a working admin account run
+`driftwise reset-password EMAIL` on the server (it prompts for the new password). All three record
+a `user.password_changed` event.
+
+Tokens carry their issue time in whole seconds, so a token issued in the same second as a password
+change is still accepted.
+
+## 2. Conventions and errors
+
+* JSON bodies and responses use **snake_case**; timestamps are ISO-8601 in UTC (`…Z`).
+* Lists that can grow are paginated: `?limit=` (default 50, max 500) and `?offset=`, returning
+  `{"items": [...], "total": n}` (`/jobs`, `/events`, `/models/{name}/predictions`).
+* Every response carries an `X-Request-ID` header (send your own to correlate logs); predictions
+  store it.
+* **Every error has the same shape** — `{"error": {"code", "message", "details"}}`:
+
+| Status | Typical codes |
+|---|---|
+| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key` |
+| 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
+| 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
+| 404 | `not_found` |
+| 409 | `no_champion`, `model_exists`, `model_archived`, `model_busy`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
+| 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
+| 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
+| 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
+| 500 | `internal_error`, `untrusted_model` (a model artifact failed the skops-only integrity check) |
+| 503 | `registry_unavailable` (MLflow down) |
+
+A role error (viewer trying to promote):
+
+```json
+{"error": {"code": "forbidden", "message": "This action requires the editor role",
+           "details": {"required_role": "editor", "your_role": "viewer"}}}
+```
+
+A request-validation error lists the offending fields:
+
+```json
+{"error": {"code": "validation_error", "message": "Request validation failed: window_hours",
+  "details": {"errors": [{"loc": ["body", "window_hours"],
+                          "msg": "Input should be greater than or equal to 1",
+                          "type": "greater_than_equal"}],
+              "fields": ["window_hours"]}}}
+```
+
+## 3. System and operations
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/healthz` | public | Liveness: `{"status":"ok"}` |
+| GET | `/readyz` | public | Readiness: 200 when the database and MLflow answer, else 503 |
+| GET | `/metrics` | public | Prometheus metrics |
+| GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links, upload limit (`max_upload_mb`) |
+| GET | `/api/v1/system/health` | viewer | Database, MLflow and worker status |
+
+`/readyz` and `/metrics` need no credentials on the API port, but the bundled web container
+(port 3000) answers `404` for both: readiness would tell outsiders which dependency is down, and
+the metrics name models and traffic. Probe and scrape the API from the internal network
+(`api:8000` on the compose network, or `127.0.0.1:8000` on the host); through the public URL use
+the authenticated `GET /api/v1/system/health` instead. See
+[Monitoring and logs](deployment.md#monitoring-and-logs).
+
+```bash
+curl -s http://localhost:8000/readyz
+```
+
+```json
+{"status": "ready",
+ "components": {"database": {"status": "up", "latency_ms": 0.197, "detail": "sqlite"},
+                "mlflow": {"status": "up", "latency_ms": 2.732, "detail": "sqlite"}}}
+```
+
+```bash
+curl -s $B/system/health -H "$H"
+```
+
+```json
+{"status": "healthy", "version": "1.0.0", "uptime_s": 255.581,
+ "components": {
+   "database": {"status": "up", "latency_ms": 0.286, "detail": "sqlite"},
+   "mlflow": {"status": "up", "latency_ms": 8.219, "detail": "sqlite"},
+   "worker": {"status": "up", "latency_ms": 581.448, "detail": "1 worker(s) alive"}}}
+```
+
+`status` is `healthy` when everything is up, `degraded` when MLflow or the worker is down (for the
+worker, `latency_ms` is the age of its last heartbeat) and `down` when the database is unreachable.
+
+```bash
+curl -s $B/system/info
+```
+
+```json
+{"app_name":"Driftwise","version":"1.0.0","environment":"development","demo_mode":false,
+ "mlflow_ui_url":"http://localhost:5000","object_store_console_url":"http://localhost:9001/rustfs/console/",
+ "max_upload_mb":50}
+```
+
+`/metrics` (excerpt) — HTTP metrics use route templates, so label cardinality stays bounded; job and
+drift gauges are read from the database at scrape time, so they are correct even when jobs run in a
+separate worker process:
+
+```text
+driftwise_http_requests_total{method="POST",route="/api/v1/models/{name}/predict",status="200"} 43.0
+driftwise_predictions_total{model="iris-classifier",version="3"} 43.0
+driftwise_drift_share{model="iris-classifier"} 1.0
+driftwise_dataset_drift{model="breast-cancer-screening"} 0.0
+driftwise_jobs{status="succeeded"} 38.0
+```
+
+Also exported: `driftwise_http_request_duration_seconds` and `driftwise_prediction_latency_seconds`
+histograms.
+
+## 4. Models and versions
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/models` | viewer | Models in use with champion, challenger, drift status, traffic, live accuracy; `?archived=true` lists the archived ones |
+| POST | `/models` | editor | Create a model (and queue its first training) |
+| GET | `/models/{name}` | viewer | Summary + input schema + policy |
+| PATCH | `/models/{name}` | editor | Change display name / description |
+| GET | `/models/{name}/versions` | viewer | Versions, newest first |
+| GET | `/models/{name}/versions/{v}` | viewer | Version + confusion matrix + feature importance |
+| POST | `/models/{name}/versions/{v}/promote` | editor | Make a version the champion |
+| POST | `/models/{name}/rollback` | editor | Return to the `previous` champion (or a given version) |
+| POST | `/models/{name}/archive` | editor | Put the model away; predictions, jobs and promotions then answer `409 model_archived` |
+| POST | `/models/{name}/restore` | editor | Bring an archived model back |
+| GET | `/models/{name}/compare?versions=2,3` | viewer | Side-by-side version details |
+| POST | `/models/{name}/reference` | editor | Switch the reference dataset (see §8) |
+
+```bash
+curl -s $B/models -H "$H"          # first item shown
+```
+
+```json
+{
+  "name": "iris-classifier",
+  "display_name": "Iris classifier",
+  "description": "Classifies iris flowers into three species from sepal and petal measurements. …",
+  "task": "classification",
+  "dataset": "iris",
+  "n_features": 4,
+  "class_names": ["setosa", "versicolor", "virginica"],
+  "champion": {
+    "version": 3,
+    "metrics": {"accuracy": 0.875, "f1_macro": 0.8764639862679079, "precision_macro": 0.8777601410934744,
+                "recall_macro": 0.8755935422602089, "log_loss": 1.596642619338693, "roc_auc_ovr": 0.9434970166102241},
+    "promoted_at": "2026-12-17T23:32:40Z",
+    "algorithm": "random_forest"
+  },
+  "challenger": null,
+  "latest_version": 3,
+  "n_versions": 3,
+  "drift_status": "drifting",
+  "last_drift_check_at": "2026-12-20T16:24:15.937008Z",
+  "drift_share": 0.5,
+  "predictions_24h": 319,
+  "live_accuracy": 0.8807,
+  "created_at": "2026-12-06T08:00:00Z",
+  "updated_at": "2026-12-06T08:00:00Z"
+}
+```
+
+`drift_status` comes from the latest drift report: `drifting` when the dataset drifted, `warning`
+when some feature drifted or any feature's PSI exceeds 0.1, `healthy` otherwise, `unknown` before
+the first check. `live_accuracy` is the accuracy of labelled predictions from the last 7 days.
+
+**Create a model** from a built-in dataset (`iris`, `wine`, `breast_cancer`) or an uploaded one
+(`"dataset": "dataset:<id>"`, optional `"target"` column). Its reference data is snapshotted to its
+own file. With `train_now` (default `true`) a `train` job is queued and returned as `initial_job_id`.
+
+```bash
+curl -s -X POST $B/models -H "$H" -H 'Content-Type: application/json' \
+  -d '{"name":"wine-quality","display_name":"Wine cultivar classifier","dataset":"wine","train_now":false}'
+```
+
+```json
+{
+  "name": "wine-quality",
+  "display_name": "Wine cultivar classifier",
+  "dataset": "wine",
+  "n_features": 13,
+  "class_names": ["cultivar_a", "cultivar_b", "cultivar_c"],
+  "champion": null, "challenger": null, "latest_version": null, "n_versions": 0,
+  "drift_status": "unknown",
+  "schema": {
+    "features": [
+      {"name": "alcohol", "dtype": "numeric", "description": "Alcohol content of the wine.", "unit": "% vol"},
+      {"name": "malic_acid", "dtype": "numeric", "description": "Malic acid concentration; gives green-apple sourness.", "unit": "g/L"},
+      "…"
+    ],
+    "target": "cultivar",
+    "class_names": ["cultivar_a", "cultivar_b", "cultivar_c"]
+  },
+  "policy": {"model_name": "wine-quality", "enabled": true, "drift_check_interval_minutes": 60, "…": "…"},
+  "reference_dataset_id": 6,
+  "initial_job_id": null,
+  "…": "…"
+}
+```
+
+**Versions** carry lineage: the algorithm, how many labelled production rows were used and what
+triggered the training. In the demo, v3 is the drift-triggered retrain that replaced v1:
+
+```bash
+curl -s $B/models/iris-classifier/versions -H "$H"     # v3 shown; tags/params trimmed
+```
+
+```json
+{
+  "version": 3,
+  "run_id": "f671b54713014143acc5d88c89335db4",
+  "aliases": ["champion"],
+  "status": "champion",
+  "metrics": {"accuracy": 0.875, "f1_macro": 0.8764639862679079, "…": "…"},
+  "params": {"algorithm": "random_forest", "n_estimators": "200", "max_depth": "None", "…": "…"},
+  "tags": {"driftwise.trigger": "drift", "driftwise.algorithm": "random_forest", "driftwise.n_train": "320", "…": "…"},
+  "algorithm": "random_forest",
+  "created_at": "2026-12-17T23:32:00Z",
+  "promoted_at": "2026-12-17T23:32:40Z",
+  "promoted_by": "system",
+  "reason": "auto: Candidate accuracy 0.8750 beats champion 0.8500 by 0.0250 (higher is better, required 0.0050).",
+  "n_train": 320,
+  "n_production_rows": 229,
+  "trigger": "drift"
+}
+```
+
+Version statuses: `candidate`, `champion`, `archived`, `rejected`. Aliases: `champion` (served),
+`challenger` (latest candidate) and `previous` (the champion before the last promotion, used by
+rollback). The `champion` alias is the source of truth: the version holding it always reports
+`status: "champion"`, and a version still tagged champion without the alias (say, after a
+promotion raced in another process) reports `archived`. Promotions and rollbacks of one model
+are serialised, so concurrent calls never leave two champions.
+
+```bash
+curl -s -X POST $B/models/iris-classifier/versions/1/promote -H "$H" \
+  -H 'Content-Type: application/json' -d '{"reason":"reproduce last week"}'
+curl -s -X POST $B/models/iris-classifier/rollback -H "$H" \
+  -H 'Content-Type: application/json' -d '{}'                     # back to the "previous" alias
+```
+
+Both return the resulting `ModelVersion`; serving switches immediately in the API process and
+within `MODEL_CACHE_TTL_SECONDS` in other processes. Rollback without a previous champion returns
+`409 no_previous_version`.
+
+**Rollback swaps, it does not walk back.** `previous` always names the champion that was replaced
+last, so a rollback from v3 to v2 makes v3 the new `previous`, and a second rollback returns to v3
+(v3 → v2 → v3), like an "undo / redo" toggle. To go further back, pass a version:
+`{"version": 1}` (or promote that version directly).
+
+## 5. Predictions and feedback
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/models/{name}/predict` | editor / API key | Score up to 1000 rows with the champion |
+| GET | `/models/{name}/predictions?labeled=&limit=&offset=` | viewer | Prediction log |
+| POST | `/predictions/{id}/feedback` | editor / API key | Attach the true label to one prediction |
+| POST | `/models/{name}/feedback` | editor / API key | Label many predictions |
+| GET | `/models/{name}/traffic?hours=24&bucket_minutes=60` | viewer | Requests, latency and predicted classes per bucket |
+| GET | `/models/{name}/performance?days=14` | viewer | Daily live accuracy from feedback |
+
+```bash
+curl -s -X POST $B/models/iris-classifier/predict -H "$H" -H 'Content-Type: application/json' -d '{
+  "instances": [
+    {"sepal_length": 5.1, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2},
+    {"sepal_length": 6.7, "sepal_width": 3.0, "petal_length": 5.8, "petal_width": 2.2}
+  ]}'
+```
+
+```json
+{
+  "model_name": "iris-classifier",
+  "model_version": 3,
+  "predictions": [
+    {"id": "32f8ba95-6f76-4cc2-a9b4-c471ce1a11c8", "prediction": "setosa", "class_index": 0,
+     "probabilities": {"setosa": 1.0, "versicolor": 0.0, "virginica": 0.0}},
+    {"id": "c6174ea2-9f2c-4e1a-811c-c3ba234c05e0", "prediction": "virginica", "class_index": 2,
+     "probabilities": {"setosa": 0.0, "versicolor": 0.06, "virginica": 0.94}}
+  ],
+  "latency_ms": 25.1952
+}
+```
+
+Send `"return_probabilities": false` to omit probabilities. Machines use an API key instead of a
+token (here against the breast-cancer model, 30 features trimmed):
+
+```bash
+curl -s -X POST $B/models/breast-cancer-screening/predict -H "X-API-Key: $DRIFTWISE_API_KEY" \
+  -H 'Content-Type: application/json' -d '{"instances":[{"mean_radius":14.1,"mean_texture":19.3, …}]}'
+```
+
+```json
+{"model_name": "breast-cancer-screening", "model_version": 2,
+ "predictions": [{"id": "1d90621a-02fe-4411-b224-ee9d0a06921f", "prediction": "benign", "class_index": 1,
+                  "probabilities": {"malignant": 0.407394, "benign": 0.592606}}],
+ "latency_ms": 5.8342}
+```
+
+Rows that do not match the schema return **422 `schema_error`** listing every problem; a model
+without a champion returns **409 `no_champion`**. Every feature value must be a JSON number (a
+numeric string is accepted) that is finite and within float32 range (±3.4e38, what the models can
+score). The `details` object always has the same keys, each a sorted list of feature names:
+`missing`, `non_numeric` (text, booleans, lists, objects), `null` (`null` or an empty string),
+`non_finite` (`NaN`, `Infinity`, `1e999`), `out_of_range` (e.g. `1e39`), plus `fields` (all of
+them) and `expected` (the model's features in order):
+
+```json
+{"error": {"code": "schema_error",
+  "message": "Request does not match the model schema (missing: petal_length, petal_width; not a number: sepal_length; beyond the float32 range (±3.4e38): sepal_width)",
+  "details": {"missing": ["petal_length", "petal_width"], "non_numeric": ["sepal_length"], "null": [],
+              "non_finite": [], "out_of_range": ["sepal_width"],
+              "fields": ["petal_length", "petal_width", "sepal_length", "sepal_width"],
+              "expected": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
+```
+
+```json
+{"error": {"code": "no_champion",
+  "message": "Model 'wine-quality' has no champion version yet; train and promote one first",
+  "details": {"model": "wine-quality"}}}
+```
+
+**Feedback** — the label is a class name, or a class index when the class names are words.
+Labels are matched by name first: for a model whose classes are `1` and `2` (straight from a CSV),
+`{"label": 2}` means class `"2"`, and `0` is rejected (`422 invalid_label`). Booleans are never
+labels.
+
+```bash
+curl -s -X POST $B/predictions/c6174ea2-9f2c-4e1a-811c-c3ba234c05e0/feedback -H "$H" \
+  -H 'Content-Type: application/json' -d '{"label":"virginica"}'
+```
+
+```json
+{
+  "id": "c6174ea2-9f2c-4e1a-811c-c3ba234c05e0",
+  "model_name": "iris-classifier",
+  "model_version": 3,
+  "features": {"sepal_length": 6.7, "sepal_width": 3.0, "petal_length": 5.8, "petal_width": 2.2},
+  "prediction": "virginica",
+  "class_index": 2,
+  "probabilities": {"setosa": 0.0, "versicolor": 0.06, "virginica": 0.94},
+  "latency_ms": 12.5976,
+  "source": "ui",
+  "created_at": "2026-12-20T16:29:43.329972Z",
+  "label": "virginica",
+  "label_at": "2026-12-20T16:31:32.405078Z",
+  "correct": true
+}
+```
+
+Bulk: `POST /models/{name}/feedback` with
+`{"items": [{"prediction_id": "…", "label": 2}, …]}` → `{"updated": n}` (unknown ids → 404 listing
+them).
+
+**Live accuracy** shows the demo's drift episode — a dip when the petal measurements drifted on
+12-17 and the recovery after the drift-triggered retrain:
+
+```bash
+curl -s "$B/models/iris-classifier/performance?days=5" -H "$H"
+```
+
+```json
+[{"ts": "2026-12-16T00:00:00Z", "accuracy": 0.904,  "n_labeled": 125},
+ {"ts": "2026-12-17T00:00:00Z", "accuracy": 0.65,   "n_labeled": 120},
+ {"ts": "2026-12-18T00:00:00Z", "accuracy": 0.8898, "n_labeled": 118},
+ {"ts": "2026-12-19T00:00:00Z", "accuracy": 0.885,  "n_labeled": 113},
+ {"ts": "2026-12-20T00:00:00Z", "accuracy": 0.8716, "n_labeled": 109}]
+```
+
+```bash
+curl -s "$B/models/iris-classifier/traffic?hours=3&bucket_minutes=60" -H "$H"    # one bucket shown
+```
+
+```json
+{"ts": "2026-12-20T15:00:00Z", "count": 27, "avg_latency_ms": 8.5079, "p95_latency_ms": 15.2668,
+ "class_counts": {"virginica": 8, "setosa": 10, "versicolor": 9}}
+```
+
+Empty buckets are included with `count: 0` and `null` latencies (draw them as gaps — `0 ms`
+would read as an improvement). The series covers exactly the rolling window `[now - hours, now]`:
+the first bucket is the one containing `now - hours` and counts only predictions from that instant
+on, the last one is the current, still-filling bucket. A 24 h series therefore usually has 25
+hourly buckets, and its counts add up to the model's `predictions_24h`.
+
+## 6. Monitoring and drift
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/models/{name}/drift/check` | editor | Queue a drift check (`{window_hours?, min_samples?}`) → `Job` |
+| GET | `/models/{name}/drift/reports?limit=` | viewer | Report summaries, newest first |
+| GET | `/drift/reports/{id}` | viewer | Per-feature statistics and histograms |
+| GET | `/models/{name}/drift/timeline?days=30` | viewer | Drift share and PSI per feature over time |
+| GET | `/monitoring/summary` | viewer | Drift status of every model |
+
+A drift check compares the model's reference data with the predictions of the last `window_hours`
+(policy default 24 h; at least `min_samples`). Each feature gets a Kolmogorov–Smirnov test, the
+Population Stability Index and the Jensen–Shannon distance; a feature drifts when
+`PSI ≥ psi_threshold` or when `KS p-value < ks_pvalue_threshold` and `PSI ≥ 0.1`; the dataset
+drifts when the share of drifted features reaches `drift_share_threshold`.
+
+```bash
+curl -s -X POST $B/models/iris-classifier/drift/check -H "$H" \
+  -H 'Content-Type: application/json' -d '{"window_hours":24}'
+```
+
+```json
+{"id": 37, "type": "drift_check", "model_name": "iris-classifier", "status": "queued", "trigger": "manual",
+ "params": {"window_hours": 24}, "result": null, "error": null, "logs": "", "progress": 0.0,
+ "created_by": "admin@driftwise.dev", "created_at": "2026-12-20T16:31:46.606551Z",
+ "started_at": null, "finished_at": null, "duration_s": null, "cancel_requested": false}
+```
+
+Poll `GET /jobs/37` until it finishes (the in-process worker picked it up within a second):
+
+```json
+{
+  "id": 37, "type": "drift_check", "status": "succeeded",
+  "result": {"report_id": 30, "skipped": false, "dataset_drift": true, "drift_share": 1.0,
+             "n_drifted": 4, "n_features": 4, "n_current": 596, "retrain_job_id": 38},
+  "logs": "16:31:47 INFO    driftwise.job.drift_check: Job 37 (drift_check) started for iris-classifier …\n16:31:47 INFO    driftwise.services.monitoring: Comparing 120 reference rows with 596 production rows for iris-classifier\n16:31:47 INFO    driftwise.services.monitoring: Drift check for iris-classifier: dataset_drift=True drift_share=1.00 (4/4 features)\n16:31:47 INFO    driftwise.services.events: event retrain.triggered: Retraining triggered for Iris classifier\n…",
+  "progress": 1.0, "duration_s": 0.036, "…": "…"
+}
+```
+
+Because the policy has `auto_retrain` on, the check queued **retrain job 38** (trigger `drift`) —
+see §7 for what happened next. When fewer than `min_samples` predictions are in the window the job
+still succeeds with `{"skipped": true, "reason": "insufficient_samples"}`.
+
+```bash
+curl -s $B/drift/reports/15 -H "$H"          # one feature shown, histogram trimmed
+```
+
+```json
+{
+  "id": 15, "dataset_drift": true, "drift_share": 0.5,
+  "thresholds": {"ks_pvalue": 0.01, "psi": 0.25, "psi_min_for_ks": 0.1, "drift_share": 0.5},
+  "features": [{
+    "feature": "petal_length",
+    "ks_statistic": 0.5426470588235295,
+    "p_value": 1.2103980658717106e-22,
+    "psi": 4.8011385709803935,
+    "js_distance": 0.7244541716731817,
+    "drifted": true,
+    "reference_stats": {"mean": 3.77, "std": 1.7685202474233135, "min": 1.1, "p25": 1.6, "p50": 4.25, "p75": 5.1, "max": 6.9},
+    "current_stats": {"mean": 5.865565098039215, "std": 3.0188343266840656, "min": 1.109, "p25": 2.43255, "p50": 6.7339, "p75": 8.43695, "max": 11.3608},
+    "histogram": {"bin_edges": [1.1, 1.61304, 2.12608, 2.63912, "…"],
+                  "reference": [0.3, 0.0333, 0.0, 0.0083, "…"],
+                  "current": [0.0235, 0.0941, 0.1922, 0.0627, "…"]}
+  }, "…"],
+  "prediction_drift": {"feature": "prediction", "…": "…"},
+  "…": "…"
+}
+```
+
+```bash
+curl -s "$B/models/iris-classifier/drift/timeline?days=30" -H "$H"     # one point shown
+```
+
+```json
+{"report_id": 15, "created_at": "2026-12-20T16:24:15.937008Z", "drift_share": 0.5, "dataset_drift": true,
+ "features": {"sepal_length": 0.0300, "sepal_width": 0.0097, "petal_length": 4.8011, "petal_width": 3.6144}}
+```
+
+```bash
+curl -s $B/monitoring/summary -H "$H"
+```
+
+```json
+[{"model_name": "iris-classifier", "display_name": "Iris classifier", "drift_status": "drifting",
+  "drift_share": 1.0, "last_check_at": "2026-12-20T16:31:47.505420Z", "n_drifted": 4, "n_features": 4},
+ {"model_name": "breast-cancer-screening", "display_name": "Breast cancer screening", "drift_status": "warning",
+  "drift_share": 0.13333333333333333, "last_check_at": "2026-12-20T16:24:15.937008Z", "n_drifted": 4, "n_features": 30}]
+```
+
+`drift.detected` and `drift.cleared` events are emitted only when a model's drift state changes.
+
+## 7. Jobs
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/jobs?model=&status=&type=&limit=&offset=` | viewer | Jobs, newest first (`status`/`type` accept comma lists; unknown values → 422) |
+| POST | `/jobs` | editor | Launch a job → 201 `Job` |
+| GET | `/jobs/{id}` | viewer | Status, progress, result and captured logs |
+| POST | `/jobs/{id}/cancel` | editor | Cancel a queued job; flag a running one |
+
+| `type` | `params` | `result` |
+|---|---|---|
+| `train` | `algorithm?` (`random_forest`, `gradient_boosting`, `logistic_regression`), `hyperparams?`, `include_feedback?`, `auto_promote?`, `seed?` | `version`, `metrics`, `champion_metrics`, `decision`, `promoted`, `n_production_rows`, … |
+| `drift_check` | `window_hours?`, `min_samples?` | `report_id`, `dataset_drift`, `drift_share`, `retrain_job_id` |
+| `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` |
+| `simulate_traffic` | `n` (200), `drift` (0–1), `drift_features?`, `label_fraction` (0.5), `noise?`, `seed?` | `n`, `labeled` |
+| `seed_demo` (admin) | — | seed summary |
+
+`status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo` (one value or a comma list); an
+unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
+empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
+
+`hyperparams` of `train` and `retrain_pipeline` jobs are checked when the job is created, with
+scikit-learn's own parameter validation for the chosen algorithm (default `random_forest`):
+unknown names (`{"foo": 1}`) and bad values (`{"n_estimators": -5}`) answer
+`422 invalid_params` with `details: {algorithm, errors: [{loc, msg}]}` and nothing is queued.
+
+A failed job's `error` and `logs` hold a one-line summary (`Error: ValueError: …`, install paths
+shown as `<python>`); the full traceback is written to the server log only, since every viewer
+can read job logs.
+
+The drift-triggered retrain from §6 trained v4 on 219 labelled production rows — and the
+**promotion gate protected production**: the champion, re-scored on the candidate's own hold-out
+set, was still better, so v4 was rejected:
+
+```bash
+curl -s $B/jobs/38 -H "$H"
+```
+
+```json
+{
+  "id": 38, "type": "retrain_pipeline", "model_name": "iris-classifier", "status": "succeeded", "trigger": "drift",
+  "params": {"drift_report_id": 30},
+  "result": {
+    "report_id": 30, "dataset_drift": true, "drift_share": 1.0,
+    "version": 4, "algorithm": "random_forest",
+    "metrics": {"accuracy": 0.9, "f1_macro": 0.895988, "log_loss": 0.195473, "roc_auc_ovr": 0.98783, "…": "…"},
+    "champion_version": 3,
+    "champion_metrics": {"accuracy": 0.9375, "f1_macro": 0.93454, "log_loss": 0.227237, "…": "…"},
+    "champion_metrics_source": "holdout",
+    "decision": {"promote": false, "reason": "did_not_beat_champion",
+                 "message": "Candidate accuracy 0.9000 vs champion 0.9375: improvement -0.0375 is below the required 0.0050 (higher is better).",
+                 "metric": "accuracy", "candidate_value": 0.9, "champion_value": 0.9375, "delta": -0.0375,
+                 "guardrails": [{"metric": "log_loss", "candidate": 0.195473, "champion": 0.227237, "tolerance": 0.05, "passed": true},
+                                {"metric": "roc_auc_ovr", "candidate": 0.98783, "champion": 0.98911, "tolerance": 0.05, "passed": true}]},
+    "promoted": false, "n_train": 320, "n_test": 80, "n_production_rows": 219, "trigger": "drift", "retrained": true
+  },
+  "logs": "…\n16:31:48 INFO    driftwise.services.training: Registered iris-classifier v4 as challenger\n16:31:48 INFO    driftwise.services.training: Promotion decision for v4: did_not_beat_champion — …\n16:31:49 INFO    driftwise.job.retrain_pipeline: Job 38 succeeded in 1.5s\n",
+  "progress": 1.0, "duration_s": 1.476, "…": "…"
+}
+```
+
+**The promotion gate** (`decision.reason`): `no_champion` (first version, promoted),
+`beats_champion` (better by at least `promotion_min_delta` on `promotion_metric`, and every
+guardrail held), `did_not_beat_champion`, `below_floor`, `metric_missing`, and
+**`guardrail_failed`** — the candidate beat the champion on the primary metric but regressed on a
+guardrail metric by more than `guardrail_tolerance` (for example accuracy +0.04 while log loss went
+from 0.127 to 2.399: an overconfident, badly calibrated model). Whenever a champion exists,
+`decision.guardrails` reports each guardrail metric for both models (`candidate`/`champion` are
+`null` when either side lacks the metric, which then passes). The champion is always re-scored on
+the candidate's own hold-out (`champion_metrics_source: "holdout"`), so both sides of every
+comparison see the same rows.
+
+Launch jobs directly:
+
+```bash
+curl -s -X POST $B/jobs -H "$H" -H 'Content-Type: application/json' \
+  -d '{"type":"simulate_traffic","model_name":"iris-classifier","params":{"n":300,"drift":0.6,"drift_features":["petal_length"]}}'
+curl -s -X POST $B/jobs -H "$H" -H 'Content-Type: application/json' \
+  -d '{"type":"train","model_name":"iris-classifier","params":{"algorithm":"gradient_boosting"}}'
+```
+
+Invalid parameters return `422 invalid_params` with per-field errors; cancelling a finished job
+returns `409 job_finished`. Jobs launched with an API key get `trigger: "api"`, scheduled drift
+checks `schedule`, automatic retrains `drift`.
+
+## 8. Datasets
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/datasets?model=` | viewer | Datasets, newest first |
+| POST | `/datasets` (multipart: `file`, `name?`, `model_name?`, `kind?`) | editor | Upload a CSV |
+| GET | `/datasets/{id}` | viewer | Metadata + profile + first 50 rows |
+| DELETE | `/datasets/{id}` | admin | Delete the dataset and its file → 204 (`409 dataset_in_use` while it is a model's reference) |
+| POST | `/models/{name}/reference` | editor | Make a dataset the model's reference (`{dataset_id}`) |
+
+```bash
+curl -s -X POST $B/datasets -H "$H" -F file=@week51.csv \
+  --form-string name=iris-week-51 --form-string model_name=iris-classifier --form-string kind=training
+```
+
+```json
+{"id": 5, "name": "iris-week-51", "model_name": "iris-classifier", "kind": "training", "n_rows": 3, "n_cols": 5,
+ "columns": ["sepal_length", "sepal_width", "petal_length", "petal_width", "species"],
+ "created_by": "admin@driftwise.dev", "created_at": "2026-12-20T16:33:19.091329Z"}
+```
+
+With `model_name` the file is validated against the model's schema (`reference`/`training` kinds also
+need a valid target column):
+
+```json
+{"error": {"code": "schema_mismatch",
+  "message": "The CSV does not match the model schema: missing columns: sepal_width, petal_width; non-numeric columns: sepal_length",
+  "details": {"missing": ["sepal_width", "petal_width"], "non_numeric": ["sepal_length"], "invalid_labels": [],
+              "expected_columns": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
+```
+
+Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten, and an upload
+that fails at any step leaves no file behind. A model's reference data only changes through
+`POST /models/{name}/reference`, which records a `reference.changed` event
+(`payload: {dataset_id, previous_dataset_id}`; setting the current reference again is a no-op).
+
+`DELETE /datasets/{id}` (admin) removes the row and its file under `DATA_DIR` and records
+`dataset.deleted`. A dataset that is any model's current reference is refused:
+
+```json
+{"error": {"code": "dataset_in_use",
+  "message": "Dataset 3 is the reference of iris-classifier; point those models at another reference first",
+  "details": {"models": ["iris-classifier"]}}}
+```
+
+**A reference must be able to train a model.** Creating a model from an upload
+(`"dataset": "dataset:<id>"`) and `POST /models/{name}/reference` refuse a dataset with fewer than
+20 complete rows, fewer than two classes, a class with a single row, a feature column with no
+values, or infinite / beyond-float32 values — with every problem at once:
+
+```json
+{"error": {"code": "invalid_reference",
+  "message": "This dataset cannot be a reference: 5 complete rows (at least 20 are needed)",
+  "details": {"problems": ["too_few_rows"], "n_rows": 5, "n_complete_rows": 5, "min_rows": 20,
+              "min_rows_per_class": 2, "class_counts": {"setosa": 3, "versicolor": 2},
+              "rare_classes": [], "empty_features": [], "non_finite_features": [],
+              "out_of_range_features": []}}}
+```
+
+Problem codes: `too_few_rows`, `single_class`, `rare_classes`, `empty_features`,
+`non_finite_values`, `out_of_range_values`.
+
+A model created from an upload uses the numeric columns as features; `ignored_columns` in the
+model (on `POST /models` and `GET /models/{name}`) lists the columns it left out (text or boolean
+columns — categorical features are out of scope), e.g. `["color"]`. Class names come from the
+target values (`1.0` → `"1"`, numeric classes sorted numerically).
+
+Upload limits: UTF-8 CSV text (a leading byte-order mark is fine) with a `.csv`, `.txt` or no
+extension (`422 unsupported_file_type` otherwise), no binary content (`422 invalid_csv`), at most
+1,000,000 rows (`422 too_many_rows`) and 500 columns, unique column names
+(`422 duplicate_columns`, checked before parsing so `x` and `x.1` never appear), and
+`MAX_UPLOAD_MB` (`413` while streaming). Any directory part of the client's file name is
+discarded. Values pandas can read but statistics cannot bin (±1e308) still upload; their
+histogram is simply empty.
+
+## 9. Policies
+
+`GET /models/{name}/policy` (viewer) and `PUT /models/{name}/policy` (editor). `PUT` accepts any
+subset of the fields; omitted fields keep their value. Ranges are validated (422).
+
+```bash
+curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: application/json' \
+  -d '{"drift_check_interval_minutes":30,"promotion_min_delta":0.01}'
+```
+
+```json
+{"model_name": "iris-classifier", "enabled": true, "drift_check_interval_minutes": 30, "window_hours": 24,
+ "min_samples": 100, "drift_share_threshold": 0.5, "ks_pvalue_threshold": 0.01, "psi_threshold": 0.25,
+ "auto_retrain": true, "auto_promote": true, "promotion_metric": "accuracy", "promotion_min_delta": 0.01,
+ "guardrail_metrics": ["log_loss", "roc_auc_ovr"], "guardrail_tolerance": 0.05,
+ "include_feedback": true, "updated_at": "2026-12-20T16:33:08.181034Z", "updated_by": "admin@driftwise.dev"}
+```
+
+| Field | Meaning | Range |
+|---|---|---|
+| `enabled` | Scheduler runs drift checks for this model | — |
+| `drift_check_interval_minutes` | Scheduled check cadence | 1 – 10080 |
+| `window_hours` | Production window compared with the reference (also the auto-retrain cooldown) | 1 – 2160 |
+| `min_samples` | Predictions needed in the window | 2 – 1 000 000 |
+| `drift_share_threshold` | Share of drifted features that flags dataset drift | 0.01 – 1 |
+| `ks_pvalue_threshold` / `psi_threshold` | Per-feature tests | 0.0001 – 0.5 / 0.01 – 10 |
+| `auto_retrain` | Queue a `retrain_pipeline` when drift is detected | — |
+| `auto_promote` | Promote candidates that pass the gate | — |
+| `promotion_metric` | `accuracy`, `f1_macro`, `precision_macro`, `recall_macro`, `roc_auc_ovr`, `log_loss` (lower is better) | — |
+| `promotion_min_delta` | Required improvement over the champion | 0 – 0.5 |
+| `guardrail_metrics` | Secondary metrics (same names as `promotion_metric`) a candidate may not regress on while it beats the champion; `[]` turns guardrails off. Default `["log_loss", "roc_auc_ovr"]` | no repeats |
+| `guardrail_tolerance` | Largest allowed regression of each guardrail metric, in its own units (log loss may rise, ROC AUC may drop, by at most this much). Default `0.05` | 0 – 1 |
+| `include_feedback` | Train on labelled production rows as well as the reference | — |
+
+## 10. Overview, events, experiments
+
+```bash
+curl -s $B/overview -H "$H"       # kpis shown; also models[], recent_events[], traffic[] (hourly, last 24 h)
+```
+
+```json
+{"models": 2, "predictions_24h": 981, "avg_latency_ms_24h": 4.0267, "p95_latency_ms_24h": 16.1489,
+ "drift_alerts_7d": 1, "jobs_running": 0, "live_accuracy_7d": 0.9205, "labeled_24h": 312}
+```
+
+`predictions_24h` and the latency KPIs cover the rolling window `[now - 24 h, now]`, the same
+window as `traffic[]`, so the traffic buckets add up to `predictions_24h` (see the traffic notes in
+§5 for bucket alignment and `null` latencies). On Postgres the p95 is computed in the database
+(`percentile_cont(0.95)`); SQLite computes it in Python.
+
+**Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
+in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
+`model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `drift.detected`,
+`drift.cleared`, `retrain.triggered`,
+`job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
+`api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
+`alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`.
+
+```bash
+curl -s "$B/events?type=drift.&limit=2" -H "$H"
+```
+
+```json
+{"items": [{"id": 10, "type": "drift.detected", "severity": "warning", "model_name": "iris-classifier",
+            "title": "Data drift detected on Iris classifier",
+            "message": "2 of 4 features drifted (50%): petal_length, petal_width",
+            "payload": {"report_id": 12, "drift_share": 0.5, "features": ["petal_length", "petal_width"]},
+            "actor": "scheduler", "created_at": "2026-12-17T23:30:00Z"}],
+ "total": 1}
+```
+
+**Experiments and runs** (MLflow, read-only): `GET /experiments` →
+`[{id, name, n_runs, last_run_at}]`; `GET /runs?model=&experiment_id=&limit=` → runs linked to the
+model version they registered; `GET /runs/{run_id}` adds `metric_history` and the `artifacts` list
+(`confusion_matrix.json`, `feature_importance.json`, `schema.json`, `dataset.json`, the model).
+
+## 11. Users, API keys and alert channels
+
+| Method | Path | Role |
+|---|---|---|
+| POST | `/auth/password` | any role (your own password) |
+| GET / POST | `/users` | admin |
+| PATCH / DELETE | `/users/{id}` | admin |
+| GET / POST | `/api-keys` | editor (own keys; admins see all) |
+| DELETE | `/api-keys/{id}` | editor (revoke) |
+| GET / POST | `/alert-channels` | admin |
+| PATCH / DELETE | `/alert-channels/{id}` | admin |
+| POST | `/alert-channels/{id}/test` | admin |
+
+All of these need a console session (`Authorization: Bearer`); an API key gets
+`403 session_required`:
+
+```json
+{"error": {"code": "session_required",
+  "message": "This action needs a signed-in console session; API keys cannot manage API keys, users, alert channels or passwords",
+  "details": {"auth": "api_key"}}}
+```
+
+```bash
+curl -s -X POST $B/users -H "$H" -H 'Content-Type: application/json' \
+  -d '{"email":"dana@example.com","name":"Dana Scientist","password":"<at least 8 characters>","role":"editor"}'
+```
+
+```json
+{"id": 4, "email": "dana@example.com", "name": "Dana Scientist", "role": "editor", "is_active": true,
+ "created_at": "2026-12-20T16:33:19.371130Z", "last_login_at": null}
+```
+
+Guards: you cannot delete or deactivate yourself (`409 cannot_delete_self`), and the last active
+admin cannot be demoted, deactivated or deleted (`409 last_admin`). Passwords need at least 8
+characters.
+
+```bash
+curl -s -X POST $B/api-keys -H "$H" -H 'Content-Type: application/json' -d '{"name":"ci-pipeline"}'
+```
+
+```json
+{"id": 1, "name": "ci-pipeline", "prefix": "dw_AbCdE", "created_at": "2026-12-20T16:31:32.465263Z",
+ "last_used_at": null, "revoked_at": null, "user_email": "admin@driftwise.dev",
+ "key": "dw_AbCdE<27 more characters>"}
+```
+
+The plaintext `key` (`dw_` + 32 URL-safe characters) is shown **once**; only its SHA-256 digest is
+stored, together with the 8-character `prefix` for recognition. `last_used_at` is updated on every
+use, and `DELETE /api-keys/{id}` revokes the key immediately.
+
+---
+
+### Alert channels
+
+A channel posts events from the [activity log](#10-overview-events-experiments) to a URL.
+
+```bash
+curl -s -X POST $B/alert-channels -H "$H" -H 'Content-Type: application/json' -d '{
+  "name": "incidents", "kind": "webhook", "url": "https://example.com/hooks/driftwise",
+  "secret": "<a long random string>", "min_severity": "warning", "event_types": ["drift.", "job.failed"]}'
+```
+
+```json
+{"id": 1, "name": "incidents", "kind": "webhook", "url_hint": "https://example.com/…wise", "has_secret": true,
+ "min_severity": "warning", "event_types": ["drift.", "job.failed"], "enabled": true,
+ "created_by": "admin@driftwise.dev", "created_at": "2026-12-25T17:00:00Z", "updated_at": "2026-12-25T17:00:00Z",
+ "last_success_at": null, "last_error": null, "last_error_at": null}
+```
+
+`url` and `secret` are write-only: responses carry `url_hint` and `has_secret` instead.
+`event_types` takes full types or groups ending in a dot; empty means every type. `min_severity`
+is `info` (everything), `warning` or `error`. In a `PATCH`, fields left out keep their value and
+`"secret": ""` removes the secret. An address that alerts may not be sent to, or an unknown event
+type, gives `422 invalid_alert_channel` with the reason per field.
+
+`POST /alert-channels/{id}/test` sends a sample now, also when the channel is off, and answers
+`{"ok": true, "error": null}` or, for example, `{"ok": false, "error": "HTTP 404"}`.
+
+A `webhook` channel receives this body (a `slack` channel gets `{"text": "…"}`):
+
+```json
+{"delivery_id": "42", "source": "Driftwise",
+ "event": {"id": 317, "type": "drift.detected", "severity": "warning", "title": "…", "message": "…",
+           "model_name": "iris-classifier", "payload": {}, "actor": "system", "created_at": "…"},
+ "url": "https://mlops.example.com/models/iris-classifier"}
+```
+
+| Header | Content |
+|---|---|
+| `X-Driftwise-Event` | The event type |
+| `X-Driftwise-Delivery` | Id of the delivery, the same on every retry: use it to ignore duplicates |
+| `X-Driftwise-Timestamp` | Unix time of the attempt (with a secret only) |
+| `X-Driftwise-Signature` | `sha256=` + hex HMAC-SHA256 of `<timestamp>.<raw body>` (with a secret only) |
+
+Verify the signature over the raw bytes, and refuse old timestamps so that a recorded request
+cannot be replayed:
+
+```python
+import hashlib, hmac, time
+
+def is_from_driftwise(headers, raw_body: bytes, secret: str) -> bool:
+    timestamp = headers["X-Driftwise-Timestamp"]
+    signed = timestamp.encode() + b"." + raw_body
+    expected = "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    fresh = abs(time.time() - int(timestamp)) < 300
+    return fresh and hmac.compare_digest(expected, headers["X-Driftwise-Signature"])
+```
+
+Answer with any `2xx` within 10 seconds. `408`, `429`, `5xx` and connection problems are retried
+after 30 s, 2 min, 10 min and 1 h; every other answer is final. Redirects are not followed.
+
+### Python example
+
+Run against the same dev server (it printed `200 setosa 200 True`):
+
+```python
+import os
+
+import httpx
+
+api = httpx.Client(base_url="http://localhost:8000/api/v1",
+                   headers={"X-API-Key": os.environ["DRIFTWISE_API_KEY"]})
+response = api.post("/models/iris-classifier/predict", json={"instances": [
+    {"sepal_length": 5.1, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2}]})
+prediction = response.json()["predictions"][0]
+# … later, when the true label is known:
+api.post(f"/predictions/{prediction['id']}/feedback", json={"label": "setosa"})
+```

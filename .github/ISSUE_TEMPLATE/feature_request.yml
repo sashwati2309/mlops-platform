@@ -1,0 +1,51 @@
+name: Feature request
+description: Suggest an idea or an improvement for Driftwise.
+title: "feat: "
+labels: [enhancement, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [roadmap](https://github.com/sashwati2309/mlops-platform/blob/master/docs/ROADMAP.md)
+        (including the post-v1.0 backlog) to see whether the idea is already planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what makes it hard today?
+      placeholder: When a drift check fires at night I only find out the next morning…
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should Driftwise do? Screens, API endpoints or settings you imagine.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you use today or other tools that solve this.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Web console
+        - REST API / SDK
+        - Training / promotion
+        - Serving / predictions
+        - Drift monitoring / retraining
+        - Deployment / operations
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to work on this (see CONTRIBUTING.md).

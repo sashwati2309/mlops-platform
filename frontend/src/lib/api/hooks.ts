@@ -1,0 +1,547 @@
+/**
+ * TanStack Query hooks — one per resource/endpoint.
+ * Conventions:
+ *  - Query keys come from `qk` so invalidation stays consistent.
+ *  - Lists that change often poll (jobs while running, health) — everything else relies on
+ *    staleTime + invalidation after mutations.
+ */
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+import { api } from "./endpoints";
+import type * as T from "./types";
+
+export const qk = {
+  me: ["auth", "me"] as const,
+  systemInfo: ["system", "info"] as const,
+  systemHealth: ["system", "health"] as const,
+  overview: ["overview"] as const,
+  models: ["models"] as const,
+  // Not under "models": a model could be called "archived".
+  archivedModels: ["archived-models"] as const,
+  model: (name: string) => ["models", name] as const,
+  versions: (name: string) => ["models", name, "versions"] as const,
+  version: (name: string, v: number) => ["models", name, "versions", v] as const,
+  compare: (name: string, vs: number[]) => ["models", name, "compare", vs.join(",")] as const,
+  traffic: (name: string, hours: number, bucket: number) =>
+    ["models", name, "traffic", hours, bucket] as const,
+  performance: (name: string, days: number) => ["models", name, "performance", days] as const,
+  predictions: (name: string, params: object) => ["models", name, "predictions", params] as const,
+  driftReports: (name: string) => ["models", name, "drift", "reports"] as const,
+  driftTimeline: (name: string, days: number) =>
+    ["models", name, "drift", "timeline", days] as const,
+  driftReport: (id: number) => ["drift", "reports", id] as const,
+  monitoring: ["monitoring", "summary"] as const,
+  policy: (name: string) => ["models", name, "policy"] as const,
+  experiments: ["experiments"] as const,
+  runs: (params: object) => ["runs", params] as const,
+  run: (id: string) => ["runs", "detail", id] as const,
+  jobs: (filters: object) => ["jobs", filters] as const,
+  job: (id: number) => ["jobs", "detail", id] as const,
+  datasets: (model?: string) => ["datasets", model ?? "all"] as const,
+  dataset: (id: number) => ["datasets", "detail", id] as const,
+  events: (filters: object) => ["events", filters] as const,
+  users: ["users"] as const,
+  apiKeys: ["api-keys"] as const,
+  alertChannels: ["alert-channels"] as const,
+};
+
+const MINUTE = 60_000;
+
+// --- system / auth ---------------------------------------------------------
+
+export function useSystemInfo() {
+  return useQuery({ queryKey: qk.systemInfo, queryFn: api.systemInfo, staleTime: 10 * MINUTE });
+}
+
+export function useSystemHealth(enabled = true) {
+  return useQuery({
+    queryKey: qk.systemHealth,
+    queryFn: api.systemHealth,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    enabled,
+  });
+}
+
+// --- overview --------------------------------------------------------------
+
+export function useOverview() {
+  return useQuery({
+    queryKey: qk.overview,
+    queryFn: api.overview,
+    staleTime: 20_000,
+    refetchInterval: 60_000,
+  });
+}
+
+// --- models ----------------------------------------------------------------
+
+export function useModels() {
+  return useQuery({ queryKey: qk.models, queryFn: api.listModels, staleTime: 30_000 });
+}
+
+export function useArchivedModels(enabled: boolean) {
+  return useQuery({
+    queryKey: qk.archivedModels,
+    queryFn: api.listArchivedModels,
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useModel(name: string | undefined) {
+  return useQuery({
+    queryKey: qk.model(name ?? ""),
+    queryFn: () => api.getModel(name!),
+    enabled: !!name,
+    staleTime: 30_000,
+  });
+}
+
+export function useVersions(name: string | undefined) {
+  return useQuery({
+    queryKey: qk.versions(name ?? ""),
+    queryFn: () => api.listVersions(name!),
+    enabled: !!name,
+    staleTime: 30_000,
+  });
+}
+
+export function useVersion(name: string | undefined, version: number | undefined) {
+  return useQuery({
+    queryKey: qk.version(name ?? "", version ?? 0),
+    queryFn: () => api.getVersion(name!, version!),
+    enabled: !!name && !!version,
+    staleTime: 5 * MINUTE,
+  });
+}
+
+export function useCompare(name: string | undefined, versions: number[]) {
+  return useQuery({
+    queryKey: qk.compare(name ?? "", versions),
+    queryFn: () => api.compare(name!, versions),
+    enabled: !!name && versions.length >= 2,
+    staleTime: 5 * MINUTE,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useTraffic(name: string | undefined, hours = 24, bucketMinutes = 60) {
+  return useQuery({
+    queryKey: qk.traffic(name ?? "", hours, bucketMinutes),
+    queryFn: () => api.traffic(name!, hours, bucketMinutes),
+    enabled: !!name,
+    staleTime: MINUTE,
+  });
+}
+
+export function usePerformance(name: string | undefined, days = 14) {
+  return useQuery({
+    queryKey: qk.performance(name ?? "", days),
+    queryFn: () => api.performance(name!, days),
+    enabled: !!name,
+    staleTime: MINUTE,
+  });
+}
+
+export function usePredictions(
+  name: string | undefined,
+  params: { limit?: number; offset?: number; labeled?: boolean } = {},
+  options: { refetchInterval?: number } = {},
+) {
+  return useQuery({
+    queryKey: qk.predictions(name ?? "", params),
+    queryFn: () => api.listPredictions(name!, params),
+    enabled: !!name,
+    staleTime: 10_000,
+    placeholderData: keepPreviousData,
+    refetchInterval: options.refetchInterval,
+  });
+}
+
+function invalidateModel(qc: QueryClient, name: string) {
+  void qc.invalidateQueries({ queryKey: qk.models });
+  void qc.invalidateQueries({ queryKey: qk.archivedModels });
+  void qc.invalidateQueries({ queryKey: qk.model(name) });
+  void qc.invalidateQueries({ queryKey: qk.overview });
+  void qc.invalidateQueries({ queryKey: ["events"] });
+}
+
+export function useCreateModel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.createModel,
+    onSuccess: (model) => {
+      invalidateModel(qc, model.name);
+      void qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+}
+
+export function usePromote(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ version, reason }: { version: number; reason?: string }) =>
+      api.promote(name, version, { reason }),
+    onSuccess: () => invalidateModel(qc, name),
+  });
+}
+
+export function useSetArchived(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (archived: boolean) => (archived ? api.archiveModel(name) : api.restoreModel(name)),
+    onSuccess: () => {
+      invalidateModel(qc, name);
+      void qc.invalidateQueries({ queryKey: ["monitoring"] });
+    },
+  });
+}
+
+export function useRollback(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T.RollbackRequest) => api.rollback(name, body),
+    onSuccess: () => invalidateModel(qc, name),
+  });
+}
+
+// --- predictions / feedback ------------------------------------------------
+
+export function usePredict(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T.PredictRequest) => api.predict(name, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["models", name, "predictions"] });
+    },
+  });
+}
+
+export function useFeedback(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, label }: { id: string; label: string }) => api.sendFeedback(id, label),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["models", name, "predictions"] });
+      void qc.invalidateQueries({ queryKey: ["models", name, "performance"] });
+    },
+  });
+}
+
+// --- monitoring ------------------------------------------------------------
+
+export function useDriftReports(name: string | undefined, limit = 50) {
+  return useQuery({
+    queryKey: qk.driftReports(name ?? ""),
+    queryFn: () => api.listDriftReports(name!, limit),
+    enabled: !!name,
+    staleTime: MINUTE,
+  });
+}
+
+export function useDriftReport(id: number | undefined) {
+  return useQuery({
+    queryKey: qk.driftReport(id ?? 0),
+    queryFn: () => api.getDriftReport(id!),
+    enabled: !!id,
+    staleTime: 10 * MINUTE,
+  });
+}
+
+export function useDriftTimeline(name: string | undefined, days = 30) {
+  return useQuery({
+    queryKey: qk.driftTimeline(name ?? "", days),
+    queryFn: () => api.driftTimeline(name!, days),
+    enabled: !!name,
+    staleTime: MINUTE,
+  });
+}
+
+export function useMonitoringSummary() {
+  return useQuery({ queryKey: qk.monitoring, queryFn: api.monitoringSummary, staleTime: 30_000 });
+}
+
+export function useRunDriftCheck(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T.DriftCheckJobParams = {}) => api.runDriftCheck(name, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+}
+
+// --- policy ----------------------------------------------------------------
+
+export function usePolicy(name: string | undefined) {
+  return useQuery({
+    queryKey: qk.policy(name ?? ""),
+    queryFn: () => api.getPolicy(name!),
+    enabled: !!name,
+    staleTime: MINUTE,
+  });
+}
+
+/**
+ * Policies of several models (fleet views derive the drift-check schedule and autopilot state
+ * from them). `data` is undefined until every policy has loaded.
+ */
+export function usePolicies(names: string[]) {
+  return useQueries({
+    queries: names.map((name) => ({
+      queryKey: qk.policy(name),
+      queryFn: () => api.getPolicy(name),
+      staleTime: MINUTE,
+    })),
+    combine: (results) => ({
+      data: results.every((r) => r.isSuccess) ? results.map((r) => r.data!) : undefined,
+      isError: results.some((r) => r.isError),
+    }),
+  });
+}
+
+export function useUpdatePolicy(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T.PolicyUpdate) => api.updatePolicy(name, body),
+    onSuccess: (policy) => {
+      qc.setQueryData(qk.policy(name), policy);
+      void qc.invalidateQueries({ queryKey: qk.model(name) });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
+  });
+}
+
+// --- experiments -----------------------------------------------------------
+
+export function useExperiments() {
+  return useQuery({ queryKey: qk.experiments, queryFn: api.listExperiments, staleTime: MINUTE });
+}
+
+export function useRuns(params: { model?: string; experiment_id?: string; limit?: number } = {}) {
+  return useQuery({
+    queryKey: qk.runs(params),
+    queryFn: () => api.listRuns(params),
+    staleTime: MINUTE,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useRun(runId: string | undefined) {
+  return useQuery({
+    queryKey: qk.run(runId ?? ""),
+    queryFn: () => api.getRun(runId!),
+    enabled: !!runId,
+    staleTime: 5 * MINUTE,
+  });
+}
+
+// --- jobs ------------------------------------------------------------------
+
+const ACTIVE: T.JobStatus[] = ["queued", "running"];
+export const isJobActive = (job: Pick<T.Job, "status">) => ACTIVE.includes(job.status);
+
+export function useJobs(filters: T.JobFilters = {}) {
+  return useQuery({
+    queryKey: qk.jobs(filters),
+    queryFn: () => api.listJobs(filters),
+    staleTime: 5_000,
+    placeholderData: keepPreviousData,
+    // Poll quickly while anything is in flight, slowly otherwise.
+    refetchInterval: (query) => (query.state.data?.items.some(isJobActive) ? 2_000 : 30_000),
+  });
+}
+
+export function useJob(id: number | undefined) {
+  return useQuery({
+    queryKey: qk.job(id ?? 0),
+    queryFn: () => api.getJob(id!),
+    enabled: !!id,
+    refetchInterval: (query) => (query.state.data && isJobActive(query.state.data) ? 1_500 : false),
+  });
+}
+
+export function useCreateJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.createJob,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: qk.overview });
+    },
+  });
+}
+
+export function useCancelJob() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.cancelJob,
+    onSuccess: (job) => {
+      qc.setQueryData(qk.job(job.id), job);
+      void qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+}
+
+/** When a job finishes, refresh everything it may have changed (versions, reports, traffic). */
+export function invalidateAfterJob(qc: QueryClient, job: T.Job) {
+  void qc.invalidateQueries({ queryKey: ["models", job.model_name] });
+  void qc.invalidateQueries({ queryKey: qk.models });
+  void qc.invalidateQueries({ queryKey: qk.overview });
+  void qc.invalidateQueries({ queryKey: qk.monitoring });
+  void qc.invalidateQueries({ queryKey: ["events"] });
+  void qc.invalidateQueries({ queryKey: ["runs"] });
+  void qc.invalidateQueries({ queryKey: qk.experiments });
+}
+
+// --- datasets --------------------------------------------------------------
+
+export function useDatasets(model?: string) {
+  return useQuery({
+    queryKey: qk.datasets(model),
+    queryFn: () => api.listDatasets(model),
+    staleTime: MINUTE,
+  });
+}
+
+export function useDataset(id: number | undefined) {
+  return useQuery({
+    queryKey: qk.dataset(id ?? 0),
+    queryFn: () => api.getDataset(id!),
+    enabled: !!id,
+    staleTime: 5 * MINUTE,
+  });
+}
+
+export function useUploadDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.uploadDataset,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["datasets"] });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
+  });
+}
+
+export function useDeleteDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.deleteDataset(id),
+    onSuccess: (_void, id) => {
+      qc.removeQueries({ queryKey: qk.dataset(id) });
+      void qc.invalidateQueries({ queryKey: ["datasets"] });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
+  });
+}
+
+export function useSetReference() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ model, datasetId }: { model: string; datasetId: number }) =>
+      api.setReference(model, datasetId),
+    onSuccess: (model) => {
+      invalidateModel(qc, model.name);
+      void qc.invalidateQueries({ queryKey: ["datasets"] });
+    },
+  });
+}
+
+// --- activity --------------------------------------------------------------
+
+export function useEvents(filters: T.EventFilters = {}) {
+  return useQuery({
+    queryKey: qk.events(filters),
+    queryFn: () => api.listEvents(filters),
+    staleTime: 15_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+// --- users & api keys ------------------------------------------------------
+
+export function useUsers(enabled = true) {
+  return useQuery({ queryKey: qk.users, queryFn: api.listUsers, enabled, staleTime: MINUTE });
+}
+
+export function useCreateUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.createUser,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.users }),
+  });
+}
+
+export function useUpdateUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: T.UpdateUserRequest & { id: number }) => api.updateUser(id, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.users }),
+  });
+}
+
+/** `enabled: false` for viewers, who can't list keys (the API would answer 403). */
+export function useApiKeys(enabled = true) {
+  return useQuery({ queryKey: qk.apiKeys, queryFn: api.listApiKeys, staleTime: MINUTE, enabled });
+}
+
+export function useCreateApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.createApiKey,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.apiKeys }),
+  });
+}
+
+export function useRevokeApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.revokeApiKey,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.apiKeys }),
+  });
+}
+
+// --- alert channels ----------------------------------------------------------
+
+export function useAlertChannels(enabled = true) {
+  return useQuery({
+    queryKey: qk.alertChannels,
+    queryFn: api.listAlertChannels,
+    staleTime: MINUTE,
+    enabled,
+  });
+}
+
+/** Every change to a channel, tests included (they update its last result), refreshes the list. */
+function useAlertChannelMutation<V, R>(mutationFn: (variables: V) => Promise<R>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.alertChannels }),
+  });
+}
+
+export function useCreateAlertChannel() {
+  return useAlertChannelMutation(api.createAlertChannel);
+}
+
+export function useUpdateAlertChannel() {
+  return useAlertChannelMutation(
+    ({ id, body }: { id: number; body: T.UpdateAlertChannelRequest }) =>
+      api.updateAlertChannel(id, body),
+  );
+}
+
+export function useDeleteAlertChannel() {
+  return useAlertChannelMutation(api.deleteAlertChannel);
+}
+
+export function useTestAlertChannel() {
+  return useAlertChannelMutation(api.testAlertChannel);
+}

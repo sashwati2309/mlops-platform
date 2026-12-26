@@ -1,0 +1,67 @@
+"""Liveness, readiness, Prometheus metrics, system info and component health."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Response
+from fastapi.responses import JSONResponse
+
+from driftwise import metrics
+from driftwise.api.deps import CtxDep, SessionDep, Viewer
+from driftwise.api.schemas.common import error_responses
+from driftwise.api.schemas.system import Liveness, Readiness, SystemHealth, SystemInfo
+from driftwise.services import system
+
+#: Unprefixed operational endpoints (``/healthz``, ``/readyz``, ``/metrics``).
+ops_router = APIRouter(tags=["system"])
+#: ``/api/v1/system/*``.
+router = APIRouter(prefix="/system", tags=["system"])
+
+
+@ops_router.get("/healthz", response_model=Liveness, summary="Liveness probe")
+def healthz() -> Liveness:
+    """Returns 200 as long as the process is serving requests."""
+    return Liveness()
+
+
+@ops_router.get(
+    "/readyz",
+    response_model=Readiness,
+    summary="Readiness probe",
+    responses={503: {"model": Readiness, "description": "A required dependency is down"}},
+)
+def readyz(ctx: CtxDep) -> JSONResponse:
+    """200 when the database and MLflow answer, 503 otherwise."""
+    ready, body = system.readiness(ctx)
+    return JSONResponse(
+        Readiness.model_validate(body).model_dump(mode="json"), status_code=200 if ready else 503
+    )
+
+
+@ops_router.get(
+    "/metrics",
+    summary="Prometheus metrics",
+    response_class=Response,
+    responses={200: {"content": {"text/plain": {}}, "description": "Prometheus exposition"}},
+)
+def prometheus_metrics(session: SessionDep) -> Response:
+    """Request counts/latency, predictions, prediction latency, drift share and job gauges."""
+    metrics.refresh_from_db(session)
+    payload, content_type = metrics.render()
+    return Response(content=payload, media_type=content_type)
+
+
+@router.get("/info", response_model=SystemInfo, summary="Public product information")
+def info(ctx: CtxDep) -> SystemInfo:
+    """Branding, version, environment and links shown by the console (no auth required)."""
+    return SystemInfo.model_validate(system.info(ctx))
+
+
+@router.get(
+    "/health",
+    response_model=SystemHealth,
+    summary="Component health",
+    responses=error_responses(401),
+)
+def health(_: Viewer, ctx: CtxDep) -> SystemHealth:
+    """Status of the database, MLflow and the worker (via its heartbeat)."""
+    return SystemHealth.model_validate(system.health(ctx))

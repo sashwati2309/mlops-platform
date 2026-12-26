@@ -1,0 +1,478 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+# Cancel superseded runs on pull requests; let every master build finish.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  FORCE_COLOR: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+
+jobs:
+  backend:
+    name: Backend (Python ${{ matrix.python-version }}, ${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # SQLite is the no-Docker dev default, Postgres what compose runs. With
+        # DRIFTWISE_TEST_POSTGRES_URL set, every test gets its own Postgres database.
+        include:
+          - python-version: "3.11"
+            database: sqlite
+          - python-version: "3.12"
+            database: sqlite
+          - python-version: "3.12"
+            database: postgres
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: driftwise
+          POSTGRES_PASSWORD: driftwise
+          POSTGRES_DB: driftwise_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U driftwise -d driftwise_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Empty for the SQLite jobs (tests/conftest.py then uses a SQLite file per test).
+      DRIFTWISE_TEST_POSTGRES_URL: ${{ matrix.database == 'postgres' && 'postgresql+psycopg://driftwise:driftwise@localhost:5432/driftwise_test' || '' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            backend/pyproject.toml
+            backend/requirements-dev.lock
+
+      # requirements-dev.lock pins the whole tree (refresh it as backend/README.md describes).
+      - name: Install
+        run: uv pip install --system --constraint requirements-dev.lock -e ".[dev,postgres]"
+
+      - name: Ruff (lint)
+        run: ruff check --output-format=github .
+
+      - name: Ruff (format)
+        run: ruff format --check .
+
+      - name: Mypy
+        run: mypy
+
+      - name: Pytest
+        # Floor from CONTRIBUTING.md; enforced here so local subset runs with --cov still work.
+        run: pytest --cov --cov-fail-under=85 --cov-report=xml --cov-report=term-missing --junitxml=junit.xml
+
+      # Not in the lock files: the extra needs an older pandas than the rest.
+      - name: Optional Evidently report
+        if: matrix.python-version == '3.12' && matrix.database == 'sqlite'
+        run: |
+          uv venv --python 3.12 /tmp/evidently
+          uv pip install --python /tmp/evidently -e ".[dev,evidently]"
+          # Fails here if Evidently cannot be imported; pytest would only skip its test.
+          /tmp/evidently/bin/python -c "import evidently"
+          /tmp/evidently/bin/python -m pytest -q -rs tests/unit/core/test_drift.py
+
+      - name: Coverage summary
+        if: always()
+        run: |
+          if [ -f .coverage ]; then
+            {
+              echo "### Backend coverage (Python ${{ matrix.python-version }}, ${{ matrix.database }})"
+              coverage report --format=markdown
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: backend-coverage-py${{ matrix.python-version }}-${{ matrix.database }}
+          path: |
+            backend/coverage.xml
+            backend/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Prettier
+        run: npm run format:check
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Unit and component tests
+        run: npm run test:coverage
+
+      - name: Build
+        run: npm run build
+
+      - name: Build (demo / mock API)
+        run: npm run build:demo
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: frontend-coverage
+          path: frontend/coverage
+          if-no-files-found: ignore
+          retention-days: 14
+
+  security:
+    name: Security audit (pip-audit, bandit, npm audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/pyproject.toml
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install the backend environment
+        working-directory: backend
+        run: uv pip install --system -e ".[dev,postgres]"
+
+      # Audits the environment installed above (everything the backend and its
+      # tooling resolve to). The tools run from their own uvx environments so
+      # their dependencies are not audited along with ours.
+      # Ignored, with reason (review each on every bump):
+      # - CVE-2026-137940: Pillow ImageMath INT32_MIN / -1 crash, no fixed
+      #   release yet. Pillow comes in only through matplotlib, which renders
+      #   training charts from our own data; Driftwise never opens images or
+      #   calls ImageMath.
+      - name: pip-audit (Python dependencies)
+        run: |
+          PIPAPI_PYTHON_LOCATION="$(command -v python)" uvx --from "pip-audit>=2.10" pip-audit \
+            --skip-editable --desc \
+            --ignore-vuln CVE-2026-137940
+
+      - name: bandit (Python static analysis)
+        run: uvx --from "bandit>=1.9" bandit -r backend/src -q
+
+      # Production dependencies only: dev tooling never ships in the image.
+      - name: npm audit (frontend dependencies)
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
+
+  e2e:
+    name: End-to-end (Playwright, mock API)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # playwright.config.ts starts the mock-mode app itself (webServer).
+      - name: Playwright
+        run: npm run test:e2e
+        env:
+          CI: "true"
+
+      - name: Static demo under a sub-path
+        run: npm run test:static
+        env:
+          CI: "true"
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  infra:
+    name: Infra lint (compose, scripts, workflows)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install tools
+        run: pip install shellcheck-py actionlint-py ruff pytest "moto[s3]" boto3 check-jsonschema
+
+      - name: Documentation links
+        run: |
+          python3 scripts/check-docs-links.py --self-test
+          python3 scripts/check-docs-links.py
+
+      - name: Compose files
+        run: |
+          docker compose config -q
+          docker compose --profile demo config -q
+          docker compose -f docker-compose.yml -f docker-compose.override.example.yml config -q
+          cp .env.example .env
+          docker compose config > /tmp/with-env.yml
+          rm .env
+          docker compose config > /tmp/without-env.yml
+          diff -u /tmp/without-env.yml /tmp/with-env.yml
+          DRIFTWISE_DOMAIN=example.com DRIFTWISE_ACME_EMAIL=ops@example.com \
+            docker compose -f docker-compose.yml -f docker/caddy/compose.caddy.yml config -q
+
+      - name: Shell scripts
+        run: |
+          for f in scripts/*.sh; do bash -n "$f"; done
+          shellcheck scripts/*.sh
+          shellcheck -s sh docker/nginx/entrypoint.d/*.envsh
+
+      - name: PowerShell scripts
+        shell: pwsh
+        run: ./scripts/check-powershell.ps1
+
+      - name: Workflows and GitHub config
+        run: |
+          actionlint -color
+          check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml
+          check-jsonschema --builtin-schema vendor.github-issue-forms .github/ISSUE_TEMPLATE/bug_report.yml .github/ISSUE_TEMPLATE/feature_request.yml
+
+      - name: Bucket init script
+        run: |
+          ruff check docker
+          ruff format --check docker
+          pytest -q docker/mlflow
+
+      - name: Web proxy (nginx) tests
+        run: pytest -q docker/nginx
+
+  docker:
+    name: Docker image (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            dockerfile: docker/backend.Dockerfile
+            build-args: ""
+          - name: frontend
+            dockerfile: docker/frontend.Dockerfile
+            build-args: BUILD_MODE=production
+          - name: frontend-demo
+            dockerfile: docker/frontend.Dockerfile
+            build-args: BUILD_MODE=demo
+          - name: mlflow
+            dockerfile: docker/mlflow.Dockerfile
+            build-args: ""
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: |
+            ${{ matrix.build-args }}
+            VERSION=ci
+            VCS_REF=${{ github.sha }}
+          push: false
+          tags: driftwise/${{ matrix.name }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+  helm:
+    name: Helm chart on kind
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [docker]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Lint and render
+        env:
+          KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
+        run: |
+          curl -fsSL -o /tmp/kubeconform.tgz \
+            https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
+          echo "$KUBECONFORM_SHA256  /tmp/kubeconform.tgz" | sha256sum -c
+          tar -xzf /tmp/kubeconform.tgz -C /tmp kubeconform
+          for values in deploy/helm/driftwise/ci/*.yaml; do
+            helm lint --strict deploy/helm/driftwise -f "$values"
+            helm template dw deploy/helm/driftwise --kube-version 1.34.0 -f "$values" |
+              /tmp/kubeconform -strict -summary -kubernetes-version 1.34.0
+          done
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/backend.Dockerfile
+          load: true
+          tags: driftwise/backend:local
+          cache-from: type=gha,scope=backend
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/frontend.Dockerfile
+          load: true
+          tags: driftwise/frontend:local
+          cache-from: type=gha,scope=frontend
+
+      - name: Build MLflow image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/mlflow.Dockerfile
+          load: true
+          tags: driftwise/mlflow:local
+          cache-from: type=gha,scope=mlflow
+
+      - name: Create a cluster
+        run: |
+          kind create cluster --wait 120s
+          kind load docker-image driftwise/backend:local driftwise/mlflow:local driftwise/frontend:local
+
+      - name: Install, test, upgrade and uninstall
+        run: scripts/test-helm.sh
+
+  compose-smoke:
+    name: Compose smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [docker]
+    env:
+      DRIFTWISE_DEMO_MODE: "true"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Load the images under the names docker-compose.yml expects, reusing the
+      # layer cache written by the docker job.
+      - name: Build backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/backend.Dockerfile
+          load: true
+          tags: driftwise/backend:local
+          cache-from: type=gha,scope=backend
+
+      - name: Build frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/frontend.Dockerfile
+          load: true
+          tags: driftwise/frontend:local
+          cache-from: type=gha,scope=frontend
+
+      - name: Build MLflow image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/mlflow.Dockerfile
+          load: true
+          tags: driftwise/mlflow:local
+          cache-from: type=gha,scope=mlflow
+
+      - name: Start the stack (with demo data)
+        run: docker compose --profile demo up -d --no-build --wait --wait-timeout 420
+
+      - name: Smoke test
+        run: ./scripts/smoke.sh --timeout 240
+
+      # The Windows script against the same stack (pwsh ships with the runner).
+      - name: Smoke test (PowerShell)
+        shell: pwsh
+        run: ./scripts/smoke.ps1 -TimeoutSeconds 60
+
+      - name: Diagnostics
+        if: failure()
+        run: |
+          docker compose --profile demo ps -a
+          docker compose --profile demo logs --no-color --timestamps > compose-logs.txt
+          tail -n 200 compose-logs.txt
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: compose-logs
+          path: compose-logs.txt
+          retention-days: 14
+
+      - name: Tear down
+        if: always()
+        run: docker compose --profile demo down -v --remove-orphans

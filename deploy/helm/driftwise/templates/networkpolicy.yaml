@@ -1,0 +1,43 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . }}
+{{- $rules := dict
+  "mlflow" (dict "port" 5000 "from" (list "api" "worker" "worker-extra" "seed"))
+  "api" (dict "port" 8000 "from" (list "web" "seed")) }}
+{{- if .Values.postgresql.enabled }}
+{{- $_ := set $rules "postgres" (dict "port" 5432 "from" (list "api" "worker" "worker-extra" "mlflow" "seed")) }}
+{{- end }}
+{{- if .Values.objectStore.enabled }}
+{{- $_ := set $rules "objectstore" (dict "port" 9000 "from" (list "api" "worker" "worker-extra" "mlflow" "seed")) }}
+{{- end }}
+{{- range $component, $rule := $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "driftwise.fullname" $root }}-{{ $component }}
+  labels:
+    {{- include "driftwise.labels" $root | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "driftwise.selector" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $component }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "driftwise.selector" $root | nindent 14 }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: {{ toJson $rule.from }}
+        {{- if eq $component "api" }}
+        {{- with $root.Values.networkPolicy.metricsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      ports:
+        - { port: {{ $rule.port }}, protocol: TCP }
+{{- end }}
+{{- end }}

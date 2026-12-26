@@ -1,0 +1,100 @@
+{{- $name := printf "%s-web" (include "driftwise.fullname" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  replicas: {{ .Values.web.replicas }}
+  selector:
+    matchLabels:
+      {{- include "driftwise.selector" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        {{- include "driftwise.labels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+      {{- with .Values.web.podAnnotations }}
+      annotations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "driftwise.podSecurity" 101 | nindent 8 }}
+      {{- with .Values.web.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.web.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # The image renders its nginx configuration into this directory at start-up. Mounting an
+        # empty volume there keeps the root file system read-only; copy the image's files first.
+        - name: copy-config
+          image: {{ include "driftwise.image" (list . "frontend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [sh, -c, "cp -R /etc/nginx/conf.d/. /conf/"]
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          securityContext:
+            {{- include "driftwise.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: conf, mountPath: /conf }
+      containers:
+        - name: web
+          image: {{ include "driftwise.image" (list . "frontend") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            # nginx's resolver ignores search domains, so this is the full name.
+            - name: DRIFTWISE_API_UPSTREAM
+              value: "{{ include "driftwise.fullname" . }}-api.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:8000"
+            - name: DRIFTWISE_MAX_UPLOAD_MB
+              value: {{ .Values.web.maxUploadMb | quote }}
+            - name: DRIFTWISE_TRUSTED_PROXIES
+              value: {{ .Values.web.trustedProxies | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet: { path: /web-healthz, port: http }
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: { path: /web-healthz, port: http }
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+          securityContext:
+            {{- include "driftwise.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: conf
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+  {{- with .Values.web.service.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.web.service.type }}
+  selector:
+    {{- include "driftwise.selector" . | nindent 4 }}
+    app.kubernetes.io/component: web
+  ports:
+    - { name: http, port: {{ .Values.web.service.port }}, targetPort: http }

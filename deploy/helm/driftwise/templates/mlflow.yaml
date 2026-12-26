@@ -1,0 +1,124 @@
+{{- $name := printf "%s-mlflow" (include "driftwise.fullname" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mlflow
+spec:
+  replicas: 1
+  # MLflow migrates its database on start; two versions must not do that at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "driftwise.selector" . | nindent 6 }}
+      app.kubernetes.io/component: mlflow
+  template:
+    metadata:
+      labels:
+        {{- include "driftwise.labels" . | nindent 8 }}
+        app.kubernetes.io/component: mlflow
+      annotations:
+        {{- include "driftwise.secretChecksum" . | nindent 8 }}
+        {{- with .Values.mlflow.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "driftwise.podSecurity" 10002 | nindent 8 }}
+      {{- with .Values.mlflow.nodeSelector }}
+      nodeSelector: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.mlflow.tolerations }}
+      tolerations: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.artifacts.createBucket }}
+      initContainers:
+        - name: create-bucket
+          image: {{ include "driftwise.image" (list . "mlflow") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [python, /opt/driftwise/create_bucket.py]
+          env:
+            {{- include "driftwise.s3Env" . | trim | nindent 12 }}
+            - name: MLFLOW_ARTIFACT_BUCKET
+              value: {{ .Values.artifacts.bucket | quote }}
+          resources:
+            {{- toYaml .Values.mlflow.resources | nindent 12 }}
+          securityContext:
+            {{- include "driftwise.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      {{- end }}
+      containers:
+        - name: mlflow
+          image: {{ include "driftwise.image" (list . "mlflow") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - mlflow
+            - server
+            - --backend-store-uri
+            - $(DATABASE_URL)
+            - --artifacts-destination
+            - s3://{{ .Values.artifacts.bucket }}
+            - --serve-artifacts
+            - --host
+            - 0.0.0.0
+            - --port
+            - "5000"
+            - --workers
+            - {{ .Values.mlflow.workers | quote }}
+          env:
+            {{- include "driftwise.secretEnv" (list . "DATABASE_URL" "mlflow-database-url") | nindent 12 }}
+            {{- include "driftwise.s3Env" . | trim | nindent 12 }}
+            - name: HOME
+              value: /tmp
+            # MLflow refuses unknown Host headers (DNS rebinding protection).
+            - name: MLFLOW_SERVER_ALLOWED_HOSTS
+              value: "{{ $name }},{{ $name }}:*,localhost,localhost:*,127.0.0.1,127.0.0.1:*"
+            # Not used by Driftwise; saves about 1.7 GB of memory.
+            - name: MLFLOW_SERVER_ENABLE_JOB_EXECUTION
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 5000
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.mlflow.resources | nindent 12 }}
+          securityContext:
+            {{- include "driftwise.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mlflow
+spec:
+  selector:
+    {{- include "driftwise.selector" . | nindent 4 }}
+    app.kubernetes.io/component: mlflow
+  ports:
+    - { name: http, port: 5000, targetPort: http }

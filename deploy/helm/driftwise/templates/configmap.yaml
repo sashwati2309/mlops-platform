@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "driftwise.fullname" . }}
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+data:
+  {{- $mlflow := printf "http://%s-mlflow:5000" (include "driftwise.fullname" .) }}
+  {{- $defaults := dict
+    "DRIFTWISE_ENVIRONMENT" "production"
+    "DRIFTWISE_ADMIN_EMAIL" .Values.admin.email
+    "DRIFTWISE_MLFLOW_TRACKING_URI" $mlflow
+    "DRIFTWISE_MLFLOW_REGISTRY_URI" $mlflow
+    "DRIFTWISE_MLFLOW_UI_URL" ""
+    "DRIFTWISE_OBJECT_STORE_CONSOLE_URL" ""
+    "DRIFTWISE_PUBLIC_URL" (include "driftwise.publicUrl" .)
+    "DRIFTWISE_CORS_ORIGINS" (default "http://localhost:3000" (include "driftwise.publicUrl" .))
+    "DRIFTWISE_DATA_DIR" "/data/datasets"
+    "DRIFTWISE_RUN_WORKER_IN_PROCESS" "false"
+    "DRIFTWISE_MAX_UPLOAD_MB" .Values.web.maxUploadMb
+    "DRIFTWISE_LOG_JSON" "true"
+    "MLFLOW_HTTP_REQUEST_TIMEOUT" "60" }}
+  {{- range $key, $value := merge (deepCopy .Values.config) $defaults }}
+  {{ $key }}: {{ $value | toString | quote }}
+  {{- end }}
