@@ -42,7 +42,7 @@ targets, what CI does, and the conventions for writing new tests.
 | **Integration — backend** | pytest + FastAPI `TestClient` + real SQLite/Postgres + a real MLflow store | Every endpoint, RBAC matrix, route guards over every OpenAPI operation, session-only routes and password changes, concurrent promotions, serving hot reload, MLflow outage behaviour, model-loading trust boundary, uploads and hostile input (references that cannot train, extreme values, duplicate headers), SQL aggregates that sum to the KPIs, real client IPs behind a proxy, `/healthz` answering during a large upload, monitoring, worker claim race / cancel / log streaming / scheduler, CLI commands, the demo seed, the **closed loop end to end**, OpenAPI snapshot | minutes |
 | **Unit & component — frontend** | Vitest + Testing Library + jsdom | Formatting and utilities, API client (errors, 401 handling), providers (session expiry, theme), UI primitives, shell | seconds |
 | **Page — frontend** | Vitest + MSW | Each page rendered against the same mock API the demo uses: login flows and lockout countdown, change and reset passwords, create model (also from an upload), promote/rollback, gate decisions with guardrails, policy save, playground predict + feedback, uploads and dataset delete, settings, role gating; **axe** accessibility audit of every main page; WCAG contrast of the design tokens | ~40 s |
-| **End-to-end** | Playwright + axe-core | Real browser against the console (mock API by default, or a running stack): 11 specs — auth (lockout, revoked sessions), navigation and ⌘K, models (train → promote → rollback, guardrail rejection), monitoring and drift reports, playground predict + feedback, jobs, datasets (model from an upload, delete), settings (change and reset passwords), role gating, axe checks of 17 pages in both themes, and a console-clean sweep that fails on any browser console error or warning on 31 routes; desktop and Pixel 7 viewports | a few minutes |
+| **End-to-end** | Playwright + axe-core | Real browser against the console (mock API by default, or a running stack): 11 specs — auth (lockout, revoked sessions), navigation and ⌘K, models (train → promote → rollback, guardrail rejection), monitoring and drift reports, playground predict + feedback, jobs, datasets (model from an upload, delete), settings (change and reset passwords), role gating, axe checks of 18 pages in both themes, and a console-clean sweep that fails on any browser console error or warning on 31 routes; desktop and Pixel 7 viewports | a few minutes |
 | **Static demo** | Playwright (`npm run test:static`) | The demo build under a sub-path, served like GitHub Pages: sign-in, navigation, deep links, reloads, icons | seconds |
 | **Stack smoke** | `scripts/smoke.sh` / `.ps1` | Built images in Docker Compose with demo data: health, readiness (through `/api/v1/system/health`), login, models, a real prediction | minutes |
 | **Helm chart** | `scripts/test-helm.sh` on kind | Install under the `restricted` pod standard, sign-in, a real training and prediction, network isolation, upgrade, uninstall ([guide](kubernetes.md#test-the-chart)) | minutes |
@@ -54,10 +54,10 @@ Measured on **2026-12-26** on the integrated product (`release/10-helm`) in a 4-
 
 | Suite | Result | Coverage | Threshold |
 |---|---|---|---|
-| Backend (`pytest --cov`) | **702 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
-| Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | **703 passed**, 1 skipped (optional Evidently extra) | — | — |
-| Frontend (`npm run test:coverage`) | **250 passed** in 26 files | lines **91 %** | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
-| E2E (`npm run test:e2e`) | **123 passed**, 0 failed (11 specs: axe on 17 pages × 2 themes, a console-clean sweep over 31 routes) in the Playwright Docker image; opt-in screenshot, demo-tour and real-stack specs are skipped by default | — | green in CI, traces on failure |
+| Backend (`pytest --cov`) | **774 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
+| Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | **775 passed**, 1 skipped (optional Evidently extra) | — | — |
+| Frontend (`npm run test:coverage`) | **255 passed** in 27 files | lines **91 %** | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
+| E2E (`npm run test:e2e`) | **126 passed**, 0 failed (11 specs: axe on 18 pages × 2 themes, a console-clean sweep over 31 routes) in the Playwright Docker image; opt-in screenshot, demo-tour and real-stack specs are skipped by default | — | green in CI, traces on failure |
 | Static demo (`npm run test:static`) | **4 passed** in the Playwright Docker image | — | green in CI |
 
 The backend suite takes about 3 minutes with branch coverage and four processes, the frontend suite
@@ -204,7 +204,7 @@ recorded by `npm run demo:record` (`e2e/demo-tour.spec.ts` plus an ffmpeg conver
 
 | Check | Command | What it does |
 |---|---|---|
-| Infra lint | `make test-infra` | `docker compose config` for the default, demo and dev-override files; `bash -n` + shellcheck on `scripts/*.sh`; PowerShell parse check of every `.ps1`; tests of the bucket-init helper |
+| Infra lint | `make test-infra` | `docker compose config` for the default, demo and dev-override files; `bash -n` + shellcheck on `scripts/*.sh`; PowerShell parse check of every `.ps1`; tests of the bucket-init helper and of the web container's nginx configuration (routing, client addresses, body limits, headers) against the real nginx image |
 | Stack smoke | `make demo && make smoke` (Windows: `.\scripts\dev.ps1 demo; .\scripts\smoke.ps1`) | Waits for `/healthz`, checks `/api/v1/system/info`, signs in, waits until the database and MLflow report `up` in `/api/v1/system/health`, lists models and makes a schema-driven prediction — public routes only, so it also works against a remote deployment |
 | Smoke against no-Docker mode | `scripts/smoke.sh --base-url http://localhost:8000` | Same checks against `driftwise dev` |
 | Smoke against a server | `scripts/smoke.sh --base-url https://driftwise.example.com` | Post-deploy verification |
@@ -275,8 +275,8 @@ The owner's rule for this repository: **dry-run and test everything before every
 
    ```text
    Tests:
-   - pytest --cov → 702 passed, 2 skipped; coverage 97 %
-   - npm run test:coverage → 250 passed; lines 91 %
+   - pytest --cov → 774 passed, 2 skipped; coverage 97 %
+   - npm run test:coverage → 255 passed; lines 91 %
    - scripts/smoke.sh --base-url http://localhost:8000 → all checks passed
    ```
 

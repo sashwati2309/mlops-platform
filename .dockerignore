@@ -63,3 +63,5 @@ data
 docs
 *.md
 !backend/README.md
+
+backups/

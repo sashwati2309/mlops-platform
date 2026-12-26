@@ -21,15 +21,17 @@
 | 1 | `polish/01-foundation` | Research, roadmap, spec, handoff log, ADRs, repo hygiene baseline | `master` | Open as draft PR #1 |
 | 2 | `polish/02-backend` | ML core, control-plane API, worker, CLI, closed loop, backend tests; legacy `src/` removed | #1 | Open as draft PR #2 |
 | 3 | `polish/03-frontend` | Web console, mock mode, frontend tests | #2 | Open as draft PR #3 |
-| 4 | `duet/04-platform` | Docker, compose (RustFS object store), one-command setup, CI/CD, repo hygiene, real full-stack run (wave-1 `polish/04-platform` + wave-2 platform) | #3 | Integrated; PR to be opened after the final re-verification (W4-20) |
-| 5 | `duet/05-docs-demo` | Hardening, E2E tests, screenshots and demo tour, README, guides, use cases, plus the wave-3 follow-up fixes, the independent review and the wave-4 review fixes | 4 | Integrated (waves 3 and 4 included); PR to be opened after the final re-verification (W4-20) |
-| 6 | `duet/06-commercial` | Licensing options, pitch, pricing (files only) | 5 | Not started (Phase 7) |
+| 4 | `duet/04-platform` | Docker, compose (RustFS object store), one-command setup, CI/CD, repo hygiene, real full-stack run (wave-1 `polish/04-platform` + wave-2 platform) | #3 | Open as draft PR #4 |
+| 5 | `duet/05-docs-demo` | Hardening, E2E tests, screenshots and demo tour, README, guides, use cases, plus the wave-3 follow-up fixes, the independent review and the wave-4 review fixes | 4 | Open as draft PR #5 |
+| 7–11 | `release/05-docs-demo` … `release/10-helm` | Reliability fixes and Wave 6, one topic each | 4 → 11 | Open as draft PRs #7–#11 |
+| — | `release/v1.0-candidate` | **Everything above in one branch**, plus W6-05 and the final review | `master` | The branch to test and merge |
 
 `polish/04-platform` (pushed, no PR) is the wave-1 state of PR 4 and is superseded by
 `duet/04-platform`. The raw `wip/*` workstream branches are fully integrated and are not merged
 on their own.
 
-Merge in order 1 → 6. Each PR is reviewable on its own and keeps the build green.
+The candidate branch contains all the others: test and merge that one. The stacked PRs remain for
+reading the work topic by topic.
 
 ---
 
@@ -207,7 +209,7 @@ R-01..R-39) fixed on top of wave 3, with the coordinator-approved API additions 
 | W4-19 | Accuracy pass over README, guides, SECURITY.md, CONTRIBUTING.md and the showcase kit (numbers, `make dev-demo`, internal-only probes, passwords, guardrails, no "open source" claim) | R-01 (docs), R-07 (docs), R-16 (docs), R-25, R-26 (docs) | `w4-docs` | ✅ PR 5 `duet/05-docs-demo` |
 | W4-20 | Re-verify the integrated branch (backend, frontend, e2e, `make demo` + smoke, link check), push to a new branch, open draft PRs 4 and 5 | — | coordinator | ✅ PRs #4 and #5; SQLite CI fix and reliability fixes follow on `release/05-docs-demo` |
 
-## Wave 6 — After the v1.0 stack (stacked branches on PR #7) — 🟦 in progress
+## Wave 6 — After the v1.0 stack (stacked branches on PR #7) — ✅ done
 
 | ID | Task | Branch | Status |
 |---|---|---|---|
@@ -215,11 +217,21 @@ R-01..R-39) fixed on top of wave 3, with the coordinator-approved API additions 
 | W6-02 | Alert channels: Slack-compatible and signed generic webhooks with retries | `release/08-alerts` | ✅ |
 | W6-03 | Static demo that runs on any file host, also under a sub-path | `release/09-static-demo` | ✅ |
 | W6-04 | Helm chart for Kubernetes, installed on a kind cluster in CI | `release/10-helm` | ✅ |
+| W6-05 | Archive and restore models (R-24); final review: crash alerts, nginx tests; one branch with everything | `release/v1.0-candidate` | ✅ |
 
-## Phase 7 — Commercial readiness (last, `duet/06-commercial`, PR 6) — ⬜ not started
+## Phase 7 — Commercial readiness (last) — ✅ drafted, not in this repository
 
-| ID | Task | Acceptance criteria | Status |
-|---|---|---|---|
+| ID | Task | Status |
+|---|---|---|
+| P7-01 | Licensing options memo: MIT, Apache-2.0, BSL and dual licensing, and what each means for a sale | ✅ drafted; the choice is the owner's |
+| P7-02 | Product one-pager and pitch | ✅ drafted |
+| P7-03 | Pricing and packaging ideas | ✅ drafted |
+| P7-04 | Due-diligence checklist with a third-party licence inventory | ✅ drafted |
+| P7-05 | Name and trademark check reminder, rename guide | ✅ drafted |
+
+This repository is public, so these notes stay out of it until the owner decides otherwise.
+
+---|---|---|---|
 | P7-01 | Licensing options memo (`docs/commercial/licensing.md`): MIT vs Apache-2.0 vs BSL vs dual licensing, trade-offs for a future sale | Decision left to the owner | ⬜ PR 6 `duet/06-commercial` |
 | P7-02 | Product one-pager & pitch (`docs/commercial/pitch.md`) | | ⬜ PR 6 `duet/06-commercial` |
 | P7-03 | Pricing & packaging ideas (`docs/commercial/pricing.md`): open core, self-hosted license, support tiers | | ⬜ PR 6 `duet/06-commercial` |

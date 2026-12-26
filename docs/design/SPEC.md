@@ -442,7 +442,7 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 ### 7.4 Models & versions
 | Method | Path | Role | Response |
 |---|---|---|---|
-| GET | `/models` | viewer | `ModelSummary[]` |
+| GET | `/models?archived=false` | viewer | `ModelSummary[]` (models in use, or the archived ones) |
 | POST | `/models` | editor | `{name, display_name, description?, dataset, train_now?: true, algorithm?}` → `ModelDetail` (+ queued job id in `initial_job_id`) |
 | GET | `/models/{name}` | viewer | `ModelDetail` |
 | PATCH | `/models/{name}` | editor | `{display_name?, description?}` → `ModelDetail` |
@@ -450,13 +450,15 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | GET | `/models/{name}/versions/{v}` | viewer | `ModelVersionDetail` |
 | POST | `/models/{name}/versions/{v}/promote` | editor | `{reason?}` → `ModelVersion` |
 | POST | `/models/{name}/rollback` | editor | `{version?, reason?}` (default: version holding alias `previous`) → `ModelVersion` |
+| POST | `/models/{name}/archive` | editor | → `ModelDetail`; `409 model_busy` with unfinished jobs |
+| POST | `/models/{name}/restore` | editor | → `ModelDetail` |
 | GET | `/models/{name}/compare?versions=3,4` | viewer | `{versions: ModelVersionDetail[]}` |
 
 ```text
 ModelSummary = {name, display_name, description, task, dataset, n_features, class_names,
   champion: VersionRef|null, challenger: VersionRef|null, latest_version, n_versions,
   drift_status: "healthy"|"warning"|"drifting"|"unknown", last_drift_check_at, drift_share,
-  predictions_24h, live_accuracy, created_at, updated_at}
+  predictions_24h, live_accuracy, archived_at, created_at, updated_at}
 VersionRef = {version, metrics, promoted_at, algorithm}
 ModelDetail = ModelSummary & {schema: {features:[{name,dtype,description,unit}], target, class_names}, policy: Policy}
 ModelVersion = {version, run_id, aliases, status, metrics, params, tags, algorithm, created_at,
@@ -530,6 +532,7 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 `Event = {id, type, severity, model_name, title, message, payload, actor, created_at}`
 
 Event types: `model.created`, `model.trained`, `model.promoted`, `model.rejected`, `model.rolled_back`,
+`model.archived`, `model.restored`,
 `drift.detected`, `drift.cleared`, `retrain.triggered`, `job.failed`, `dataset.uploaded`,
 `dataset.deleted`, `reference.changed`, `policy.updated`, `api_key.created`, `api_key.revoked`,
 `user.created`, `user.password_changed` (the last four lifecycle types added in wave 4, see §11).

@@ -303,6 +303,7 @@ erDiagram
     string dataset "builtin name or dataset:id"
     json schema "features, target, class_names"
     int reference_dataset_id FK
+    datetime archived_at "null while in use"
   }
   datasets {
     int id PK

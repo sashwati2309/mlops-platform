@@ -431,3 +431,33 @@ checked as rendered files, not installed.
 `CHANGELOG.md`, README, test numbers.
 **Next / caveats:** no images are published, so users build and push their own. Isolation needs a
 network plugin that enforces NetworkPolicy.
+
+### W6-05 — Release candidate: one branch with everything, model archive, final review  (2026-12-26, branch `release/v1.0-candidate`)
+**What:** `release/v1.0-candidate` contains every earlier branch (PRs #1–#11) and closes what the final
+review found open:
+- **Archive and restore models** (R-24): column `ml_models.archived_at` (migration
+  `0006_model_archive`), `POST /models/{name}/archive` and `/restore`, `GET /models?archived=true`,
+  events `model.archived` and `model.restored`; in the console a menu entry with a confirmation, a
+  banner and an *Archived* list. `services/models.py:get_active_model` is the guard for new work.
+- **Crash alerts:** jobs lost with their worker now write `job.failed` (`jobs.emit_failed`). An
+  unexpected error while sending an alert uses up its attempts.
+- **Evidently extra** caps pandas below 3.1, and CI installs and tests it.
+- **nginx tests** (`docker/nginx/test_nginx.py`): routing, client addresses, body limits, headers.
+- Tests that settings reach the code that uses them and that suite markers are right.
+- The logo is visible on phones; roomier rows on the alerts page; `backups/` is ignored by git.
+**Why:** the owner tests one branch, which then merges into `master`.
+**Decisions:** archiving instead of deleting, because the history is the audit trail. A model with
+unfinished jobs cannot be archived, so no job promotes a version afterwards. The commercial notes of
+Phase 7 stay out of this public repository until the owner decides.
+**Tests / dry run:** backend 774 passed, 2 skipped on SQLite (96.62 % coverage), 775 passed, 1 skipped
+on Postgres 16; the skipped Evidently test passes in its own environment. Frontend 255 passed; lint,
+types and both builds OK. Playwright 126 passed; static demo 4 passed. nginx 29 passed. `make demo`
+healthy, `make smoke` 6 of 6. Opt-in suites, all run: real stack 2 passed, screenshots 65 passed, demo
+tour passed. Live on the stack: archive and restore, a killed worker reported after two minutes, the
+documented backup and restore (same row counts after). Migration `0006` up and down with existing
+data on SQLite and Postgres. `scripts/test-helm.sh` on kind passed without network isolation, which CI
+checks.
+**Docs updated:** user guide, API guide, SPEC, architecture, ML core, testing guide, roadmap, review
+resolution, showcase numbers, `CHANGELOG.md`, OpenAPI, screenshots.
+**Next / caveats:** open owner decisions: licence (R-01), authorship and AI presentation (R-02), final
+name, commercial notes. After the merge the stacked PRs can be closed.

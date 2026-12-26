@@ -117,6 +117,7 @@ const SHOTS: Shot[] = [
   },
   { name: "activity", path: "/activity" },
   { name: "settings-api-keys", path: "/settings/api-keys" },
+  { name: "settings-alerts", path: "/settings/alerts" },
   { name: "settings-system", path: "/settings/system" },
   {
     name: "command-palette",
@@ -152,7 +153,6 @@ const SHOTS: Shot[] = [
   { name: "settings-profile", path: "/settings/profile", reviewOnly: true },
   { name: "settings-appearance", path: "/settings/appearance", reviewOnly: true },
   { name: "settings-users", path: "/settings/users", reviewOnly: true },
-  { name: "settings-alerts", path: "/settings/alerts", reviewOnly: true },
   { name: "not-found", path: "/this-page-does-not-exist", reviewOnly: true },
 ];
 

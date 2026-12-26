@@ -170,9 +170,8 @@ from [`w4-backend`](w4-backend.md), [`w4-web`](w4-web.md) and `w4-docs`
 ([`w4-docs.md`](w4-docs.md)); the commit column names the commit subject with its hash on the
 integrated branch.
 
-**Summary:** 39 findings — **36 fixed**, **2 partly fixed** (R-01: the misleading "open source"
-claim is gone, but choosing a licence is the owner's decision; R-24: datasets can be deleted, models
-cannot be archived yet), **1 open as an owner decision** (R-02).
+**Summary:** 39 findings — **37 fixed** (R-24 since 2026-12-26), **1 partly fixed** (R-01: the misleading
+"open source" claim is gone, but choosing a licence is the owner's decision), **1 open as an owner decision** (R-02).
 
 | ID | Sev | Status | How it was resolved | Commit(s) |
 |---|---|---|---|---|
@@ -199,7 +198,7 @@ cannot be archived yet), **1 open as an owner decision** (R-02).
 | R-21 | minor | Fixed | Duplicate headers (also differing only by spaces) are detected before pandas renames them: `422 duplicate_columns`. | `05b53b0` (as above) |
 | R-22 | minor | Fixed | The model header links the current reference dataset (origin dataset on hover). | `bed82a4` (as above) |
 | R-23 | minor | Fixed | Reference switches emit `reference.changed` (`{dataset_id, previous_dataset_id}`; setting the same reference again is a no-op); SPEC §7.10 lists the new event types. | `25b860b` feat(api): delete datasets, reference.changed event, upload limit info |
-| R-24 | minor | **Partly fixed** | Admin `DELETE /api/v1/datasets/{id}` (file removed inside `DATA_DIR` only, `409 dataset_in_use` for a current reference, event `dataset.deleted`) and a *Delete* button in the console. **Models still cannot be archived or deleted** — open for a later release. | `25b860b` (as above); `bed82a4` (as above) |
+| R-24 | minor | **Fixed** | Admin `DELETE /api/v1/datasets/{id}` (file removed inside `DATA_DIR` only, `409 dataset_in_use` for a current reference, event `dataset.deleted`) and a *Delete* button in the console. Models can be archived and restored (migration `0006`, `POST /models/{name}/archive` and `/restore`, console). | `25b860b` (as above); `bed82a4` (as above); `release/v1.0-candidate` (models) |
 | R-25 | minor | Fixed | Every doc now quotes one recorded run of the integrated branch: backend 629 passed / 2 skipped / 97 %, frontend 241 tests in 25 files / 91 % lines, Playwright 118 (README, testing guide, CHANGELOG, showcase kit). A CI-generated badge was not added. | w4-docs accuracy pass |
 | R-26 | minor | Fixed | The README, user guide and `docs/assets/README.md` say the screenshots and tour come from the console's built-in demo data (a three-model mock story; `make demo` seeds two models); mock events now follow the backend's semantics (no info-level `drift.detected`, one `model.trained` per version). Regenerating the screenshots from the real stack was not done. | `c8e8c99` (as above); `fe28fad` docs(assets): regenerate screenshots and the demo tour; w4-docs accuracy pass |
 | R-27 | polish | Fixed | Error states on detail pages offer a "Back to …" link derived from the path. | `1e7b372` fix(web): give error states a way back and keep the console clean |

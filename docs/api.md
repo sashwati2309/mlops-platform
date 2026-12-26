@@ -128,7 +128,7 @@ change is still accepted.
 | 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
 | 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
 | 404 | `not_found` |
-| 409 | `no_champion`, `model_exists`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
+| 409 | `no_champion`, `model_exists`, `model_archived`, `model_busy`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
 | 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
 | 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
@@ -223,7 +223,7 @@ histograms.
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/models` | viewer | All models with champion, challenger, drift status, traffic, live accuracy |
+| GET | `/models` | viewer | Models in use with champion, challenger, drift status, traffic, live accuracy; `?archived=true` lists the archived ones |
 | POST | `/models` | editor | Create a model (and queue its first training) |
 | GET | `/models/{name}` | viewer | Summary + input schema + policy |
 | PATCH | `/models/{name}` | editor | Change display name / description |
@@ -231,6 +231,8 @@ histograms.
 | GET | `/models/{name}/versions/{v}` | viewer | Version + confusion matrix + feature importance |
 | POST | `/models/{name}/versions/{v}/promote` | editor | Make a version the champion |
 | POST | `/models/{name}/rollback` | editor | Return to the `previous` champion (or a given version) |
+| POST | `/models/{name}/archive` | editor | Put the model away; predictions, jobs and promotions then answer `409 model_archived` |
+| POST | `/models/{name}/restore` | editor | Bring an archived model back |
 | GET | `/models/{name}/compare?versions=2,3` | viewer | Side-by-side version details |
 | POST | `/models/{name}/reference` | editor | Switch the reference dataset (see §8) |
 
@@ -793,9 +795,11 @@ window as `traffic[]`, so the traffic buckets add up to `predictions_24h` (see t
 
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
-`model.rejected`, `model.rolled_back`, `drift.detected`, `drift.cleared`, `retrain.triggered`,
+`model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `drift.detected`,
+`drift.cleared`, `retrain.triggered`,
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
-`api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`.
+`api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
+`alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"

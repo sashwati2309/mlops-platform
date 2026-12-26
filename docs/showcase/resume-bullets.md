@@ -31,7 +31,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 2. **Implemented a native drift engine** (per-feature Kolmogorov–Smirnov, Population Stability
    Index and Jensen–Shannon distance, plus prediction drift) with stored history, scheduled checks
    and an explicit decision rule that guards against KS over-sensitivity on large samples.
-3. **Built a FastAPI control plane** with 42 REST paths, JWT sessions, hashed API keys, role-based
+3. **Built a FastAPI control plane** with 47 REST paths, JWT sessions, hashed API keys, role-based
    access control (tested as a matrix over every endpoint), a uniform error envelope, OpenAPI
    docs, health probes and Prometheus metrics.
 4. **Replaced deprecated MLflow stages with aliases** (`champion` / `challenger` / `previous`),
@@ -44,8 +44,8 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 6. **Delivered a product-grade React 19 + TypeScript console** (~20 screens, light/dark design
    system, command palette, mobile layout) with automated axe accessibility audits and a mock
    mode that runs the full UI without a backend.
-7. **Reached 97 % backend coverage across 702 pytest tests and 91 % frontend line coverage
-   across 250 Vitest tests**, plus 123 Playwright end-to-end tests with accessibility and
+7. **Reached 97 % backend coverage across 774 pytest tests and 91 % frontend line coverage
+   across 255 Vitest tests**, plus 126 Playwright end-to-end tests with accessibility and
    console-error checks, a CI security audit and a CI smoke test of the full Docker stack.
 8. **Packaged the platform for one-command setup on Windows, macOS and Linux** — non-root
    multi-stage Docker images, a health-gated Compose stack (Postgres, S3 storage, MLflow, API,
@@ -60,7 +60,7 @@ TypeScript, PostgreSQL, Docker · [github.com/sashwati2309/mlops-platform](https
 
 * Self-healing MLOps platform: drift detection → retraining on production data → gated promotion → hot reload.
 * FastAPI + MLflow 3 control plane; React/TypeScript console; Postgres; Docker; GitHub Actions CI.
-* 702 backend tests (97 % coverage), 250 frontend tests (91 % lines), 123 Playwright e2e tests.
+* 774 backend tests (97 % coverage), 255 frontend tests (91 % lines), 126 Playwright e2e tests.
 * Native drift engine (KS, PSI, JS); fair promotion gate; DB-backed job queue with atomic claims.
 
 ## Matching the job description

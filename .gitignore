@@ -42,3 +42,6 @@ Thumbs.db
 
 # Local compose overrides (see docker-compose.override.example.yml)
 docker-compose.override.yml
+
+# Database dumps written by the backup script in docs/deployment.md
+/backups/

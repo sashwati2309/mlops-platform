@@ -17,8 +17,8 @@ code; file references point to where to look if asked to go deeper.
    FastAPI API, a background worker and a CLI; MLflow 3 as the registry using aliases; Postgres
    (SQLite in dev mode); a React + TypeScript console; Docker Compose for one-command setup.
 4. **How I know it works.** An integration test runs the whole loop and checks that the retrained
-   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 702
-   backend tests at 97 % coverage, 250 frontend tests, 123 Playwright end-to-end tests, a CI job
+   champion is right ≈ 96 % of the time on drifted traffic versus ≈ 56 % for the old one; 774
+   backend tests at 97 % coverage, 255 frontend tests, 126 Playwright end-to-end tests, a CI job
    that boots the real stack and smoke-tests it, and an independent review whose findings were
    fixed and tracked.
 5. **Demo.** `make demo`, open the overview, show the drifting model, the drift report, a retrain
@@ -119,11 +119,11 @@ before the UI instead of added afterwards.
 
 ## Numbers to remember
 
-* 702 backend tests · 97 % coverage · 250 frontend tests · 91 % line coverage · 123 Playwright tests
+* 774 backend tests · 97 % coverage · 255 frontend tests · 91 % line coverage · 126 Playwright tests
 * Security review: 13 findings fixed (1 high — model loading no longer trusts MLflow artifacts)
-* Independent review: 39 findings — 36 fixed, 2 partly (the licence is the owner's choice;
-  models cannot be archived yet), 1 owner decision
+* Independent review: 39 findings — 37 fixed, 1 partly (the licence is the owner's choice),
+  1 owner decision
 * Retrained champion ≈ 96 % vs old champion ≈ 56 % on drifted traffic (integration test)
-* 42 REST paths · 3 roles · 6 ADRs · ~20 console screens
+* 47 REST paths · 3 roles · 6 ADRs · ~20 console screens
 * Demo seed: 2 models, 6 versions, ~10,000 predictions in ~20 s
 * Single-row inference ≈ 6–12 ms depending on the model

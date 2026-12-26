@@ -214,7 +214,8 @@ The landing page answers "is everything healthy?" at a glance.
 
 The models page lists every model as cards or a table (your choice is remembered). Search by
 name or description and filter by drift status. Each entry shows the champion and challenger
-versions, the drift status, 24-hour predictions and live accuracy.
+versions, the drift status, 24-hour predictions and live accuracy. Switch **In use** to
+**Archived** to see models that were [put away](#archiving-a-model).
 
 Drift status comes from the latest drift report: **drifting** when the last check found dataset
 drift, **warning** when some features drifted or any feature's PSI is above 0.1 without
@@ -257,7 +258,7 @@ server answers `422 invalid_reference` with every problem listed. The API equiva
 The header shows the model's status badges, its current **reference** dataset (a link; the
 dataset it was created from shows on hover), how often its drift checks run (or that scheduled
 checks are paused), and its actions: **Try it** (opens the playground),
-**Run drift check**, **Train**, and promote / rollback / compare. When a challenger is waiting
+**Run drift check**, **Train**, and promote / rollback / compare / archive. When a challenger is waiting
 for review, a banner offers to compare and promote it. The tabs:
 
 | Tab | What it shows |
@@ -267,6 +268,24 @@ for review, a banner offers to compare and promote it. The tabs:
 | **Monitoring** | Drift share over time, a **feature × time PSI heatmap**, the latest check and the list of reports. |
 | **Predictions** | The prediction log (server-paginated) with a labelled/unlabelled filter, inline labelling and a correct/incorrect marker. |
 | **Policy** | The model's [automation policy](#automation-policies). |
+
+### Archiving a model
+
+A model you no longer need can be put away: **⋯ → Archive model** on its page (editor), or
+`POST /api/v1/models/{name}/archive`. An archived model
+
+- leaves the models list, the overview, the monitoring page and the model pickers;
+- stops answering: predictions, jobs, promotions and rollbacks return `409 model_archived`, so
+  applications that still call it get an error;
+- gets no more scheduled drift checks or retraining;
+- keeps its versions, predictions, reports and policy. Nothing is deleted, its page stays readable,
+  and its name stays taken.
+
+**Restore model** on the same page (or `POST /api/v1/models/{name}/restore`) puts it back in use with
+the same champion. A model with queued or running jobs cannot be archived (`409 model_busy`): wait
+for them or cancel them first. Both actions appear in the activity log.
+
+Archiving a model is not the same as the version status `archived`, which marks a former champion.
 
 ## Training a version
 
@@ -648,6 +667,11 @@ available from `GET /api/v1/events`, and [alert channels](#alerts) push events t
 </picture>
 
 ## Alerts
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-alerts-dark.png">
+  <img src="assets/screenshots/settings-alerts-light.png" alt="Alert channels with their format, filters and last delivery">
+</picture>
 
 An **alert channel** sends events from the activity log to a webhook, so you hear about drift and
 failed jobs without opening the console. Admins manage channels under **Settings → Alerts**:
