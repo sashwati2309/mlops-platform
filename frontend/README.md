@@ -47,7 +47,8 @@ directly (CORS must allow the console origin).
 | `npm run dev`                     | Dev server on :5173 with the API proxy                                                                                                                   |
 | `npm run dev:mock`                | Dev server with MSW mock mode (`--mode mock`)                                                                                                            |
 | `npm run build`                   | Type-check + production build into `dist/`, then `scripts/check-dist.mjs` (no mock worker, MSW chunk, `/__ui` gallery or source maps; no chunk > 500 kB) |
-| `npm run build:demo`              | Static demo build with mocks baked in (`--mode demo`, with source maps); deploy anywhere with SPA fallback                                               |
+| `npm run build:demo`              | Static demo build with mocks baked in (`--mode demo`, with source maps); for any static host (see [Static demo](../docs/deployment.md#static-demo))      |
+| `npm run test:static`             | Build the demo for a sub-path and test it the way GitHub Pages serves it                                                                                 |
 | `npm run preview`                 | Serve `dist/` on :4173                                                                                                                                   |
 | `npm run lint`                    | ESLint, zero warnings allowed                                                                                                                            |
 | `npm run typecheck`               | `tsc -b --noEmit`                                                                                                                                        |

@@ -213,6 +213,7 @@ R-01..R-39) fixed on top of wave 3, with the coordinator-approved API additions 
 |---|---|---|---|
 | W6-01 | Races between requests and processes: promotion gate, last admin, sign-in limit, duplicate creates | `release/07-concurrency` | ✅ |
 | W6-02 | Alert channels: Slack-compatible and signed generic webhooks with retries | `release/08-alerts` | ✅ |
+| W6-03 | Static demo that runs on any file host, also under a sub-path | `release/09-static-demo` | ✅ |
 
 ## Phase 7 — Commercial readiness (last, `duet/06-commercial`, PR 6) — ⬜ not started
 
@@ -230,4 +231,4 @@ Nothing in Phase 7 is published, listed or posted anywhere; it is files in the r
 
 ## Post-v1.0 backlog (⏭)
 Kubernetes Helm chart · SSO (OIDC) · regression/LLM tasks · feature store integration · canary/shadow
-deployments · alerts by email · multi-tenant workspaces · hosted static demo.
+deployments · alerts by email · multi-tenant workspaces · publishing the static demo.

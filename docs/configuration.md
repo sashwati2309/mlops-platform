@@ -206,7 +206,7 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 | `BUILD_MODE` | Docker build arg (`docker/frontend.Dockerfile`) | `production` (default, real API) or `demo` (mock API baked in, no backend needed). |
 | `DRIFTWISE_API_URL` | `npm run dev` | Target of the Vite dev proxy for `/api`, `/healthz`, `/readyz`, `/metrics` (default `http://localhost:8000`; the dev override sets `http://api:8000`). |
 | `VITE_API_MOCK` | `npm run dev:mock` / `build:demo` | Starts the in-browser mock API (MSW). Set automatically by the `mock` and `demo` modes. |
-| `VITE_BASE` | Vite build | Public base path when the console is served from a sub-path. |
+| `VITE_BASE` | Vite build | Public base path when the console is served from a sub-path, for example a [static demo](deployment.md#static-demo) on GitHub Pages. |
 
 ## 8. Image build options
 

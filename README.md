@@ -264,7 +264,7 @@ v1.0 focuses on **classification on tabular data**. Highlights of what comes nex
 - Regression tasks and more model families
 - Canary and shadow deployments
 - SSO (OIDC) and multi-tenant workspaces
-- Kubernetes Helm chart and a hosted read-only demo
+- Kubernetes Helm chart, and hosting the [static demo](docs/deployment.md#static-demo)
 
 ## Contributing, security and license
 

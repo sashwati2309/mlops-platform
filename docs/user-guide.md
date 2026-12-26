@@ -635,7 +635,7 @@ available from `GET /api/v1/events`, and [alert channels](#alerts) push events t
 | **API keys** | Create a key (editor) — it is shown once in a dialog that cannot be dismissed by accident — see prefix, creation and last-used times, and revoke. Admins see everyone's keys. |
 | **Users** | (admin) Add users, change roles, deactivate, and **Reset password** for someone else (your own row links to the profile form instead). You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
 | **Alerts** | (admin) Send events to a chat or your own service, see [Alerts](#alerts). |
-| **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console, the Swagger UI and Prometheus metrics. The metrics link works in no-Docker dev mode (the Vite server forwards `/metrics`); behind the bundled web container `/metrics` is deliberately not public and answers `404` — scrape the API port instead (see [Monitoring and logs](deployment.md#monitoring-and-logs)). |
+| **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console and the Swagger UI. For Prometheus, scrape `/metrics` on the API port; the web container does not serve it (see [Monitoring and logs](deployment.md#monitoring-and-logs)). |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-api-keys-dark.png">

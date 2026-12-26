@@ -13,6 +13,7 @@ server with HTTPS, backups and upgrades. Every setting mentioned here is describ
 * [Backups and restore](#backups-and-restore)
 * [Upgrading](#upgrading)
 * [Monitoring and logs](#monitoring-and-logs)
+* [Static demo](#static-demo)
 * [Production checklist](#production-checklist)
 * [Troubleshooting](#troubleshooting)
 * [Legacy troubleshooting](#legacy-troubleshooting)
@@ -332,6 +333,32 @@ patch releases. Major Postgres upgrades (16 → 17) need a dump and restore.
     pushes the metrics (e.g. Grafana Agent / Alloy `remote_write`).
 * **Logs:** JSON lines by default (`DRIFTWISE_LOG_JSON=true`), rotated by Docker at 3 × 10 MB per
   container. `docker compose logs -f api worker` or ship them with any Docker log driver.
+
+## Static demo
+
+The console can run with no backend at all: `npm run build:demo` bakes in the mock API and its
+demo data, and every visitor gets their own copy in the browser. Nothing is stored on a server and
+no secrets are involved, so any static file host will do.
+
+```bash
+cd frontend
+npm ci
+VITE_BASE=/driftwise/ npm run build:demo     # leave VITE_BASE out when the site has its own domain
+```
+
+Upload the contents of `dist/`. Set `VITE_BASE` to the path the site is served from, with a slash
+at both ends (for a GitHub Pages project site that is `/<repository>/`).
+
+* **HTTPS is required**, because browsers run the mock API's service worker only on HTTPS (and on
+  `localhost`).
+* **Deep links** work without rewrite rules: the build adds a `404.html` that opens the console on
+  the requested page. Hosts with an SPA fallback can use `index.html` instead.
+* On GitHub Pages, publish from a workflow or a branch as usual; the build includes `.nojekyll`.
+* As a container: `docker build -f docker/frontend.Dockerfile --build-arg BUILD_MODE=demo .`
+
+`npm run test:static` builds the demo for a sub-path, serves it the way GitHub Pages does and
+checks sign-in, navigation, deep links, reloads and icons. CI runs it too. Nothing in this
+repository publishes the demo.
 
 ## Production checklist
 

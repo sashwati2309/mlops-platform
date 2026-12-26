@@ -19,6 +19,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "test:static": "playwright test --config playwright.static.config.ts",
     "screenshots": "node scripts/screenshots.mjs",
     "demo:record": "node scripts/demo-tour.mjs",
     "format": "prettier --write .",

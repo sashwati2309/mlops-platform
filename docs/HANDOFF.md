@@ -396,3 +396,18 @@ no longer depend on timing, test order or the time of day (`test_logs_stream_whi
 `test_overview`, "groups events by day").
 **Next / caveats:** at-least-once delivery (receivers can use `delivery_id`); secrets are stored in
 clear text in the database.
+
+### W6-03 — Static demo  (2026-12-26, branch `release/09-static-demo`)
+**What:** The demo build runs on a plain file host, also below a sub-path:
+- `vite.config.ts` writes `404.html` (deep links) and `.nojekyll`; the web manifest uses relative URLs.
+- The System page hides links to services that a static demo does not have.
+- `npm run test:static` builds for a sub-path, serves the files like GitHub Pages
+  (`scripts/serve-static.mjs`) and runs `e2e-static/`. The CI e2e job runs it.
+**Why:** A link that anyone can open is the quickest way to show the product.
+**Decisions:** Nothing is published. Where to host it, and whether, is the owner's choice.
+**Tests / dry run:** `test:static` 4 passed. Backend 702 passed, 2 skipped (SQLite, 96.54 % coverage)
+and 703 passed, 1 skipped (Postgres 16). Frontend 249 passed; lint, types and both builds OK.
+Playwright 123 passed, 50 skipped (opt-in). `make demo` healthy, `make smoke` 6 of 6.
+**Docs updated:** deployment guide (Static demo), configuration, user guide, testing guide, frontend
+README, `CHANGELOG.md`, README roadmap.
+**Next / caveats:** needs HTTPS, because of the service worker that plays the API.

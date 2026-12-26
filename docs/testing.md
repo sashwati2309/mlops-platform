@@ -43,6 +43,7 @@ targets, what CI does, and the conventions for writing new tests.
 | **Unit & component — frontend** | Vitest + Testing Library + jsdom | Formatting and utilities, API client (errors, 401 handling), providers (session expiry, theme), UI primitives, shell | seconds |
 | **Page — frontend** | Vitest + MSW | Each page rendered against the same mock API the demo uses: login flows and lockout countdown, change and reset passwords, create model (also from an upload), promote/rollback, gate decisions with guardrails, policy save, playground predict + feedback, uploads and dataset delete, settings, role gating; **axe** accessibility audit of every main page; WCAG contrast of the design tokens | ~40 s |
 | **End-to-end** | Playwright + axe-core | Real browser against the console (mock API by default, or a running stack): 11 specs — auth (lockout, revoked sessions), navigation and ⌘K, models (train → promote → rollback, guardrail rejection), monitoring and drift reports, playground predict + feedback, jobs, datasets (model from an upload, delete), settings (change and reset passwords), role gating, axe checks of 16 pages in both themes, and a console-clean sweep that fails on any browser console error or warning on 29 routes; desktop and Pixel 7 viewports | a few minutes |
+| **Static demo** | Playwright (`npm run test:static`) | The demo build under a sub-path, served like GitHub Pages: sign-in, navigation, deep links, reloads, icons | seconds |
 | **Stack smoke** | `scripts/smoke.sh` / `.ps1` | Built images in Docker Compose with demo data: health, readiness (through `/api/v1/system/health`), login, models, a real prediction | minutes |
 
 ## 2. Current numbers
@@ -217,7 +218,7 @@ to `master` and on demand. Superseded PR runs are cancelled.
 flowchart LR
   PR([push / pull request]) --> B["backend<br/>3.11 SQLite · 3.12 SQLite · 3.12 Postgres<br/>ruff · mypy · pytest --cov (≥ 85 %)"]
   PR --> F["frontend<br/>eslint · prettier · tsc<br/>vitest --coverage<br/>build + build:demo"]
-  PR --> E["e2e<br/>Playwright (mock API)"]
+  PR --> E["e2e<br/>Playwright (mock API)<br/>static demo"]
   PR --> SEC["security<br/>pip-audit · bandit ·<br/>npm audit"]
   PR --> I["infra<br/>compose configs · shellcheck ·<br/>PowerShell parse · actionlint"]
   PR --> D["docker<br/>build backend, frontend,<br/>frontend-demo, mlflow"]

@@ -36,6 +36,8 @@ const has = (re) => files.some((f) => re.test(f));
 if (demo) {
   if (!files.includes("mockServiceWorker.js")) problems.push("mockServiceWorker.js is missing");
   if (!has(/^assets\/msw-[\w-]+\.js$/)) problems.push("the MSW chunk is missing");
+  for (const f of ["404.html", ".nojekyll"])
+    if (!files.includes(f)) problems.push(`${f} is missing (static hosts need it)`);
 } else {
   if (files.includes("mockServiceWorker.js")) problems.push("mockServiceWorker.js is shipped");
   if (has(/^assets\/msw-[\w-]+\.js$/)) problems.push("an MSW chunk is shipped");

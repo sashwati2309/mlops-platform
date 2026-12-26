@@ -13,6 +13,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for
   about an hour, and alerts survive restarts. Links use the new setting `DRIFTWISE_PUBLIC_URL`.
+- **Static demo:** `npm run build:demo` now works on any static host, also under a sub-path such as
+  GitHub Pages. See [the deployment guide](docs/deployment.md#static-demo).
 
 ### Fixed
 
@@ -23,6 +25,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Creating the same user or model twice at the same moment answers `409` instead of `500`, and
   several API processes can start on an empty database.
 - The Activity page grouped events by UTC day, so other time zones could see a day twice.
+- The System page no longer links to Prometheus metrics that the web container does not serve.
 - The OpenAPI document no longer points to a `LICENSE` file that does not exist.
 
 ## [1.0.0] - Unreleased
