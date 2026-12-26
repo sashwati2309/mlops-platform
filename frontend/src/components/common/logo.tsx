@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { APP_NAME } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
@@ -6,6 +7,9 @@ import { cn } from "@/lib/utils";
  * live signal that has drifted away from it. Fixed colours so it reads on both themes.
  */
 export function LogoMark({ className, title }: { className?: string; title?: string }) {
+  // One id per logo: a shared one resolves to the first logo in the page, and the fill disappears
+  // when that one is hidden (the sidebar on phones).
+  const fill = useId();
   return (
     <svg
       viewBox="0 0 32 32"
@@ -15,12 +19,12 @@ export function LogoMark({ className, title }: { className?: string; title?: str
     >
       {title && <title>{title}</title>}
       <defs>
-        <linearGradient id="dw-bg" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+        <linearGradient id={fill} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="#8b5cf6" />
           <stop offset="1" stopColor="#4f46e5" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="8" fill="url(#dw-bg)" />
+      <rect width="32" height="32" rx="8" fill={`url(#${fill})`} />
       <rect
         x="0.5"
         y="0.5"

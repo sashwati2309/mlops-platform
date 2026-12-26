@@ -383,7 +383,7 @@ export default function AlertsSettings() {
                     </TableRow>
                   ))
                 : channels.data.map((c) => (
-                    <TableRow key={c.id}>
+                    <TableRow key={c.id} className="[&>td]:py-3">
                       <TableCell>
                         <div className="font-medium">{c.name}</div>
                         <div className="text-xs text-muted-foreground">
