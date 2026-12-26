@@ -338,6 +338,8 @@ function Invoke-TestInfra {
         if ($LASTEXITCODE -eq 0) {
             Invoke-Native -FilePath $python.Path -ArgumentList ($python.Prefix + @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', 'docker/mlflow'))
             Write-Ok 'bucket init tests passed'
+            Invoke-Native -FilePath $python.Path -ArgumentList ($python.Prefix + @('-m', 'pytest', '-q', '-p', 'no:cacheprovider', 'docker/nginx'))
+            Write-Ok 'nginx tests passed'
             return
         }
     }

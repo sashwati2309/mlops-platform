@@ -230,6 +230,9 @@ cmd_test_infra() {
   else
     warn "boto3/moto/pytest not installed — bucket init tests skipped (pip install boto3 'moto[s3]' pytest)"
   fi
+  if "$py" -c 'import pytest' 2>/dev/null; then
+    run "$py" -m pytest -q -p no:cacheprovider docker/nginx && ok "nginx tests passed"
+  fi
 }
 
 cmd_lint() {

@@ -84,6 +84,15 @@ jobs:
         # Floor from CONTRIBUTING.md; enforced here so local subset runs with --cov still work.
         run: pytest --cov --cov-fail-under=85 --cov-report=xml --cov-report=term-missing --junitxml=junit.xml
 
+      # Not in the lock files: the extra needs an older pandas than the rest.
+      - name: Optional Evidently report
+        if: matrix.python-version == '3.12' && matrix.database == 'sqlite'
+        run: |
+          uv venv --python 3.12 /tmp/evidently
+          uv pip install --python /tmp/evidently -e ".[dev,evidently]"
+          /tmp/evidently/bin/python -m pytest -q -rs tests/unit/core/test_drift.py | tee /tmp/evidently.log
+          grep -q " passed, 1 skipped" /tmp/evidently.log
+
       - name: Coverage summary
         if: always()
         run: |
@@ -294,6 +303,9 @@ jobs:
           ruff check docker
           ruff format --check docker
           pytest -q docker/mlflow
+
+      - name: Web proxy (nginx) tests
+        run: pytest -q docker/nginx
 
   docker:
     name: Docker image (${{ matrix.name }})
