@@ -122,6 +122,7 @@ against a Postgres 16 service with this variable set.
 | `tests/unit/core/test_promotion.py` | Every gate reason code, including the review's real case: a candidate that wins on accuracy while its log loss is 19× worse is rejected with `guardrail_failed`. |
 | `tests/integration/test_api_concurrency.py` | A real server keeps answering `/healthz` while a large upload is processed, and no unreviewed `async def` handler can block the event loop. |
 | `tests/integration/test_races.py` | Forced races: a champion change during a training's decision, two admins removing each other, parallel password guesses, the same user or model created twice, two API processes starting together. |
+| `tests/integration/test_alerts.py` | Alerts against a real HTTP server: rollback sends nothing, retries, signatures, three workers send each alert once, a dead endpoint does not delay others, a training does not block alerts, unsafe addresses are refused. |
 | `tests/integration/test_security_proxy.py` | Login rate limiting keys on the forwarded client address only when the peer is a trusted proxy; forged `X-Forwarded-For` entries do not reset the budget. |
 | `tests/integration/test_worker.py` | Three threads racing to claim one job, cancel while running, live log streaming, scheduler de-duplication. |
 | `tests/integration/test_api_serving.py` | Hot reload after a promotion made elsewhere; serving through an MLflow outage. |

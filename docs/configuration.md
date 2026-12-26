@@ -67,6 +67,7 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_MLFLOW_TRACKING_URI` | `http://mlflow:5000` | `sqlite:///./.driftwise/mlflow.db` | Where runs, metrics and models are tracked. |
 | `DRIFTWISE_MLFLOW_REGISTRY_URI` | `http://mlflow:5000` | = tracking URI | Model registry location. |
 | `DRIFTWISE_MLFLOW_ARTIFACT_ROOT` | not set (the MLflow server stores artifacts in S3) | `./.driftwise/mlartifacts` | Used only with a local sqlite/file tracking store. |
+| `DRIFTWISE_PUBLIC_URL` | `http://localhost:3000` (follows `DRIFTWISE_WEB_PORT`) | empty | Address people open the console at. Alerts link to the job or model there; empty = alerts without links. |
 | `DRIFTWISE_MLFLOW_UI_URL` | `http://localhost:5000` | `http://localhost:5000` | Link to the MLflow UI shown in the console. Set your public URL (or leave it pointing at an SSH tunnel). |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | same | Link to the object storage web console shown on the console's System page. The pre-1.0 name `DRIFTWISE_MINIO_CONSOLE_URL` is still read as a deprecated alias (the new name wins when both are set). |
 | `DRIFTWISE_DATA_DIR` | `/data/datasets` (volume `driftwise-data`, shared by api and worker) | `./.driftwise/data` | Uploaded datasets and reference CSVs. |
@@ -227,7 +228,8 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 4. Keep `DRIFTWISE_BIND_ADDRESS=127.0.0.1` and put a TLS reverse proxy in front of the web
    console ([deployment guide](deployment.md#tls-with-caddy)).
 5. Set `DRIFTWISE_DEMO_MODE=false` and do not enable the `demo` profile.
-6. Set `DRIFTWISE_MLFLOW_UI_URL` / `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` to how operators reach
+6. Set `DRIFTWISE_PUBLIC_URL` to the console's public address (links in alerts), and
+   `DRIFTWISE_MLFLOW_UI_URL` / `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` to how operators reach
    those UIs (often an SSH tunnel), and never expose MLflow or the object storage console
    unauthenticated.
 7. Pin images: `DRIFTWISE_IMAGE_TAG=<release>`; keep `DRIFTWISE_OBJECT_STORE_IMAGE` on a release

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from driftwise.db.base import utcnow
 from driftwise.db.models import WorkerHeartbeat
 from driftwise.errors import DriftwiseError
-from driftwise.services import events
+from driftwise.services import alerts, events
 from driftwise.services import jobs as job_service
 from driftwise.worker import scheduler
 from driftwise.worker.context import JobCancelled, JobContext, JobLogHandler, sanitize
@@ -154,6 +154,14 @@ class Worker:
             "on" if self.run_scheduler else "off",
         )
         self.heartbeat()
+        # A thread of its own: a training can block this loop for minutes, and alerts are urgent.
+        alerting = threading.Thread(
+            target=alerts.Dispatcher(self.ctx).run_forever,
+            args=(self._stop, self.poll_seconds),
+            name="driftwise-alerts",
+            daemon=True,
+        )
+        alerting.start()
         while not self._stop.is_set():
             try:
                 self.maybe_recover()
@@ -165,6 +173,7 @@ class Worker:
             if not ran:
                 self.heartbeat()
                 self._stop.wait(self.poll_seconds)
+        alerting.join(timeout=alerts.TIMEOUT_S + 1)
         self._deregister()
         logger.info("Worker %s stopped after %d job(s)", self.worker_id, self.jobs_run)
 

@@ -46,6 +46,7 @@ export const qk = {
   events: (filters: object) => ["events", filters] as const,
   users: ["users"] as const,
   apiKeys: ["api-keys"] as const,
+  alertChannels: ["alert-channels"] as const,
 };
 
 const MINUTE = 60_000;
@@ -481,4 +482,43 @@ export function useRevokeApiKey() {
     mutationFn: api.revokeApiKey,
     onSuccess: () => void qc.invalidateQueries({ queryKey: qk.apiKeys }),
   });
+}
+
+// --- alert channels ----------------------------------------------------------
+
+export function useAlertChannels(enabled = true) {
+  return useQuery({
+    queryKey: qk.alertChannels,
+    queryFn: api.listAlertChannels,
+    staleTime: MINUTE,
+    enabled,
+  });
+}
+
+/** Every change to a channel, tests included (they update its last result), refreshes the list. */
+function useAlertChannelMutation<V, R>(mutationFn: (variables: V) => Promise<R>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.alertChannels }),
+  });
+}
+
+export function useCreateAlertChannel() {
+  return useAlertChannelMutation(api.createAlertChannel);
+}
+
+export function useUpdateAlertChannel() {
+  return useAlertChannelMutation(
+    ({ id, body }: { id: number; body: T.UpdateAlertChannelRequest }) =>
+      api.updateAlertChannel(id, body),
+  );
+}
+
+export function useDeleteAlertChannel() {
+  return useAlertChannelMutation(api.deleteAlertChannel);
+}
+
+export function useTestAlertChannel() {
+  return useAlertChannelMutation(api.testAlertChannel);
 }

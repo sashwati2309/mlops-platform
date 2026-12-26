@@ -91,7 +91,9 @@ test("real backend: every route renders without crashing or error states", async
     "/datasets",
     datasets[0] && `/datasets/${datasets[0].id}`,
     "/activity",
-    ...["profile", "appearance", "api-keys", "users", "system"].map((s) => `/settings/${s}`),
+    ...["profile", "appearance", "api-keys", "users", "alerts", "system"].map(
+      (s) => `/settings/${s}`,
+    ),
   ].filter((r): r is string => typeof r === "string");
 
   const failures: string[] = [];

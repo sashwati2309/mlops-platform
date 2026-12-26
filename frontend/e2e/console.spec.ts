@@ -49,12 +49,14 @@ const ROUTES: { path: string; as?: Role }[] = [
   { path: "/settings/appearance" },
   { path: "/settings/api-keys" },
   { path: "/settings/users" },
+  { path: "/settings/alerts" },
   { path: "/settings/system" },
   // Viewers: read-only pages must not provoke 403s (e.g. listing API keys).
   { path: "/", as: "viewer" },
   { path: "/playground", as: "viewer" },
   { path: "/settings/api-keys", as: "viewer" },
   { path: "/settings/users", as: "viewer" },
+  { path: "/settings/alerts", as: "viewer" },
   { path: "/models/iris-classifier/policy", as: "viewer" },
 ];
 

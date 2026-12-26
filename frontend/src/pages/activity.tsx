@@ -18,7 +18,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEvents, useModels } from "@/lib/api/hooks";
 import type { Event, EventSeverity } from "@/lib/api/types";
-import { formatDayHeading, formatNumber } from "@/lib/format";
+import { formatDate, formatDayHeading, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const TYPE_GROUPS = [
@@ -31,6 +31,7 @@ const TYPE_GROUPS = [
   { value: "policy", label: "Policies" },
   { value: "api_key", label: "API keys" },
   { value: "user", label: "Users" },
+  { value: "alert_channel", label: "Alert channels" },
 ];
 
 const PAGE = 40;
@@ -52,7 +53,7 @@ export default function ActivityPage() {
   const groups = useMemo(() => {
     const out: { day: string; items: Event[] }[] = [];
     for (const e of events.data?.items ?? []) {
-      const day = e.created_at.slice(0, 10);
+      const day = formatDate(e.created_at, "yyyy-MM-dd");
       const last = out.at(-1);
       if (last?.day === day) last.items.push(e);
       else out.push({ day, items: [e] });

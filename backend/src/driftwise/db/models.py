@@ -32,6 +32,7 @@ JOB_TRIGGERS = ("manual", "schedule", "drift", "api", "seed")
 PREDICTION_SOURCES = ("api", "ui", "simulator")
 DATASET_KINDS = ("reference", "training", "upload")
 SEVERITIES = ("info", "success", "warning", "error")
+ALERT_KINDS = ("slack", "webhook")
 
 
 def _uuid() -> str:
@@ -204,6 +205,48 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
+class AlertChannel(Base):
+    """A webhook that receives matching events (migration 0005)."""
+
+    __tablename__ = "alert_channels"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(20), default="webhook")
+    #: Write-only in the API: the URL of a Slack webhook is a credential.
+    url: Mapped[str] = mapped_column(Text)
+    secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    min_severity: Mapped[str] = mapped_column(String(20), default="warning")
+    #: Event types or prefixes such as ``drift.``; empty means every type.
+    event_types: Mapped[list[str]] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class AlertDelivery(Base):
+    """One event on its way to one channel (transactional outbox, see ``services.alerts``)."""
+
+    __tablename__ = "alert_deliveries"
+    __table_args__ = (Index("ix_alert_deliveries_status_next", "status", "next_attempt_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    channel_id: Mapped[int] = mapped_column(
+        ForeignKey("alert_channels.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[int] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
 class Policy(Base):
     """Per-model automation policy: drift checks, auto-retrain and the promotion gate."""
 
@@ -246,6 +289,7 @@ class WorkerHeartbeat(Base):
 
 
 __all__ = [
+    "ALERT_KINDS",
     "DATASET_KINDS",
     "JOB_STATUSES",
     "JOB_TRIGGERS",
@@ -253,6 +297,8 @@ __all__ = [
     "PREDICTION_SOURCES",
     "ROLES",
     "SEVERITIES",
+    "AlertChannel",
+    "AlertDelivery",
     "ApiKey",
     "Base",
     "Dataset",

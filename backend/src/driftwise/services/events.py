@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from driftwise.db.models import Event
+from driftwise.services import alerts
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,9 @@ EVENT_TYPES = (
     "user.password_changed",
     "reference.changed",
     "dataset.deleted",
+    "alert_channel.created",
+    "alert_channel.updated",
+    "alert_channel.deleted",
 )
 
 
@@ -65,6 +69,8 @@ def emit(
     if created_at is not None:
         event.created_at = created_at
     session.add(event)
+    if created_at is None:  # replayed history (demo seed) is not news
+        alerts.enqueue(session, event)
     if commit:
         session.commit()
     logger.info("event %s: %s", type, title, extra={"event_type": type, "model": model_name})

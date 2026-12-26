@@ -102,9 +102,10 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   forbidden: keep("Not allowed"),
   session_required: fixed(
     "Sign in to do this",
-    "API keys can't manage API keys, users or passwords. Sign in to the console with your account and try again.",
+    "API keys can't manage API keys, users, alert channels or passwords. Sign in to the console with your account and try again.",
   ),
   weak_password: keep("Password too weak"),
+  invalid_alert_channel: keep("Check the alert channel"),
   invalid_password: fixed(
     "Current password is incorrect",
     "The current password you entered is wrong. Check it and try again.",

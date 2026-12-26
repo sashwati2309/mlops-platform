@@ -10,6 +10,8 @@ import {
   Settings2,
   ShieldX,
   UserPlus,
+  BellOff,
+  BellRing,
   Trash2,
   XCircle,
   Radar,
@@ -40,6 +42,10 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   "api_key.created": KeyRound,
   "api_key.revoked": KeyRound,
   "user.created": UserPlus,
+  "user.password_changed": KeyRound,
+  "alert_channel.created": BellRing,
+  "alert_channel.updated": BellRing,
+  "alert_channel.deleted": BellOff,
 };
 
 const SEVERITY_TONE: Record<string, string> = {

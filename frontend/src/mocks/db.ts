@@ -127,6 +127,10 @@ interface UserRec extends T.User {
   tokenVersion?: number;
 }
 
+export interface AlertChannelRec extends T.AlertChannel {
+  url: string;
+}
+
 interface ApiKeyRec extends T.ApiKey {
   key: string;
   userId: number;
@@ -332,6 +336,7 @@ export class MockDb {
   readonly hourStart: number;
   users: UserRec[] = [];
   apiKeys: ApiKeyRec[] = [];
+  alertChannels: AlertChannelRec[] = [];
   models: ModelRec[] = [];
   jobs: JobRec[] = [];
   reports: ReportRec[] = [];
@@ -408,6 +413,44 @@ export class MockDb {
       key("ci-pipeline", 1, 30 * 24, 0.2, null),
       key("traffic-simulator", 2, 14 * 24, 0.05, null),
       key("batch-scorer (legacy)", 1, 38 * 24, 20 * 24, 16 * 24),
+    ];
+    const channel = (
+      id: number,
+      name: string,
+      rest: Partial<AlertChannelRec> & Pick<AlertChannelRec, "kind" | "url" | "url_hint">,
+    ): AlertChannelRec => ({
+      id,
+      name,
+      has_secret: false,
+      min_severity: "warning",
+      event_types: [],
+      enabled: true,
+      created_by: "admin@driftwise.dev",
+      created_at: iso(this.ago(21 * 24)),
+      updated_at: iso(this.ago(21 * 24)),
+      last_success_at: iso(this.ago(5)),
+      last_error: null,
+      last_error_at: null,
+      ...rest,
+    });
+    this.alertChannels = [
+      channel(1, "#ml-alerts", {
+        kind: "slack",
+        url: "https://chat.example.com/hooks/demo-7f3a",
+        url_hint: "https://chat.example.com/…7f3a",
+        event_types: ["drift.", "job.", "retrain."],
+      }),
+      channel(2, "Incident webhook", {
+        kind: "webhook",
+        url: "https://incidents.example.com/driftwise",
+        url_hint: "https://incidents.example.com/…wise",
+        has_secret: true,
+        min_severity: "error",
+        enabled: false,
+        last_success_at: iso(this.ago(12 * 24)),
+        last_error: "HTTP 410",
+        last_error_at: iso(this.ago(9 * 24)),
+      }),
     ];
   }
 

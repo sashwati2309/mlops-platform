@@ -372,3 +372,27 @@ passed and both builds; Playwright 118 passed, 50 skipped (opt-in); `make demo` 
 (6 of 6).
 **Docs updated:** `SECURITY.md`, `docs/architecture.md`, `docs/testing.md`, `CHANGELOG.md`, OpenAPI.
 **Next / caveats:** the sign-in limit is still counted per API process.
+
+### W6-02 — Alert channels  (2026-12-25, branch `release/08-alerts`)
+**What:** Admins send events to webhooks (Settings → Alerts, `/api/v1/alert-channels`):
+- `services/alerts.py`: matching, the transactional outbox, message formats, HMAC signature, the
+  address check and the `Dispatcher` thread that every worker runs. `services/alert_channels.py`:
+  administration with audit events. Migration `0005_alert_channels` adds two tables.
+- Console page with add, edit, test, on/off and delete, plus the mock API behind it.
+- New setting `DRIFTWISE_PUBLIC_URL` for links in alerts.
+**Why:** Drift only helps when someone hears about it; this was first on the backlog.
+**Decisions:** Python's own HTTP client, no new dependency. URL and secret are write-only.
+Private addresses are allowed (self-hosted chat), link-local ones are not. Event history written by
+the demo seed sends nothing. Email is left out: it needs an SMTP server to configure and test.
+**Tests / dry run:** backend 702 passed, 2 skipped on SQLite (96.58 % coverage), 703 passed, 1 skipped
+on Postgres 16; ruff and mypy clean. Frontend 249 passed, also with a Los Angeles clock; lint, types
+and both builds OK. Playwright 123 passed, 50 skipped (opt-in). `make demo` healthy, `make smoke` 6 of
+6. Live on the stack: a signed test alert, trained and rejected alerts in Slack format, and an alert
+queued during an outage that arrived after the worker restarted.
+**Docs updated:** user guide, API guide, configuration, architecture, `SECURITY.md`, testing guide,
+`CHANGELOG.md`, OpenAPI, README roadmap, `.env.example`.
+**Also:** the Activity page groups events by the viewer's day instead of the UTC day. Three older tests
+no longer depend on timing, test order or the time of day (`test_logs_stream_while_running`,
+`test_overview`, "groups events by day").
+**Next / caveats:** at-least-once delivery (receivers can use `delivery_id`); secrets are stored in
+clear text in the database.

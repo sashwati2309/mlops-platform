@@ -108,9 +108,14 @@ def test_logs_stream_while_running(ctx: Any, session: Any, monkeypatch: pytest.M
 
     def chatty(job_ctx: JobContext) -> dict[str, Any]:
         job_ctx.logger.info("hello from the job")
-        time.sleep(0.3)  # let the background flusher write
-        with ctx.db.session() as s:
-            seen.append(jobs.get_job(s, job_ctx.job_id).logs)
+        deadline = time.monotonic() + 30  # for the background flusher, while the job still runs
+        while True:
+            with ctx.db.session() as s:
+                logs = jobs.get_job(s, job_ctx.job_id).logs
+            if "hello from the job" in logs or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        seen.append(logs)
         job_ctx.check_cancelled()
         return {"done": True}
 

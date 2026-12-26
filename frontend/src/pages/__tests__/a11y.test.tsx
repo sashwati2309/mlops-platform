@@ -53,7 +53,7 @@ describe("accessibility", () => {
   });
 
   it("settings pages", async () => {
-    for (const p of ["profile", "appearance", "api-keys", "users", "system"]) {
+    for (const p of ["profile", "appearance", "api-keys", "users", "alerts", "system"]) {
       const r = renderApp(`/settings/${p}`);
       await screen.findByRole("navigation", { name: "Settings" });
       await new Promise((res) => setTimeout(res, 200));

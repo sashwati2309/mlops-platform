@@ -59,6 +59,11 @@ ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", "/users", {"email": "z@example.com", "password": "longenough"}, "admin"),
     ("PATCH", "/users/1", {"name": "x"}, "admin"),
     ("DELETE", "/users/999", None, "admin"),
+    ("GET", "/alert-channels", None, "admin"),
+    ("POST", "/alert-channels", {"name": "x", "url": "http://127.0.0.1:9/x"}, "admin"),
+    ("PATCH", "/alert-channels/999", {"enabled": False}, "admin"),
+    ("DELETE", "/alert-channels/999", None, "admin"),
+    ("POST", "/alert-channels/999/test", None, "admin"),
 ]
 
 
@@ -91,6 +96,11 @@ SESSION_ONLY: list[tuple[str, str, dict[str, Any] | None]] = [
     ("POST", "/users", {"email": "k@example.com", "password": "longenough"}),
     ("PATCH", "/users/1", {"name": "x"}),
     ("DELETE", "/users/999", None),
+    ("GET", "/alert-channels", None),
+    ("POST", "/alert-channels", {"name": "x", "url": "http://127.0.0.1:9/x"}),
+    ("PATCH", "/alert-channels/999", {"enabled": False}),
+    ("DELETE", "/alert-channels/999", None),
+    ("POST", "/alert-channels/999/test", None),
     ("POST", "/auth/password", {"current_password": "x", "new_password": "longenough"}),
 ]
 

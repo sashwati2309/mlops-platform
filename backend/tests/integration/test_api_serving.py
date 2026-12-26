@@ -147,6 +147,11 @@ def test_traffic_and_performance(env: Env) -> None:
 
 
 def test_overview(env: Env) -> None:
+    url = f"{API}/models/{env.model}/predict"
+    assert (
+        env.client.post(url, json={"instances": [SETOSA]}, headers=env.auth.editor).status_code
+        == 200
+    )
     body = env.client.get(f"{API}/overview", headers=env.auth.viewer).json()
     assert body["kpis"]["models"] >= 1
     assert body["kpis"]["predictions_24h"] >= 1
