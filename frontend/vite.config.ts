@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { rmSync } from "node:fs";
+import { copyFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -23,6 +23,25 @@ function dropMockWorker(): Plugin {
   };
 }
 
+/**
+ * Lets hosts without rewrite rules (GitHub Pages, S3) serve the demo's deep links: they answer
+ * unknown paths with `404.html`. `.nojekyll` makes GitHub Pages publish every file unprocessed.
+ */
+function staticHostFiles(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "driftwise:static-host-files",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      copyFileSync(path.join(outDir, "index.html"), path.join(outDir, "404.html"));
+      writeFileSync(path.join(outDir, ".nojekyll"), "");
+    },
+  };
+}
+
 // Modes:
 //   development (default) — talks to the real API through the dev proxy
 //   mock                  — `npm run dev:mock`, MSW intercepts every request in the browser
@@ -34,7 +53,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: env.VITE_BASE ?? "/",
-    plugins: [react(), tailwindcss(), ...(mockMode ? [] : [dropMockWorker()])],
+    plugins: [react(), tailwindcss(), mockMode ? staticHostFiles() : dropMockWorker()],
     resolve: {
       alias: { "@": path.resolve(import.meta.dirname, "src") },
     },

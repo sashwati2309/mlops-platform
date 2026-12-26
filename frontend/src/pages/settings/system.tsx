@@ -13,6 +13,7 @@ import { StatusBadge } from "@/components/common/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSystemHealth, useSystemInfo } from "@/lib/api/hooks";
+import { IS_DEV, IS_STATIC_DEMO } from "@/lib/env";
 import { formatDuration, formatMs } from "@/lib/format";
 
 const COMPONENTS = {
@@ -44,12 +45,17 @@ export default function SystemSettings() {
           icon: BookOpen,
           description: "Interactive OpenAPI docs (Swagger UI)",
         },
-        {
-          label: "Prometheus metrics",
-          href: "/metrics",
-          icon: Server,
-          description: "Request, prediction, drift and job metrics",
-        },
+        // The web container keeps /metrics private; only the dev server forwards it.
+        ...(IS_DEV
+          ? [
+              {
+                label: "Prometheus metrics",
+                href: "/metrics",
+                icon: Server,
+                description: "Request, prediction, drift and job metrics",
+              },
+            ]
+          : []),
       ]
     : [];
   return (
@@ -127,43 +133,45 @@ export default function SystemSettings() {
             )}
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Platform links</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <ul className="space-y-1">
-              {links.map((l) => (
-                <li key={l.label}>
-                  <a
-                    href={l.href}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <l.icon className="size-4 text-muted-foreground" aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium">{l.label}</span>
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {l.description}
+        {!IS_STATIC_DEMO && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Platform links</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ul className="space-y-1">
+                {links.map((l) => (
+                  <li key={l.label}>
+                    <a
+                      href={l.href}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="group flex items-center gap-3 rounded-lg px-2 py-2 transition-colors outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <l.icon className="size-4 text-muted-foreground" aria-hidden />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-medium">{l.label}</span>
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {l.description}
+                        </span>
                       </span>
-                    </span>
-                    <ExternalLink
-                      className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
-                      aria-hidden
-                    />
-                    <span className="sr-only">(opens in a new tab)</span>
-                  </a>
-                </li>
-              ))}
-              {!links.length && <Skeleton className="h-28" />}
-            </ul>
-            <p className="mt-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <Box className="size-3" aria-hidden /> Links come from the server&apos;s
-              DRIFTWISE_MLFLOW_UI_URL and DRIFTWISE_OBJECT_STORE_CONSOLE_URL settings.
-            </p>
-          </CardContent>
-        </Card>
+                      <ExternalLink
+                        className="size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100"
+                        aria-hidden
+                      />
+                      <span className="sr-only">(opens in a new tab)</span>
+                    </a>
+                  </li>
+                ))}
+                {!links.length && <Skeleton className="h-28" />}
+              </ul>
+              <p className="mt-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <Box className="size-3" aria-hidden /> Links come from the server&apos;s
+                DRIFTWISE_MLFLOW_UI_URL and DRIFTWISE_OBJECT_STORE_CONSOLE_URL settings.
+              </p>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   );

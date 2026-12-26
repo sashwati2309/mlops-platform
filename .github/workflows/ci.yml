@@ -225,6 +225,11 @@ jobs:
         env:
           CI: "true"
 
+      - name: Static demo under a sub-path
+        run: npm run test:static
+        env:
+          CI: "true"
+
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v5
