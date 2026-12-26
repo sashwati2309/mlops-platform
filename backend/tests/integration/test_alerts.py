@@ -188,6 +188,23 @@ def test_failures_are_retried_with_growing_delays_then_given_up(
         assert channel.last_error == "HTTP 503"  # no URL, no response body
 
 
+def test_an_unexpected_error_uses_up_the_attempts(
+    ctx: Any, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _channel(ctx, receiver.url)
+    _emit(ctx)
+
+    def broken(*_: Any, **__: Any) -> bytes:
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(alerts, "build_body", broken)
+    assert alerts.Dispatcher(ctx).run_once() == 1
+    with ctx.db.session() as s:
+        delivery = s.scalars(select(AlertDelivery)).one()
+        assert (delivery.attempts, delivery.last_error) == (1, "Internal error: RuntimeError")
+        assert delivery.next_attempt_at > utcnow() + timedelta(seconds=20)
+
+
 def test_recovers_after_an_outage(ctx: Any, receiver: Receiver) -> None:
     channel_id = _channel(ctx, receiver.url)
     _emit(ctx)

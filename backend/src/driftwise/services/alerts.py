@@ -329,6 +329,9 @@ class Dispatcher:
             send(self.ctx, claimed.channel, claimed.event, delivery_id=str(claimed.delivery_id))
         except DeliveryError as exc:
             error = exc
+        except Exception as exc:  # a bug here must use up the attempts, not retry forever
+            logger.exception("Alert delivery %d could not be sent", claimed.delivery_id)
+            error = DeliveryError(f"Internal error: {type(exc).__name__}")
         now = utcnow()
         with self.ctx.db.session() as session:
             delivery = session.get(AlertDelivery, claimed.delivery_id)

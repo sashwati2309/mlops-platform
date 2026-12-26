@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from driftwise.db.base import utcnow
 from driftwise.db.models import JOB_TRIGGERS, JOB_TYPES, Job, WorkerHeartbeat
 from driftwise.errors import ConflictError, NotFoundError, ValidationFailedError
+from driftwise.services import events
 
 ACTIVE_STATUSES = ("queued", "running")
 TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
@@ -221,10 +222,33 @@ def recover_orphans(
         for job in session.scalars(select(Job).where(Job.status == "running")).all()
         if job.worker_id not in live_workers and (job.started_at is None or job.started_at < cutoff)
     ]
+    failed = 0
     for job in orphans:
-        job.status = "failed"
-        job.error = "Worker stopped while running this job"
-        job.finished_at = now
-        job.logs = (job.logs or "") + "\n[driftwise] worker lost; job marked failed\n"
-    session.commit()
-    return len(orphans)
+        # Conditional, so that of several workers looking at once only one reports the failure.
+        error = "Worker stopped while running this job"
+        logs = (job.logs or "") + "\n[driftwise] worker lost; job marked failed\n"
+        won = session.execute(
+            update(Job)
+            .where(Job.id == job.id, Job.status == "running")
+            .values(status="failed", error=error, finished_at=now, logs=logs)
+        )
+        if won.rowcount:  # type: ignore[attr-defined]
+            emit_failed(session, job, error)
+            failed += 1
+        session.commit()
+    return failed
+
+
+def emit_failed(session: Session, job: Job, error: str | None) -> None:
+    """Record ``job.failed`` in the caller's transaction (alert channels listen for it)."""
+    events.emit(
+        session,
+        "job.failed",
+        f"{job.type.replace('_', ' ').capitalize()} job #{job.id} failed",
+        message=(error or "")[:500],
+        severity="error",
+        model_name=job.model_name,
+        payload={"job_id": job.id, "type": job.type},
+        actor=job.created_by,
+        commit=False,
+    )

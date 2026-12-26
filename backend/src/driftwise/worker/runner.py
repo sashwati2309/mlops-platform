@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from driftwise.db.base import utcnow
 from driftwise.db.models import WorkerHeartbeat
 from driftwise.errors import DriftwiseError
-from driftwise.services import alerts, events
+from driftwise.services import alerts
 from driftwise.services import jobs as job_service
 from driftwise.worker import scheduler
 from driftwise.worker.context import JobCancelled, JobContext, JobLogHandler, sanitize
@@ -256,16 +256,8 @@ class Worker:
         with self.ctx.db.session() as session:
             job_service.finish(session, job.id, status=status, result=result, error=error)
             if status == "failed":
-                events.emit(
-                    session,
-                    "job.failed",
-                    f"{job.type.replace('_', ' ').capitalize()} job #{job.id} failed",
-                    message=(error or "")[:500],
-                    severity="error",
-                    model_name=job.model_name,
-                    payload={"job_id": job.id, "type": job.type},
-                    actor=job.created_by,
-                )
+                job_service.emit_failed(session, job, error)
+                session.commit()
         self.jobs_run += 1
         self.heartbeat()
         return status

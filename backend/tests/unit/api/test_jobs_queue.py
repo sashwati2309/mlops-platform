@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from driftwise.db.base import utcnow
-from driftwise.db.models import Job, WorkerHeartbeat
+from driftwise.db.models import Event, Job, WorkerHeartbeat
 from driftwise.errors import ConflictError, NotFoundError, ValidationFailedError
 from driftwise.services import jobs
 
@@ -137,5 +137,11 @@ def test_recover_orphans(session: Any) -> None:
     session.add(Job(type="train", status="running", worker_id="alive", started_at=old))
     session.commit()
     assert jobs.recover_orphans(session, stale_after=timedelta(minutes=2)) == 1
+    # The crash is reported like any other failure (alert channels listen for it), and only once.
+    assert jobs.recover_orphans(session, stale_after=timedelta(minutes=2)) == 0
+    events = session.query(Event).filter_by(type="job.failed").all()
+    assert [(e.severity, e.message) for e in events] == [
+        ("error", "Worker stopped while running this job")
+    ]
     statuses = sorted(j.status for j in session.query(Job).all())
     assert statuses == ["failed", "running"]
