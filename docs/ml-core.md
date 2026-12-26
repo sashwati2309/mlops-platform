@@ -251,7 +251,8 @@ proportions, so the console can overlay reference and current directly.
 `export_evidently_html(reference, current, schema, path)` writes an
 [Evidently](https://github.com/evidentlyai/evidently) data-drift HTML report when the
 optional extra is installed (`pip install "driftwise[evidently]"`); otherwise it raises an
-`ImportError` with that hint. Decisions always come from the native engine.
+`ImportError` with that hint. The extra installs pandas 3.0, because Evidently does not support
+pandas 3.1 yet. Decisions always come from the native engine.
 
 ## 8. Promotion gate
 

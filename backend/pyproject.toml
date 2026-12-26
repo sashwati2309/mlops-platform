@@ -42,7 +42,8 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
-evidently = ["evidently>=0.7"]
+# Evidently 0.7 imports a pandas function that pandas 3.1 removed.
+evidently = ["evidently>=0.7", "pandas<3.1"]
 dev = [
   "pytest>=9.0.3",
   "pytest-cov>=5.0",
