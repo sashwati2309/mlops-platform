@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { getDb } from "@/mocks/db";
 import { server } from "@/mocks/server";
@@ -164,5 +165,24 @@ describe("Settings", () => {
       "href",
       "http://localhost:9001/rustfs/console/",
     );
+  });
+
+  it("leaves out platform links whose address is empty", async () => {
+    server.use(
+      http.get("*/api/v1/system/info", () =>
+        HttpResponse.json({
+          app_name: "Driftwise",
+          version: "1.0.0",
+          environment: "production",
+          demo_mode: false,
+          max_upload_mb: 50,
+          mlflow_ui_url: "",
+          object_store_console_url: "",
+        }),
+      ),
+    );
+    renderApp("/settings/system");
+    expect(await screen.findByRole("link", { name: /API reference/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /MLflow UI|Object storage/ })).toBeNull();
   });
 });

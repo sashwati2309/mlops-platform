@@ -1,0 +1,19 @@
+{{- if not .Values.data.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "driftwise.dataClaim" . }}
+  labels:
+    {{- include "driftwise.labels" . | nindent 4 }}
+  annotations:
+    # Uploaded datasets outlive `helm uninstall`; delete the claim by hand when you are done.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ .Values.data.accessMode }}]
+  {{- with .Values.data.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.data.size }}
+{{- end }}

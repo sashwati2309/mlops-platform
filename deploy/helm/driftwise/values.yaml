@@ -1,0 +1,160 @@
+# Defaults for the Driftwise chart. See docs/kubernetes.md for a guided installation.
+# Values you must set: secrets.secretKey and admin.password (or secrets.existingSecret).
+
+image:
+  # Images are <registry>/backend, <registry>/mlflow and <registry>/frontend.
+  registry: ghcr.io/sashwati2309/mlops-platform
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+clusterDomain: cluster.local
+
+# Address people open the console at, for links in alerts. Empty: derived from the ingress.
+publicUrl: ""
+
+admin:
+  email: admin@example.com
+  # At least 8 characters. Used only when the first account is created.
+  password: ""
+
+secrets:
+  # Signs console sessions; at least 32 random characters.
+  secretKey: ""
+  # Use a Secret you manage instead of the values in this file. Required keys: secret-key,
+  # admin-password, database-url, mlflow-database-url, s3-access-key, s3-secret-key; and
+  # postgres-password when postgresql.enabled is true.
+  existingSecret: ""
+
+# Extra environment for the api and worker, e.g. DRIFTWISE_LOG_LEVEL: DEBUG (docs/configuration.md).
+# Not for secrets.
+config: {}
+
+# Application database. The bundled Postgres is one pod without backups: fine for trying Driftwise
+# out. For production, turn it off and fill in externalDatabase.
+postgresql:
+  enabled: true
+  image: postgres:16-alpine
+  password: ""
+  storage:
+    size: 8Gi
+    storageClassName: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+externalDatabase:
+  host: ""
+  port: 5432
+  user: driftwise
+  password: ""
+  # Two databases that must exist and belong to the user.
+  database: driftwise
+  mlflowDatabase: mlflow
+  # Appended to both URLs, e.g. "sslmode=require".
+  options: ""
+
+# S3-compatible storage for model artifacts. Same advice as for the database.
+objectStore:
+  enabled: true
+  image: rustfs/rustfs:1.1.0
+  accessKey: driftwise
+  secretKey: ""
+  storage:
+    size: 20Gi
+    storageClassName: ""
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+
+externalObjectStore:
+  # Empty means AWS S3.
+  endpoint: ""
+
+artifacts:
+  bucket: mlflow-artifacts
+  region: us-east-1
+  # Create the bucket when it is missing (needs that permission).
+  createBucket: true
+
+# Uploaded datasets, shared by the api and the worker.
+data:
+  existingClaim: ""
+  size: 10Gi
+  storageClassName: ""
+  # With ReadWriteOnce the api and worker are kept on one node. Use ReadWriteMany to spread them
+  # and to roll out without a pause.
+  accessMode: ReadWriteOnce
+
+api:
+  replicas: 1
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1536Mi }
+  # Proxies whose X-Forwarded-For the API trusts: the pod network, where the web pods run.
+  forwardedAllowIps: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  # This one also runs the scheduler, so there is exactly one of it.
+  resources:
+    requests: { cpu: 250m, memory: 768Mi }
+    limits: { memory: 2Gi }
+  # Further workers that only run jobs.
+  extraReplicas: 0
+  # Time a running job gets to finish when the pod is stopped.
+  terminationGracePeriodSeconds: 120
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+
+mlflow:
+  workers: 2
+  resources:
+    requests: { cpu: 100m, memory: 768Mi }
+    limits: { memory: 2Gi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+
+web:
+  replicas: 1
+  maxUploadMb: 50
+  # Addresses of the ingress controller, so that its X-Forwarded-For is believed (sign-in limit).
+  trustedProxies: ""
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+
+ingress:
+  enabled: false
+  className: ""
+  host: driftwise.example.com
+  annotations: {}
+  # Name of a TLS Secret; empty = plain HTTP.
+  tlsSecretName: ""
+
+# MLflow, Postgres and the object store have no Driftwise login. These policies let only this
+# release's pods reach them (your cluster's network plugin must support NetworkPolicy).
+networkPolicy:
+  enabled: true
+  # Who may scrape the API's /metrics, e.g. your Prometheus namespace:
+  #   - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+  metricsFrom: []
+
+# Load the demo models and two weeks of history after installation. Never in production.
+demo:
+  enabled: false

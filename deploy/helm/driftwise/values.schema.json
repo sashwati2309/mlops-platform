@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "registry": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "config": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]*$" },
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    },
+    "secrets": {
+      "type": "object",
+      "properties": {
+        "secretKey": { "type": "string", "anyOf": [{ "maxLength": 0 }, { "minLength": 32 }] },
+        "existingSecret": { "type": "string" }
+      }
+    },
+    "admin": {
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "pattern": "@" },
+        "password": { "type": "string", "anyOf": [{ "maxLength": 0 }, { "minLength": 8 }] }
+      }
+    },
+    "data": {
+      "type": "object",
+      "properties": { "accessMode": { "enum": ["ReadWriteOnce", "ReadWriteMany"] } }
+    },
+    "api": { "type": "object", "properties": { "replicas": { "type": "integer", "minimum": 0 } } },
+    "web": { "type": "object", "properties": { "replicas": { "type": "integer", "minimum": 0 } } },
+    "worker": {
+      "type": "object",
+      "properties": { "extraReplicas": { "type": "integer", "minimum": 0 } }
+    }
+  }
+}

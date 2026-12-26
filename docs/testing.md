@@ -42,25 +42,26 @@ targets, what CI does, and the conventions for writing new tests.
 | **Integration — backend** | pytest + FastAPI `TestClient` + real SQLite/Postgres + a real MLflow store | Every endpoint, RBAC matrix, route guards over every OpenAPI operation, session-only routes and password changes, concurrent promotions, serving hot reload, MLflow outage behaviour, model-loading trust boundary, uploads and hostile input (references that cannot train, extreme values, duplicate headers), SQL aggregates that sum to the KPIs, real client IPs behind a proxy, `/healthz` answering during a large upload, monitoring, worker claim race / cancel / log streaming / scheduler, CLI commands, the demo seed, the **closed loop end to end**, OpenAPI snapshot | minutes |
 | **Unit & component — frontend** | Vitest + Testing Library + jsdom | Formatting and utilities, API client (errors, 401 handling), providers (session expiry, theme), UI primitives, shell | seconds |
 | **Page — frontend** | Vitest + MSW | Each page rendered against the same mock API the demo uses: login flows and lockout countdown, change and reset passwords, create model (also from an upload), promote/rollback, gate decisions with guardrails, policy save, playground predict + feedback, uploads and dataset delete, settings, role gating; **axe** accessibility audit of every main page; WCAG contrast of the design tokens | ~40 s |
-| **End-to-end** | Playwright + axe-core | Real browser against the console (mock API by default, or a running stack): 11 specs — auth (lockout, revoked sessions), navigation and ⌘K, models (train → promote → rollback, guardrail rejection), monitoring and drift reports, playground predict + feedback, jobs, datasets (model from an upload, delete), settings (change and reset passwords), role gating, axe checks of 16 pages in both themes, and a console-clean sweep that fails on any browser console error or warning on 29 routes; desktop and Pixel 7 viewports | a few minutes |
+| **End-to-end** | Playwright + axe-core | Real browser against the console (mock API by default, or a running stack): 11 specs — auth (lockout, revoked sessions), navigation and ⌘K, models (train → promote → rollback, guardrail rejection), monitoring and drift reports, playground predict + feedback, jobs, datasets (model from an upload, delete), settings (change and reset passwords), role gating, axe checks of 17 pages in both themes, and a console-clean sweep that fails on any browser console error or warning on 31 routes; desktop and Pixel 7 viewports | a few minutes |
 | **Static demo** | Playwright (`npm run test:static`) | The demo build under a sub-path, served like GitHub Pages: sign-in, navigation, deep links, reloads, icons | seconds |
 | **Stack smoke** | `scripts/smoke.sh` / `.ps1` | Built images in Docker Compose with demo data: health, readiness (through `/api/v1/system/health`), login, models, a real prediction | minutes |
+| **Helm chart** | `scripts/test-helm.sh` on kind | Install under the `restricted` pod standard, sign-in, a real training and prediction, network isolation, upgrade, uninstall ([guide](kubernetes.md#test-the-chart)) | minutes |
 
 ## 2. Current numbers
 
-Measured on **2026-12-25** on the integrated product (`duet/05-docs-demo` with the wave-3 and
-wave-4 work) in a 4-CPU Linux container (Python 3.12, Node 22) that other jobs were loading at
-the same time:
+Measured on **2026-12-26** on the integrated product (`release/10-helm`) in a 4-CPU Linux container
+(Python 3.12, Node 22):
 
 | Suite | Result | Coverage | Threshold |
 |---|---|---|---|
-| Backend (`pytest --cov`) | **637 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
-| Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | **153 passed** — the database-sensitive subset (migrations `0001`–`0004` incl. the Postgres parity test, policies and events, SQL aggregates incl. `percentile_cont`, models, datasets, auth, RBAC, jobs, serving, seed, system), run by the w4-backend workstream on 2026-12-25 | — | — |
-| Frontend (`npm run test:coverage`) | **241 passed** in 25 files | lines **91 %** | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
-| E2E (`npm run test:e2e`) | **118 passed**, 0 failed (11 specs: axe on 16 pages × 2 themes, a console-clean sweep over 29 routes) in the Playwright Docker image; opt-in screenshot, demo-tour and real-stack specs are skipped by default | — | green in CI, traces on failure |
+| Backend (`pytest --cov`) | **702 passed**, 2 skipped (Postgres-only test, optional Evidently extra) | **97 %** total (branch coverage on) | ≥ 85 % (enforced in CI with `--cov-fail-under=85`) |
+| Backend on PostgreSQL 16 (`DRIFTWISE_TEST_POSTGRES_URL`) | **703 passed**, 1 skipped (optional Evidently extra) | — | — |
+| Frontend (`npm run test:coverage`) | **250 passed** in 26 files | lines **91 %** | lines 70 · statements 70 · functions 65 · branches 60 (enforced in `vite.config.ts`) |
+| E2E (`npm run test:e2e`) | **123 passed**, 0 failed (11 specs: axe on 17 pages × 2 themes, a console-clean sweep over 31 routes) in the Playwright Docker image; opt-in screenshot, demo-tour and real-stack specs are skipped by default | — | green in CI, traces on failure |
+| Static demo (`npm run test:static`) | **4 passed** in the Playwright Docker image | — | green in CI |
 
-The backend suite takes about 5 minutes with branch coverage on that loaded machine (about
-2 minutes without coverage on an idle one); the frontend suite under a minute.
+The backend suite takes about 3 minutes with branch coverage and four processes, the frontend suite
+about half a minute, and the end-to-end suite about 3 minutes.
 
 ## 3. Backend tests
 
@@ -223,6 +224,7 @@ flowchart LR
   PR --> I["infra<br/>compose configs · shellcheck ·<br/>PowerShell parse · actionlint"]
   PR --> D["docker<br/>build backend, frontend,<br/>frontend-demo, mlflow"]
   D --> S["compose-smoke<br/>stack + demo data<br/>smoke.sh + smoke.ps1"]
+  D --> H["helm<br/>lint · schemas ·<br/>install on kind"]
 ```
 
 | Job | Fails when |
@@ -234,6 +236,7 @@ flowchart LR
 | infra | invalid compose file, shell or PowerShell error, invalid workflow or Dependabot config |
 | docker | an image does not build |
 | compose-smoke | the stack does not become healthy with demo data, or the smoke test fails (logs uploaded) |
+| helm | the chart does not lint, renders invalid Kubernetes objects, or does not install, train, isolate, upgrade and uninstall on a kind cluster |
 
 Coverage summaries are written to each job's summary page. A separate
 [release workflow](../.github/workflows/release.yml) builds multi-arch images only when a version
@@ -272,8 +275,8 @@ The owner's rule for this repository: **dry-run and test everything before every
 
    ```text
    Tests:
-   - pytest --cov → 637 passed, 2 skipped; coverage 97 %
-   - npm run test:coverage → 241 passed; lines 91 %
+   - pytest --cov → 702 passed, 2 skipped; coverage 97 %
+   - npm run test:coverage → 250 passed; lines 91 %
    - scripts/smoke.sh --base-url http://localhost:8000 → all checks passed
    ```
 

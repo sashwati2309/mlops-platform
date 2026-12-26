@@ -235,9 +235,9 @@ every pull request.
 
 | Suite | Size | Coverage |
 |---|---|---|
-| Backend — pytest unit + integration, including the full closed loop, an RBAC matrix over every endpoint and security tests for every route | **637** passing (2 skipped) | **97 %** (branch) |
-| Frontend — Vitest utilities, components, pages against MSW, axe accessibility audit | **241** passing tests | **91 %** lines |
-| End-to-end — Playwright, desktop + mobile, mock API; axe checks on 16 pages in both themes, a console-clean sweep over 29 routes | **118** passing tests | — |
+| Backend — pytest unit + integration, including the full closed loop, an RBAC matrix over every endpoint and security tests for every route | **702** passing (2 skipped) | **97 %** (branch) |
+| Frontend — Vitest utilities, components, pages against MSW, axe accessibility audit | **250** passing tests | **91 %** lines |
+| End-to-end — Playwright, desktop + mobile, mock API; axe checks on 17 pages in both themes, a console-clean sweep over 31 routes | **123** passing tests | — |
 | Security — `pip-audit`, `bandit`, `npm audit` | CI job | — |
 | Platform — compose configs, shellcheck, PowerShell parse, workflow lint, compose smoke test | CI jobs | — |
 
@@ -250,7 +250,7 @@ The backend suite also runs against PostgreSQL. Exact, dated numbers and how to 
 |---|---|---|---|
 | [Setup guide](docs/setup-guide.md) | [User guide](docs/user-guide.md) | [REST API](docs/api.md) · [OpenAPI](docs/api/openapi.json) | [Architecture](docs/architecture.md) |
 | [10-minute tutorial](docs/user-guide.md#your-first-closed-loop-in-10-minutes) | [Use cases](docs/use-cases.md) | [Configuration](docs/configuration.md) | [ML core & drift maths](docs/ml-core.md) |
-| [Backend quick start](backend/README.md) | [Deployment](docs/deployment.md) | [CLI](backend/README.md#cli-reference) | [Design decisions (ADRs)](docs/adr/) |
+| [Backend quick start](backend/README.md) | [Deployment](docs/deployment.md) · [Kubernetes](docs/kubernetes.md) | [CLI](backend/README.md#cli-reference) | [Design decisions (ADRs)](docs/adr/) |
 | [Console quick start](frontend/README.md) | [Testing](docs/testing.md) · [Performance](docs/performance.md) | [Glossary](docs/glossary.md) | [Frontend architecture](docs/frontend.md) |
 
 The full index, organised by purpose, is in [`docs/README.md`](docs/README.md).
@@ -264,7 +264,7 @@ v1.0 focuses on **classification on tabular data**. Highlights of what comes nex
 - Regression tasks and more model families
 - Canary and shadow deployments
 - SSO (OIDC) and multi-tenant workspaces
-- Kubernetes Helm chart, and hosting the [static demo](docs/deployment.md#static-demo)
+- Published images, and hosting the [static demo](docs/deployment.md#static-demo)
 
 ## Contributing, security and license
 

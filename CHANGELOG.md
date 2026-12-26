@@ -15,6 +15,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   about an hour, and alerts survive restarts. Links use the new setting `DRIFTWISE_PUBLIC_URL`.
 - **Static demo:** `npm run build:demo` now works on any static host, also under a sub-path such as
   GitHub Pages. See [the deployment guide](docs/deployment.md#static-demo).
+- **Helm chart** for Kubernetes in `deploy/helm/driftwise`, with bundled or external Postgres and
+  object storage, network policies and the `restricted` pod security standard. See
+  [the Kubernetes guide](docs/kubernetes.md).
 
 ### Fixed
 
@@ -47,7 +50,7 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
   a synthetic traffic simulator with controllable drift. Optional Evidently HTML export (`[evidently]` extra).
 - **MLflow 3 registry integration** using model aliases (`champion`, `challenger`, `previous`)
   instead of the deprecated stages; models are logged in the skops format.
-- **Control-plane REST API** (FastAPI, 42 paths, 51 operations) — models and versions, compare,
+- **Control-plane REST API** (FastAPI, 45 paths, 56 operations) — models and versions, compare,
   promote, rollback, serving with hot reload of the champion, predictions and feedback, live
   accuracy, drift reports and timelines, datasets with profiling and deletion, automation
   policies, jobs, activity log, overview and traffic aggregates, OpenAPI docs (exported to
@@ -102,11 +105,11 @@ The per-workstream build logs behind this entry are in [`docs/HANDOFF.md`](docs/
   tests (`scripts/smoke.sh`, `scripts/smoke.ps1`).
 - **Production deployment** — non-root multi-stage images, nginx with security headers, a Caddy
   HTTPS overlay, configuration reference, deployment guide with backups and upgrades.
-- **Tests** — 639 backend tests (637 passed, 2 skipped, 97 % coverage: unit, integration, the
-  full closed loop, an RBAC matrix over every route, SQLite and PostgreSQL), 241 frontend
+- **Tests** — 704 backend tests (702 passed, 2 skipped, 97 % coverage: unit, integration, the
+  full closed loop, an RBAC matrix over every route, SQLite and PostgreSQL), 250 frontend
   unit/component/page tests in 25 files with an axe audit (91 % line coverage), and a
-  Playwright suite of 118 end-to-end tests (desktop and mobile, axe checks on 16 pages in both
-  themes, a console-clean sweep over 29 routes) plus an opt-in real-backend spec.
+  Playwright suite of 123 end-to-end tests (desktop and mobile, axe checks on 17 pages in both
+  themes, a console-clean sweep over 31 routes) plus an opt-in real-backend spec.
 - **CI/CD** — GitHub Actions for lint, type checks, backend tests on Python 3.11/3.12 with
   SQLite and PostgreSQL (85 % coverage floor), frontend tests and builds, Playwright e2e, a
   security job (`pip-audit`, `bandit`, `npm audit`), infra checks, Docker builds and a compose
