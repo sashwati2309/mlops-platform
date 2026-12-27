@@ -12,6 +12,7 @@ import {
 } from "msw";
 import type * as T from "@/lib/api/types";
 import { UPLOAD_LIMITS } from "@/lib/constants";
+import { checkUploadFile, parseCsvPreview } from "@/pages/datasets/csv";
 import type { DatasetDef } from "./data/datasets";
 import { APP_VERSION, getDb, type AlertChannelRec, type MockDb } from "./db";
 import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
@@ -970,7 +971,7 @@ export const handlers = [
   http.post(
     `${API}/jobs`,
     route<PathParams, T.CreateJobRequest>("editor", ({ db, body, user }) => {
-      const valid: T.JobType[] = [
+      const valid: T.LaunchableJobType[] = [
         "train",
         "drift_check",
         "retrain_pipeline",
@@ -1056,6 +1057,62 @@ export const handlers = [
           probabilities: body.return_probabilities === false ? null : p.probabilities,
         })),
         latency_ms: Math.round(latency * 100) / 100,
+      });
+    }),
+  ),
+  http.post(
+    `${API}/batch-predictions`,
+    route("editor", async ({ db, request, user }) => {
+      const off = featureOff(db, "batch_scoring");
+      if (off) return off;
+      const form = await request.formData();
+      const file = form.get("file") as File | null;
+      const m = db.model(String(form.get("model_name")));
+      if (!file) return error(422, "validation_error", "A CSV file is required.");
+      if (!m) return notFound(`Model '${String(form.get("model_name"))}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      const wanted = Number(form.get("version") ?? 0);
+      const v = m.versions.find((x) =>
+        wanted ? x.version === wanted : x.aliases.includes("champion"),
+      );
+      if (!v && wanted) return notFound(`Version ${wanted} of '${m.name}'`);
+      if (!v) return error(409, "no_champion", `Model '${m.name}' has no champion version yet.`);
+      const problem = checkUploadFile(file);
+      if (problem) return error(422, "invalid_csv", problem);
+      const { columns, rows } = parseCsvPreview(await file.text(), Infinity);
+      const missing = m.def.features.map((f) => f.name).filter((f) => !columns.includes(f));
+      if (missing.length)
+        return error(
+          422,
+          "schema_mismatch",
+          `The CSV does not match the model schema: missing columns: ${missing.join(", ")}`,
+          { missing },
+        );
+      if (!rows.length) return error(422, "empty_file", "The CSV has no data rows");
+      const id = crypto.randomUUID();
+      db.batchFiles.set(id, { columns, rows });
+      const job = db.enqueue({
+        type: "batch_predict",
+        model: m,
+        params: { file: id, filename: file.name, n_rows: rows.length, version: v.version },
+        createdBy: user.email,
+        trigger: "manual",
+      });
+      return HttpResponse.json(db.job(job), { status: 201 });
+    }),
+  ),
+  http.get(
+    `${API}/batch-predictions/:id/download`,
+    route<{ id: string }>("editor", ({ db, params }) => {
+      const off = featureOff(db, "batch_scoring");
+      if (off) return off;
+      const job = db.jobs.find((j) => j.id === Number(params.id) && j.type === "batch_predict");
+      if (!job) return notFound(`Batch prediction #${params.id}`);
+      if (job.status !== "succeeded")
+        return error(409, "result_not_ready", `Job ${job.id} has no result (it is ${job.status})`);
+      const p = job.params as T.BatchPredictJobParams;
+      return new HttpResponse(db.batchResults.get(p.file), {
+        headers: { "Content-Type": "text/csv; charset=utf-8" },
       });
     }),
   ),

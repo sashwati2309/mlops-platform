@@ -89,6 +89,11 @@ export const routes: RouteObject[] = [
                       { label: "Model card" },
                     ]),
                   }),
+                  gated("batch_scoring", {
+                    path: "batch",
+                    lazy: page(() => import("@/pages/models/batch")),
+                    handle: h(() => ({ label: "Batch predictions" })),
+                  }),
                   { path: ":tab", lazy: page(() => import("@/pages/models/model-detail")) },
                 ],
               },

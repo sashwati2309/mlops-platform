@@ -171,6 +171,7 @@ const JOB_TYPE_LABELS: Record<string, string> = {
   retrain_pipeline: "Retrain pipeline",
   simulate_traffic: "Simulate traffic",
   seed_demo: "Seed demo",
+  batch_predict: "Batch predictions",
 };
 
 export function humanizeJobType(type: string): string {

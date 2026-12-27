@@ -2,6 +2,7 @@ import {
   Check,
   CircleQuestionMark,
   Dices,
+  FileSpreadsheet,
   Loader2,
   RotateCcw,
   Sparkles,
@@ -547,18 +548,29 @@ export default function PlaygroundPage() {
         title="Playground"
         description="Send a request to any champion model, see class probabilities, and label the result — exactly what your services do through the API."
         actions={
-          <Select value={name} onValueChange={(v) => setParams({ model: v }, { replace: true })}>
-            <SelectTrigger className="w-full sm:w-72" aria-label="Model">
-              <SelectValue placeholder="Choose a model" />
-            </SelectTrigger>
-            <SelectContent>
-              {(models.data ?? []).map((m) => (
-                <SelectItem key={m.name} value={m.name}>
-                  {m.display_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <IfFeature feature="batch_scoring">
+              {name && (
+                <Button variant="secondary" asChild>
+                  <Link to={`/models/${name}/batch`}>
+                    <FileSpreadsheet /> Score a file
+                  </Link>
+                </Button>
+              )}
+            </IfFeature>
+            <Select value={name} onValueChange={(v) => setParams({ model: v }, { replace: true })}>
+              <SelectTrigger className="w-full sm:w-72" aria-label="Model">
+                <SelectValue placeholder="Choose a model" />
+              </SelectTrigger>
+              <SelectContent>
+                {(models.data ?? []).map((m) => (
+                  <SelectItem key={m.name} value={m.name}>
+                    {m.display_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         }
       />
       {model.isError ? (

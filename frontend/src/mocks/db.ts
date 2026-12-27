@@ -377,6 +377,7 @@ const FEATURES: T.Feature[] = (
       "Shows how much each input mattered for a prediction.",
       true,
     ],
+    ["batch_scoring", "Batch predictions", "Upload a CSV and download it with predictions.", true],
     [
       "model_cards",
       "Model cards",
@@ -407,6 +408,9 @@ export class MockDb {
   alertChannels: AlertChannelRec[] = [];
   features: T.Feature[] = structuredClone(FEATURES);
   models: ModelRec[] = [];
+  /** Uploads and results of batch predictions, by file id. */
+  batchFiles = new Map<string, { columns: string[]; rows: string[][] }>();
+  batchResults = new Map<string, string>();
   /** By features: what the log shows for generated rows, so that `explain` agrees with it. */
   private loggedProbabilities = new Map<string, number[]>();
   jobs: JobRec[] = [];
@@ -1673,6 +1677,7 @@ export class MockDb {
       retrain_pipeline: 16_000,
       simulate_traffic: 7_000,
       seed_demo: 9_000,
+      batch_predict: 6_000,
     };
     const job: JobRec = {
       id: ++this.seq.job,
@@ -1846,6 +1851,13 @@ export class MockDb {
       const lf = Number(p.label_fraction ?? 0.5);
       job.plannedLogs = this.simulateLogs(m, n, drift, feats, lf);
       job.effect = () => this.applySimulate(m, n, drift, feats, lf);
+    } else if (job.type === "batch_predict") {
+      const p = job.params as T.BatchPredictJobParams;
+      job.plannedLogs = [
+        [0, `INFO  Scoring ${p.n_rows} rows with version ${p.version}`],
+        [1, "INFO  job finished"],
+      ];
+      job.effect = () => this.applyBatch(m, p);
     } else {
       job.plannedLogs = [
         [0, "INFO  job claimed"],
@@ -1854,6 +1866,55 @@ export class MockDb {
       ];
       job.effect = () => ({ skipped: true });
     }
+  }
+
+  /** Same columns as the API (`services/batch.py`). */
+  private applyBatch(m: ModelRec, p: T.BatchPredictJobParams): T.JobResult {
+    const { columns, rows } = this.batchFiles.get(p.file)!;
+    this.batchFiles.delete(p.file);
+    const classes = m.def.classNames;
+    const quote = (v: string | number) => {
+      const text = String(v);
+      const risky = /^\s*[=+\-@]/.test(text) && Number.isNaN(Number(text));
+      const safe = risky ? `'${text}` : text;
+      return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    let failed = 0;
+    const lines = rows.map((cells) => {
+      const row: Record<string, number> = {};
+      const problems: string[] = [];
+      for (const f of m.def.features) {
+        const text = cells[columns.indexOf(f.name)] ?? "";
+        row[f.name] = Number(text);
+        if (!text) problems.push(`${f.name} is empty`);
+        else if (!Number.isFinite(row[f.name])) problems.push(`${f.name} is not a number`);
+      }
+      if (problems.length) {
+        failed++;
+        return [...cells, "", ...classes.map(() => ""), "", problems.join(", ")];
+      }
+      const probs = predictProba(m.def, row);
+      const best = classes[probs.indexOf(Math.max(...probs))]!;
+      return [...cells, best, ...probs.map((x) => round(x, 6)), p.version, ""];
+    });
+    if (failed === rows.length) throw new Error("No row could be scored.");
+    const header = [
+      ...columns,
+      "prediction",
+      ...classes.map((c) => `probability_${c}`),
+      "model_version",
+      "error",
+    ];
+    this.batchResults.set(
+      p.file,
+      [header, ...lines].map((l) => l.map(quote).join(",") + "\n").join(""),
+    );
+    return {
+      model_version: p.version,
+      n_rows: rows.length,
+      n_failed: failed,
+      expires_at: iso(Date.now() + 7 * 24 * H),
+    };
   }
 
   private applyTrain(

@@ -2,6 +2,7 @@ import {
   Archive,
   ArchiveRestore,
   ChevronDown,
+  FileSpreadsheet,
   GitCompareArrows,
   Play,
   Radar,
@@ -236,6 +237,13 @@ export default function ModelDetailPage() {
                   >
                     <GitCompareArrows /> Compare latest versions
                   </DropdownMenuItem>
+                  {!archived && (
+                    <IfFeature feature="batch_scoring">
+                      <DropdownMenuItem onSelect={() => navigate(`/models/${m.name}/batch`)}>
+                        <FileSpreadsheet /> Batch predictions
+                      </DropdownMenuItem>
+                    </IfFeature>
+                  )}
                   {!archived && (
                     <>
                       <DropdownMenuSeparator />

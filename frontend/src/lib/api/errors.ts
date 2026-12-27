@@ -167,6 +167,8 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   dataset_in_use: keep("Dataset in use"),
   email_taken: keep("Email already in use"),
   last_admin: keep("Last admin"),
+  result_not_ready: keep("No result yet"),
+  result_expired: keep("Result deleted"),
   job_finished: keep("Job already finished"),
   too_many_instances: keep("Too many instances"),
 };

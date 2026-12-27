@@ -26,10 +26,10 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { toastError } from "@/lib/notify";
 import { useCreateJob, useModel, useModels } from "@/lib/api/hooks";
-import type { Algorithm, JobParams, JobType } from "@/lib/api/types";
+import type { Algorithm, JobParams, LaunchableJobType } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
-export type LaunchableJob = Exclude<JobType, "seed_demo">;
+export type LaunchableJob = Exclude<LaunchableJobType, "seed_demo">;
 
 const TYPES: { value: LaunchableJob; label: string; description: string; icon: LucideIcon }[] = [
   {

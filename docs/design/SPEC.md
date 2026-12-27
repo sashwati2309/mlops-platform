@@ -140,7 +140,8 @@ All env vars use prefix `DRIFTWISE_`. Defaults target local dev.
 | `MLFLOW_ARTIFACT_ROOT` | `./.driftwise/mlartifacts` | Used only when tracking URI is a local sqlite/file store |
 | `MLFLOW_UI_URL` | `http://localhost:5000` | Link shown in UI |
 | `OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | Link shown in UI (deprecated alias: `MINIO_CONSOLE_URL`) |
-| `DATA_DIR` | `./.driftwise/data` | Uploaded datasets, reference CSVs |
+| `DATA_DIR` | `./.driftwise/data` | Uploaded datasets, reference CSVs, batch files |
+| `BATCH_RETENTION_DAYS` | `7` | Days until the files of batch predictions are deleted |
 | `SECRET_KEY` | random per process in dev; **required** in production | JWT signing |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | |
 | `ADMIN_EMAIL` | `admin@driftwise.dev` | Bootstrap admin (created if no users exist) |
@@ -386,7 +387,7 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | `events` | id PK, type, severity (`info`/`success`/`warning`/`error`), model_name nullable, title, message, payload JSON, actor, created_at idx |
 | `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, updated_at, updated_by |
 
-Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`.
+Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`.
 The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works on SQLite and Postgres).
 
 ---
@@ -521,6 +522,7 @@ Job params:
 * `drift_check`: `{window_hours?, min_samples?}` → result `{report_id, dataset_drift, drift_share, retrain_job_id?}`
 * `retrain_pipeline`: drift check → (if drift or `force`) train on reference + feedback → decide → promote. result merges both.
 * `simulate_traffic`: `{n: 200, drift: 0.0..1.0, drift_features?: [], label_fraction: 0.5}` → result `{n, labeled}`
+* `batch_predict` (only through `POST /batch-predictions`): `{file, filename, n_rows, version}` → result `{model_version, n_rows, n_failed, expires_at}`
 
 ### 7.7 Serving, predictions & feedback
 | POST | `/models/{name}/predict` | editor or API key | `{instances: [{feature: value}], return_probabilities?: true}` → `{model_name, model_version, predictions:[{id, prediction, class_index, probabilities}], latency_ms}` |
@@ -532,6 +534,10 @@ Job params:
 | GET | `/models/{name}/performance?days=14` | viewer | `[{ts, accuracy, n_labeled}]` daily live accuracy from feedback |
 
 `Prediction = {id, model_name, model_version, features, prediction, class_index, probabilities, latency_ms, source, created_at, label, label_at, correct}`
+
+Batch predictions (feature `batch_scoring`, both editor): `POST /batch-predictions` (multipart: file,
+model_name, version?) → 201 `Job`; `GET /batch-predictions/{job_id}/download` → the CSV,
+`409 result_not_ready`, `404 result_expired`. The rows are not written to the prediction log.
 
 `POST /models/{name}/explain` (editor, feature `explanations`): `{instance, version?}` →
 `{model_name, model_version, prediction, base_value, value, contributions: [{feature, value,
@@ -614,7 +620,7 @@ Reference data is never silently overwritten (fixes legacy bug). A new reference
   endpoint (used for tests, Playwright, screenshots and a static demo deployment).
 * Routes: `/login`, `/` overview, `/map` system map, `/live`, `/models`, `/models/:name` (tabs: overview, versions, monitoring,
   predictions, policy), `/models/:name/versions/:version`,
-  `/models/:name/versions/:version/card`, `/models/:name/compare`, `/experiments`,
+  `/models/:name/versions/:version/card`, `/models/:name/compare`, `/models/:name/batch`, `/experiments`,
   `/runs/:runId`, `/jobs`, `/jobs/:id`, `/monitoring`, `/monitoring/reports/:id`, `/playground`, `/connect`,
   `/datasets`, `/datasets/:id`, `/activity`, `/settings/*` (profile, appearance, api-keys, users,
   system), `*` 404.

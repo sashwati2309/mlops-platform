@@ -9,7 +9,11 @@ from pydantic import Field
 
 from driftwise.api.schemas.common import Schema
 
-JobType = Literal["train", "drift_check", "retrain_pipeline", "simulate_traffic", "seed_demo"]
+#: Jobs that ``POST /jobs`` launches. ``batch_predict`` starts with an upload instead.
+LaunchableJobType = Literal[
+    "train", "drift_check", "retrain_pipeline", "simulate_traffic", "seed_demo"
+]
+JobType = LaunchableJobType | Literal["batch_predict"]
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 
 
@@ -35,7 +39,7 @@ class Job(Schema):
 
 
 class JobCreate(Schema):
-    type: JobType
+    type: LaunchableJobType
     model_name: str | None = Field(default=None, examples=["iris-classifier"])
     params: dict[str, Any] = Field(
         default_factory=dict,

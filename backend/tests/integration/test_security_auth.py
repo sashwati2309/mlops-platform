@@ -341,6 +341,8 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("POST", f"{API}/models/{{name}}/reference"): "editor",
     ("POST", f"{API}/models/{{name}}/predict"): "editor",
     ("POST", f"{API}/models/{{name}}/explain"): "editor",
+    ("POST", f"{API}/batch-predictions"): "editor",
+    ("GET", f"{API}/batch-predictions/{{job_id}}/download"): "editor",
     ("GET", f"{API}/models/{{name}}/predictions"): "viewer",
     ("POST", f"{API}/predictions/{{prediction_id}}/feedback"): "editor",
     ("POST", f"{API}/models/{{name}}/feedback"): "editor",

@@ -48,3 +48,22 @@ test("the playground and the prediction log explain a prediction @mobile", async
   await expect(page.getByRole("dialog").getByText(/other inputs together/)).toBeVisible();
   await noSidewaysScroll(page);
 });
+
+test("a CSV can be scored and downloaded @mobile", async ({ page }) => {
+  await startSignedIn(page, "editor", "dark");
+  await page.goto("/playground?model=iris-classifier");
+  await page.getByRole("link", { name: "Score a file" }).click();
+  await page.getByLabel("CSV file").setInputFiles({
+    name: "flowers.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("sepal_length,sepal_width,petal_length,petal_width\n5.1,3.5,1.4,0.2\n"),
+  });
+  await expect(page.getByText("All 4 feature columns found")).toBeVisible();
+  await page.getByRole("button", { name: "Score file" }).click();
+  const result = page.getByRole("button", { name: /^Download the result/ });
+  await expect(result).toBeVisible({ timeout: 30_000 });
+  await noSidewaysScroll(page);
+  const download = page.waitForEvent("download");
+  await result.click();
+  expect((await download).suggestedFilename()).toBe("flowers-predictions.csv");
+});

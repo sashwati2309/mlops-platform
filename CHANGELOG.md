@@ -18,6 +18,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   health) to read, print or download as Markdown.
 - **"Why this prediction?"** in the Playground and the prediction log: how far each input pushed the
   result (`POST /models/{name}/explain`).
+- **Batch predictions:** upload a CSV and download it with predictions (console and
+  `POST /batch-predictions`). Files are deleted after `DRIFTWISE_BATCH_RETENTION_DAYS`.
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for

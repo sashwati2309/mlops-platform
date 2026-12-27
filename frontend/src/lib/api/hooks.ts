@@ -454,6 +454,14 @@ export function useCreateJob() {
   });
 }
 
+export function useCreateBatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.createBatch,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+}
+
 export function useCancelJob() {
   const qc = useQueryClient();
   return useMutation({

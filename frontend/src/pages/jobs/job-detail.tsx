@@ -7,6 +7,7 @@ import { formatActor } from "@/components/common/event-item";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
+import { BatchDownloadButton } from "@/components/jobs/batch-download";
 import { JobStatusCell } from "@/components/jobs/job-status";
 import { GateDecisionCard } from "@/components/models/gate-decision";
 import { Badge } from "@/components/ui/badge";
@@ -80,6 +81,12 @@ function ResultSummary({ job }: { job: Job }) {
     ]);
   if (r.n !== undefined) items.push(["Requests sent", r.n.toLocaleString()]);
   if (r.labeled !== undefined) items.push(["Labelled", r.labeled.toLocaleString()]);
+  if (r.n_rows !== undefined) {
+    items.push(["Rows", r.n_rows.toLocaleString()]);
+    items.push(["Rows without a prediction", (r.n_failed ?? 0).toLocaleString()]);
+    items.push(["Model version", `v${r.model_version}`]);
+    items.push(["Download", <BatchDownloadButton key="d" job={job} />]);
+  }
   if (r.skipped) items.push(["Outcome", "Skipped"]);
   if (!items.length) return null;
   return (
@@ -381,7 +388,9 @@ export default function JobDetailPage() {
             <CardHeader>
               <div>
                 <CardTitle>Parameters</CardTitle>
-                <CardDescription>As submitted to POST /jobs</CardDescription>
+                <CardDescription>
+                  As submitted to POST {j.type === "batch_predict" ? "/batch-predictions" : "/jobs"}
+                </CardDescription>
               </div>
               <CopyButton
                 value={JSON.stringify(j.params, null, 2)}

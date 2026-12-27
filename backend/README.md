@@ -131,7 +131,7 @@ Driftwise sets `MLFLOW_DISABLE_TELEMETRY=true` unless you set it yourself.
 * **Worker** (`driftwise worker`) — claims jobs from the `jobs` table with an atomic conditional
   `UPDATE`, streams their logs into the row, records results, and runs the policy scheduler that
   queues drift checks. Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`,
-  `seed_demo`.
+  `seed_demo`, `batch_predict`.
 * **Closed loop** — predictions are logged; labels arrive as feedback; drift checks compare a
   window of traffic with the model's reference data; drift queues a retrain that learns from the
   labelled production rows; the promotion gate re-scores the champion on the candidate's hold-out

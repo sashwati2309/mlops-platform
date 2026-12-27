@@ -71,7 +71,7 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_FEATURES` | empty | empty | Fixes optional parts on or off, for example `playground=off,experiments=on`. A part named here can't be changed in the console; the others are chosen under **Settings → Features**. An unknown name stops the start. Names: [Features](user-guide.md#features). |
 | `DRIFTWISE_MLFLOW_UI_URL` | `http://localhost:5000` | `http://localhost:5000` | Link to the MLflow UI shown in the console. Set your public URL (or leave it pointing at an SSH tunnel). Empty = no link. |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | same | Link to the object storage web console shown on the console's System page. The pre-1.0 name `DRIFTWISE_MINIO_CONSOLE_URL` is still read as a deprecated alias (the new name wins when both are set). Empty = no link. |
-| `DRIFTWISE_DATA_DIR` | `/data/datasets` (volume `driftwise-data`, shared by api and worker) | `./.driftwise/data` | Uploaded datasets and reference CSVs. |
+| `DRIFTWISE_DATA_DIR` | `/data/datasets` (volume `driftwise-data`, shared by api and worker) | `./.driftwise/data` | Uploaded datasets, reference CSVs and the files of batch predictions. |
 | `DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | `720` | Lifetime of a console login. Shorter is safer (e.g. `120`). |
 | `DRIFTWISE_CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | same | Comma-separated origins allowed to call the API from a browser. The console on port 3000 is same-origin through nginx and does not need CORS; list only other front-ends. Never `*`. |
 | `DRIFTWISE_RUN_WORKER_IN_PROCESS` | `false` (fixed: the `worker` service does the work) | `false` | `driftwise dev` sets it to `true`. |
@@ -81,6 +81,7 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` | `1.0` | `1.0` | Longest a prediction waits for that re-check before serving the cached model (the check finishes in the background), so a slow MLflow never stalls serving for long. |
 | `DRIFTWISE_MAX_UPLOAD_MB` | `50` | `50` | Largest CSV upload. Enforced while the body streams (limit + 1 MB of multipart framing → `413 payload_too_large`) and on the file (`422 file_too_large`). The web container's nginx follows it ([§4](#4-web-console-container-nginx)). |
 | `DRIFTWISE_MAX_REQUEST_MB` | `10` | `10` | Largest body of any other request (`413 payload_too_large`). |
+| `DRIFTWISE_BATCH_RETENTION_DAYS` | `7` | `7` | Days until the files of [batch predictions](user-guide.md#batch-predictions) are deleted from `DRIFTWISE_DATA_DIR/batch`. The worker that runs the scheduler does it. |
 | `DRIFTWISE_LOGIN_MAX_ATTEMPTS` | `5` | `5` | Failed logins per e-mail **and client IP** within the window before `POST /auth/login` answers `429 rate_limited` with `Retry-After`. A success resets the count; `0` disables the limit. The limiter is in memory, per API process. Behind proxies see [client IP addresses](deployment.md#client-ip-addresses-behind-proxies). |
 | `DRIFTWISE_LOGIN_WINDOW_SECONDS` | `300` | `300` | Sliding window, and lock-out length, for failed logins. |
 | `DRIFTWISE_AUTO_MIGRATE` | not set (`true`) | `true` | Apply database migrations when the API and worker start. Set `false` to run `driftwise migrate` yourself (e.g. as a release step). |

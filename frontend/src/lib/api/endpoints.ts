@@ -82,6 +82,18 @@ export const api = {
   getJob: (id: number) => http.get<T.Job>(`/jobs/${id}`),
   cancelJob: (id: number) => http.post<T.Job>(`/jobs/${id}/cancel`),
 
+  createBatch: (input: { file: File; model_name: string; version?: number }) => {
+    const form = new FormData();
+    form.set("file", input.file);
+    form.set("model_name", input.model_name);
+    if (input.version) form.set("version", String(input.version));
+    return http.post<T.Job>("/batch-predictions", form);
+  },
+  downloadBatch: (job: T.Job) => {
+    const stem = (job.params as T.BatchPredictJobParams).filename.replace(/\.[^.]*$/, "");
+    return downloadFile(`/batch-predictions/${job.id}/download`, `${stem}-predictions.csv`);
+  },
+
   // 7.7 serving, predictions & feedback
   predict: (name: string, body: T.PredictRequest) =>
     http.post<T.PredictResponse>(`/models/${enc(name)}/predict`, body),

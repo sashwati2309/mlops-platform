@@ -120,6 +120,7 @@ export default function JobsListPage() {
                     "retrain_pipeline",
                     "simulate_traffic",
                     "seed_demo",
+                    "batch_predict",
                   ] as const
                 ).map((t) => (
                   <SelectItem key={t} value={t}>

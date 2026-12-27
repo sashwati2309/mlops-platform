@@ -522,7 +522,9 @@ export interface RunDetail extends Run {
 // ---------------------------------------------------------------------------
 
 export type JobType =
-  "train" | "drift_check" | "retrain_pipeline" | "simulate_traffic" | "seed_demo";
+  "train" | "drift_check" | "retrain_pipeline" | "simulate_traffic" | "seed_demo" | "batch_predict";
+/** What POST /jobs accepts; a batch starts with an upload instead. */
+export type LaunchableJobType = Exclude<JobType, "batch_predict">;
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
 export type PromotionReason =
@@ -581,11 +583,21 @@ export interface SimulateTrafficJobParams {
   label_fraction: number;
 }
 
+/** POST /batch-predictions */
+export interface BatchPredictJobParams {
+  /** Id of the stored file. */
+  file: string;
+  filename: string;
+  n_rows: number;
+  version: number;
+}
+
 export type JobParams =
   | TrainJobParams
   | DriftCheckJobParams
   | RetrainJobParams
   | SimulateTrafficJobParams
+  | BatchPredictJobParams
   | Record<string, unknown>;
 
 export interface JobResult {
@@ -603,6 +615,11 @@ export interface JobResult {
   // simulate_traffic
   n?: number;
   labeled?: number;
+  // batch_predict
+  model_version?: number;
+  n_rows?: number;
+  n_failed?: number;
+  expires_at?: ISODateString;
   [key: string]: unknown;
 }
 
@@ -626,7 +643,7 @@ export interface Job {
 }
 
 export interface CreateJobRequest {
-  type: JobType;
+  type: LaunchableJobType;
   model_name: string;
   params: JobParams;
 }

@@ -11,7 +11,7 @@ import pandas as pd
 
 from driftwise.errors import ValidationFailedError
 from driftwise.services import datasets as dataset_service
-from driftwise.services.models import get_registry_version, schema_of
+from driftwise.services.models import schema_of
 from driftwise.services.serving import PredictionService
 
 if TYPE_CHECKING:
@@ -39,16 +39,6 @@ def _load_background(ctx: AppContext, session: Session, model: MLModel) -> pd.Da
     return _background(dataset_service.existing_path(ctx, dataset))
 
 
-def _load(ctx: AppContext, name: str, version: int | None) -> tuple[int, Any]:
-    """The champion from the serving cache, or any other version from the registry."""
-    if version is None or version == ctx.serving.cached_version(name):
-        loaded = ctx.serving.get(name)
-        if version in (None, loaded.version):
-            return loaded.version, loaded.model
-    get_registry_version(ctx, name, int(version))  # 404 for an unknown version
-    return int(version), ctx.registry.load_model(name, version)
-
-
 def explain(
     ctx: AppContext,
     session: Session,
@@ -61,7 +51,7 @@ def explain(
     from driftwise.core.explain import explain_row
 
     schema = schema_of(model)
-    version, estimator = _load(ctx, model.name, version)
+    version, estimator = ctx.serving.load_version(model.name, version)
     row = PredictionService.prepare_frame(schema, [instance])
     background = _load_background(ctx, session, model)[schema.feature_names]
 

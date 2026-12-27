@@ -599,3 +599,25 @@ Same role as `predict`. Versions other than the champion are loaded for each req
 `explanations.test.tsx`, `e2e/model-tools.spec.ts`.
 **Next / caveats:** when regression models arrive, `services/explanations.py` must pass the predicted
 value instead of a probability, and `Contribution.value` must allow text and null.
+
+### X-10c — Batch predictions  (2026-12-27, branch `local/x-cards`)
+**What:** feature `batch_scoring`: `services/batch.py`, job type `batch_predict`, `POST
+/batch-predictions`, `GET /batch-predictions/{job_id}/download`, page `/models/:name/batch` (from the
+Playground and the model menu), setting `DRIFTWISE_BATCH_RETENTION_DAYS`. No migration.
+**Why:** many users have a file, not a program.
+**Decisions:**
+- Batch rows do not go into the prediction log or the prediction metrics: a file is often old or trial
+  data and would distort drift checks, live accuracy and retraining.
+- Bad rows stay in place with a reason instead of failing the file; the job fails when no row can be
+  scored. Structure problems (missing columns, uneven rows) are refused at upload.
+- The version is fixed at upload. `POST /jobs` does not accept `batch_predict`, so nobody can name a file.
+- Files are read as text with Python's `csv`, in chunks of 5,000 rows, so original cells are returned
+  unchanged. 200,000 rows with 4 inputs took 2.4 s, with the same peak memory as 20,000 rows.
+- The result appears only when complete (`.part`, then a rename). There is no automatic retry: a job
+  whose worker died is marked failed as before, and the user uploads again. The scheduler's worker
+  deletes everything in `DATA_DIR/batch` after the retention time, including such leftovers.
+- The checks of dataset uploads moved to `datasets.check_file`, the drop zone to `csv-upload.tsx`; both
+  are used by datasets and batches.
+**Tests:** `test_batch.py`, `batch.test.tsx`, `e2e/model-tools.spec.ts`.
+**Next / caveats:** API and worker must share `DATA_DIR`, as for datasets. With regression models, the
+probability columns must go.

@@ -121,6 +121,10 @@ class Settings(BaseSettings):
         default=10, ge=1, description="Largest accepted request body (uploads use MAX_UPLOAD_MB)."
     )
 
+    batch_retention_days: int = Field(
+        default=7, ge=1, description="Days until the files of batch predictions are deleted."
+    )
+
     login_max_attempts: int = Field(
         default=5,
         ge=0,

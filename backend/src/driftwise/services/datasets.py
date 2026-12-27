@@ -294,6 +294,31 @@ def _check_target_has_classes(frame: pd.DataFrame, target: str) -> None:
     )
 
 
+def check_file(ctx: AppContext, filename: str, content: bytes) -> str:
+    """Checks for every uploaded CSV, before it is parsed. Returns the bare file name."""
+    basename = upload_basename(filename)
+    extension = Path(basename).suffix.lower()
+    if extension not in ALLOWED_EXTENSIONS:
+        raise ValidationFailedError(
+            f"Only CSV files can be uploaded (got '{extension}')",
+            code="unsupported_file_type",
+            details={"allowed": sorted(e for e in ALLOWED_EXTENSIONS if e)},
+        )
+    limit = ctx.settings.max_upload_mb * 1024 * 1024
+    if len(content) > limit:
+        raise ValidationFailedError(
+            f"File is larger than {ctx.settings.max_upload_mb} MB", code="file_too_large"
+        )
+    if not content.strip():
+        raise ValidationFailedError("The uploaded file is empty", code="empty_file")
+    if b"\x00" in content[:65536]:
+        raise ValidationFailedError(
+            "The file looks binary, not like a CSV text file", code="invalid_csv"
+        )
+    _check_header(content)
+    return basename
+
+
 def create_from_upload(
     ctx: AppContext,
     session: Session,
@@ -314,26 +339,7 @@ def create_from_upload(
             code="invalid_kind",
             details={"allowed": DATASET_KINDS},
         )
-    basename = upload_basename(filename)
-    stem, extension = Path(basename).stem, Path(basename).suffix.lower()
-    if extension not in ALLOWED_EXTENSIONS:
-        raise ValidationFailedError(
-            f"Only CSV files can be uploaded (got '{extension}')",
-            code="unsupported_file_type",
-            details={"allowed": sorted(e for e in ALLOWED_EXTENSIONS if e)},
-        )
-    limit = ctx.settings.max_upload_mb * 1024 * 1024
-    if len(content) > limit:
-        raise ValidationFailedError(
-            f"File is larger than {ctx.settings.max_upload_mb} MB", code="file_too_large"
-        )
-    if not content.strip():
-        raise ValidationFailedError("The uploaded file is empty", code="empty_file")
-    if b"\x00" in content[:65536]:
-        raise ValidationFailedError(
-            "The file looks binary, not like a CSV text file", code="invalid_csv"
-        )
-    _check_header(content)
+    stem = Path(check_file(ctx, filename, content)).stem
     try:
         # utf-8-sig drops the byte-order mark Excel on Windows writes before the first header.
         frame = pd.read_csv(io.BytesIO(content), encoding="utf-8-sig", nrows=MAX_ROWS + 1)

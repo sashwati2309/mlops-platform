@@ -11,8 +11,8 @@ from collections.abc import Callable
 from typing import Any
 
 from driftwise.errors import NotFoundError, ValidationFailedError
+from driftwise.services import batch, monitoring, simulation, training
 from driftwise.services import models as model_service
-from driftwise.services import monitoring, simulation, training
 from driftwise.worker.context import JobContext
 
 Handler = Callable[[JobContext], dict[str, Any]]
@@ -135,10 +135,17 @@ def handle_seed_demo(job: JobContext) -> dict[str, Any]:
     return seed.seed_demo(job.app, progress=job.progress, log=job.logger.info)
 
 
+def handle_batch_predict(job: JobContext) -> dict[str, Any]:
+    with job.session() as session:
+        model = _model(job, session)
+    return batch.run(job.app, model, job.params, progress=job.progress, log=job.logger.info)
+
+
 HANDLERS: dict[str, Handler] = {
     "train": handle_train,
     "drift_check": handle_drift_check,
     "retrain_pipeline": handle_retrain_pipeline,
     "simulate_traffic": handle_simulate_traffic,
     "seed_demo": handle_seed_demo,
+    "batch_predict": handle_batch_predict,
 }

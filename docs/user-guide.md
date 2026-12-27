@@ -27,6 +27,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Promotion gate, promote and rollback](#promotion-gate-promote-and-rollback)
 * [Serving predictions](#serving-predictions)
 * [Why this prediction?](#why-this-prediction)
+* [Batch predictions](#batch-predictions)
 * [Sending ground-truth feedback](#sending-ground-truth-feedback)
 * [Connecting your own programs](#connecting-your-own-programs)
 * [Asking an AI tool](#asking-an-ai-tool)
@@ -544,6 +545,33 @@ random choices are fixed, so the same row always gets the same explanation.
   reliable.
 * The comparison uses the model's *current* reference dataset, also for older versions.
 
+## Batch predictions
+
+Score a whole CSV at once, for example last week's measurements, without writing code.
+
+1. In the **Playground**, press **Score a file**, or choose **Batch predictions** in the arrow menu of
+   a model's page.
+2. Drop a CSV with a header row. It needs one column for each input of the model; the page checks that
+   before you upload. Other columns, such as an id, are kept.
+3. Choose a version if you don't want the champion, and press **Score file**.
+4. The file appears under **Recent batches** with its progress; you can cancel it or leave the page.
+   Press **CSV** to download the result, there or on the job's page.
+
+The result is your file with these columns added: `prediction`, one `probability_…` per class,
+`model_version` and `error`. A row with an empty or invalid input has no prediction, and `error` says
+why.
+
+**Limits**
+
+* You need the Editor role. The limits of [dataset uploads](#datasets) apply: 50 MB (your
+  operator can change that), 1,000,000 rows and 500 columns.
+* Results are deleted after 7 days (`DRIFTWISE_BATCH_RETENTION_DAYS`), the uploaded file as soon as it is
+  scored.
+* The rows do **not** go into the prediction log, so they don't count for drift checks, live accuracy or
+  retraining. Use the [API](#from-code-api-keys) for real traffic that should be monitored.
+* A text cell that starts like a formula (`=`, `+`, `-`, `@`) gets a leading apostrophe, so that a
+  spreadsheet does not run it. Numbers are unchanged.
+
 ## Sending ground-truth feedback
 
 Ground truth often arrives later than the prediction: a loan defaults months later, an inspector
@@ -772,8 +800,8 @@ auto-promote off where a human must approve every model change. More guidance pe
 </picture>
 
 Everything that takes time is a **job**: `train`, `drift_check`, `retrain_pipeline` (drift check,
-then train and gate if drift is found or *Force retrain* is set), `simulate_traffic` and
-`seed_demo`. The jobs table refreshes every two seconds while jobs are active and filters by
+then train and gate if drift is found or *Force retrain* is set), `simulate_traffic`,
+`seed_demo` and `batch_predict` (see [Batch predictions](#batch-predictions)). The jobs table refreshes every two seconds while jobs are active and filters by
 status, type and model. Each job records its **trigger**: `manual` (console), `api`,
 `schedule` (policy scheduler), `drift` (queued by a drift check) or `seed`.
 
@@ -907,6 +935,7 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Connect page | `connect` | on | [Address, keys and ready-to-copy code](#connecting-your-own-programs) for your own programs. The API itself stays on. |
 | MCP server | `mcp` | off | Lets [AI tools such as Claude](#asking-an-ai-tool) read this workspace with an API key. |
 | Prediction explanations | `explanations` | on | How far each input pushed a prediction, see [Why this prediction?](#why-this-prediction). |
+| Batch predictions | `batch_scoring` | on | Upload a CSV and download it with predictions, see [Batch predictions](#batch-predictions). |
 | Model cards | `model_cards` | on | A one-page summary per version, see [Model cards](#model-cards). |
 
 ## Alerts

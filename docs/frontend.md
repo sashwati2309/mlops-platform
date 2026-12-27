@@ -54,6 +54,7 @@ flowchart TB
 | `/models`, `/models/:name`, `/models/:name/:tab` | Models list, model detail (tabs `overview · versions · monitoring · predictions · policy`) |
 | `/models/:name/versions/:version`, `/models/:name/compare?versions=3,4` | Version detail, version compare |
 | `/models/:name/versions/:version/card` | Model card: print layout and Markdown download (feature `model_cards`) |
+| `/models/:name/batch` | Batch predictions: upload, progress, download (feature `batch_scoring`) |
 | `/experiments`, `/runs/:runId` | Experiments & runs |
 | `/jobs`, `/jobs/:id` | Jobs list, job detail (live logs) |
 | `/monitoring`, `/monitoring/reports/:id` | Fleet monitoring, drift report |

@@ -228,7 +228,8 @@ stateDiagram-v2
   `cancel_requested` and checks it between steps.
 * **Heartbeats.** Workers write `worker_heartbeats`; running jobs of a worker silent for two
   minutes are marked failed. `/system/health` reports the worker as down without heartbeats.
-* **Job types:** `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`.
+* **Job types:** `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`,
+  `batch_predict`.
   **Triggers:** `manual`, `api`, `schedule`, `drift`, `seed`.
 
 ### Alert delivery

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from driftwise.db.base import utcnow
 from driftwise.db.models import WorkerHeartbeat
 from driftwise.errors import DriftwiseError
-from driftwise.services import alerts
+from driftwise.services import alerts, batch
 from driftwise.services import jobs as job_service
 from driftwise.worker import scheduler
 from driftwise.worker.context import JobCancelled, JobContext, JobLogHandler, sanitize
@@ -184,6 +184,7 @@ class Worker:
         if not force and now - self._last_tick < self.ctx.settings.scheduler_tick_seconds:
             return []
         self._last_tick = now
+        batch.remove_expired(self.ctx)
         with self.ctx.db.session() as session:
             return scheduler.tick(session)
 

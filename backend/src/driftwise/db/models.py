@@ -26,7 +26,14 @@ from driftwise.core.promotion import DEFAULT_GUARDRAIL_METRICS
 from driftwise.db.base import Base, UTCDateTime, utcnow
 
 ROLES = ("viewer", "editor", "admin")
-JOB_TYPES = ("train", "drift_check", "retrain_pipeline", "simulate_traffic", "seed_demo")
+JOB_TYPES = (
+    "train",
+    "drift_check",
+    "retrain_pipeline",
+    "simulate_traffic",
+    "seed_demo",
+    "batch_predict",
+)
 JOB_STATUSES = ("queued", "running", "succeeded", "failed", "cancelled")
 JOB_TRIGGERS = ("manual", "schedule", "drift", "api", "seed")
 PREDICTION_SOURCES = ("api", "ui", "simulator")

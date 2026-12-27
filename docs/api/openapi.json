@@ -3714,6 +3714,198 @@
         }
       }
     },
+    "/api/v1/batch-predictions": {
+      "post": {
+        "tags": [
+          "predictions"
+        ],
+        "summary": "Score a CSV",
+        "description": "Queue a `batch_predict` job. Poll `GET /jobs/{id}`, then download the result.\n\nThe result has the columns of the upload plus `prediction`, one `probability_<class>` per\nclass, `model_version` and `error`. A row with an empty or invalid input keeps its place,\nwithout a prediction. The rows are not added to the prediction log.",
+        "operationId": "create_batch_api_v1_batch_predictions_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_batch_api_v1_batch_predictions_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/batch-predictions/{job_id}/download": {
+      "get": {
+        "tags": [
+          "predictions"
+        ],
+        "summary": "Download the result",
+        "description": "The scored CSV. `409 result_not_ready` until the job succeeds, `404 result_expired` later.\n\nText that a spreadsheet could run as a formula starts with an apostrophe.",
+        "operationId": "download_batch_api_v1_batch_predictions__job_id__download_get",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/models/{name}/drift/reports": {
       "get": {
         "tags": [
@@ -4172,10 +4364,10 @@
                   "type": "null"
                 }
               ],
-              "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo. Unknown values answer 422 `invalid_filter`.",
+              "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo, batch_predict. Unknown values answer 422 `invalid_filter`.",
               "title": "Type"
             },
-            "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo. Unknown values answer 422 `invalid_filter`."
+            "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo, batch_predict. Unknown values answer 422 `invalid_filter`."
           },
           {
             "name": "limit",
@@ -5612,6 +5804,40 @@
         ],
         "title": "ApiKeyCreated"
       },
+      "Body_create_batch_api_v1_batch_predictions_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "CSV file with a column for every input."
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Default: the champion."
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "model_name"
+        ],
+        "title": "Body_create_batch_api_v1_batch_predictions_post"
+      },
       "Body_upload_dataset_api_v1_datasets_post": {
         "properties": {
           "file": {
@@ -7047,13 +7273,21 @@
             "title": "Id"
           },
           "type": {
-            "type": "string",
-            "enum": [
-              "train",
-              "drift_check",
-              "retrain_pipeline",
-              "simulate_traffic",
-              "seed_demo"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "train",
+                  "drift_check",
+                  "retrain_pipeline",
+                  "simulate_traffic",
+                  "seed_demo"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "batch_predict"
+              }
             ],
             "title": "Type"
           },
@@ -10558,7 +10792,7 @@
     },
     {
       "name": "predictions",
-      "description": "Online serving, prediction log and feedback."
+      "description": "Online and batch serving, prediction log and feedback."
     },
     {
       "name": "monitoring",

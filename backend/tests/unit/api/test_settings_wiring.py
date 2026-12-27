@@ -43,6 +43,7 @@ def test_compose_passes_the_setting(field: str, backend_env: dict[str, str]) -> 
 @pytest.mark.parametrize(
     "field",
     [
+        "batch_retention_days",
         "login_max_attempts",
         "login_window_seconds",
         "max_request_mb",

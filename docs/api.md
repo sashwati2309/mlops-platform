@@ -379,6 +379,8 @@ last, so a rollback from v3 to v2 makes v3 the new `previous`, and a second roll
 |---|---|---|---|
 | POST | `/models/{name}/predict` | editor / API key | Score up to 1000 rows with the champion |
 | POST | `/models/{name}/explain` | editor / API key | How far each input moved one prediction |
+| POST | `/batch-predictions` (multipart: `file`, `model_name`, `version?`) | editor / API key | Score a CSV in a background job → 201 `Job` |
+| GET | `/batch-predictions/{job_id}/download` | editor / API key | The scored CSV |
 | GET | `/models/{name}/predictions?labeled=&limit=&offset=` | viewer | Prediction log |
 | POST | `/predictions/{id}/feedback` | editor / API key | Attach the true label to one prediction |
 | POST | `/models/{name}/feedback` | editor / API key | Label many predictions |
@@ -523,6 +525,31 @@ The contributions are sampled Shapley values with a fixed seed, so the same requ
 same answer. Nothing is written to the prediction log. Input errors are the same as for `predict`;
 `403 feature_disabled` when the `explanations` part is off.
 
+### Batch predictions
+
+```bash
+curl -s -X POST $B/batch-predictions -H "$H" -F file=@flowers.csv -F model_name=iris-classifier
+curl -s $B/jobs/42 -H "$H"                      # until "status" is "succeeded"
+curl -s $B/batch-predictions/42/download -H "$H" -o flowers-predictions.csv
+```
+
+The CSV needs a header with every input of the model; other columns are kept. The limits of dataset
+uploads apply (`MAX_UPLOAD_MB`, 1,000,000 rows, 500 columns). A wrong file is refused at once:
+`422 schema_mismatch`, `invalid_csv`, `duplicate_columns`, `empty_file`, `too_many_rows`,
+`unsupported_file_type` or `file_too_large`. The version is fixed at upload: the champion of that
+moment, or `version`.
+
+The result has the uploaded columns plus `prediction`, `probability_<class>` for each class,
+`model_version` and `error`. If the file already has such a column, the new one gets `_2`. A row with
+an empty or invalid input stays in its place with the reason in `error`; the job fails only when no row
+can be scored. Text that a spreadsheet could run as a formula gets a leading apostrophe; numbers stay
+as they are.
+
+The job's `result` is `{model_version, n_rows, n_failed, expires_at}`. The download answers
+`409 result_not_ready` before the job has succeeded and `404 result_expired` after
+`DRIFTWISE_BATCH_RETENTION_DAYS` (7). The upload is deleted when its job ends. The rows are not added to
+the prediction log.
+
 ## 6. Monitoring and drift
 
 | Method | Path | Role | Purpose |
@@ -631,9 +658,10 @@ curl -s $B/monitoring/summary -H "$H"
 | `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` |
 | `simulate_traffic` | `n` (200), `drift` (0–1), `drift_features?`, `label_fraction` (0.5), `noise?`, `seed?` | `n`, `labeled` |
 | `seed_demo` (admin) | — | seed summary |
+| `batch_predict` (not through `POST /jobs`, see [§5](#batch-predictions)) | `file`, `filename`, `n_rows`, `version` | `model_version`, `n_rows`, `n_failed`, `expires_at` |
 
 `status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
-`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo` (one value or a comma list); an
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict` (one value or a comma list); an
 unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
 empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
 

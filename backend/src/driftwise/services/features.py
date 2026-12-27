@@ -87,7 +87,6 @@ FEATURES: dict[str, Feature] = {
             "batch_scoring",
             "Batch predictions",
             "Upload a CSV and download it with predictions.",
-            available=False,
         ),
         Feature(
             "lineage",

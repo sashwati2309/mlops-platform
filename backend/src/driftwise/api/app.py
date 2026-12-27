@@ -27,6 +27,7 @@ from driftwise.api.middleware import (
 from driftwise.api.routers import (
     alerts,
     auth,
+    batch,
     datasets,
     events,
     experiments,
@@ -74,7 +75,10 @@ TAGS = [
     {"name": "system", "description": "Health, readiness, metrics and product info."},
     {"name": "overview", "description": "Fleet-level KPIs and activity."},
     {"name": "models", "description": "Models, versions, promotion and rollback."},
-    {"name": "predictions", "description": "Online serving, prediction log and feedback."},
+    {
+        "name": "predictions",
+        "description": "Online and batch serving, prediction log and feedback.",
+    },
     {"name": "monitoring", "description": "Drift reports, timelines and checks."},
     {"name": "jobs", "description": "Background jobs: training, drift checks, retraining."},
     {"name": "experiments", "description": "MLflow experiments and runs."},
@@ -138,7 +142,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         default_limit=settings.max_request_mb * mib,
         # Multipart framing adds a little on top of the file itself.
         upload_limit=settings.max_upload_mb * mib + mib,
-        upload_paths=(f"{API_PREFIX}/datasets",),
+        upload_paths=(f"{API_PREFIX}/datasets", f"{API_PREFIX}/batch-predictions"),
     )
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
@@ -164,6 +168,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         live,
         models,
         predictions,
+        batch,
         monitoring,
         jobs,
         experiments,

@@ -14,6 +14,7 @@ const PAGES: [string, string][] = [
   ["archived models", "/models?archived=1"],
   ["model detail", "/models/iris-classifier"],
   ["versions", "/models/iris-classifier/versions"],
+  ["batch predictions", "/models/iris-classifier/batch"],
   ["model card", "/models/iris-classifier/versions/4/card"],
   ["model monitoring", "/models/iris-classifier/monitoring"],
   ["policy", "/models/breast-cancer-screening/policy"],
