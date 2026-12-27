@@ -131,6 +131,10 @@ against a Postgres 16 service with this variable set.
 | `tests/integration/test_openapi_snapshot.py` | `docs/api/openapi.json` matches the code (regenerate with `driftwise export-openapi docs/api/openapi.json`). |
 | `tests/unit/core/test_drift.py` | Known shifts are detected, identical data is not flagged, JSON-safe output, PSI properties. |
 
+**The Python client** (`clients/python`) has its own tests. They start the real API with a trained model
+and call it over HTTP, with the fixtures of the backend: `make test-client`, or `pytest` in
+`clients/python` with the backend's environment.
+
 ## 4. Frontend tests
 
 ```bash
@@ -229,10 +233,10 @@ flowchart LR
 
 | Job | Fails when |
 |---|---|
-| backend | lint, formatting, a type error, a failing test (on any Python/database combination), coverage below 85 % |
+| backend | lint, formatting, a type error, a failing test (on any Python/database combination), coverage below 85 %; the same checks for `clients/python` |
 | frontend | lint warning, formatting, type error, failing test, coverage below threshold, build error, or mock/dev artefacts (MSW, the `/__ui` gallery, source maps) or a chunk over 500 kB in the production build (`scripts/check-dist.mjs`) |
 | e2e | a journey fails (report and traces uploaded as artifacts) |
-| security | `pip-audit` finds a known vulnerability in a backend dependency (accepted advisories are listed with their reason in the workflow), `bandit` reports an issue in `backend/src`, or `npm audit --omit=dev` finds a high-severity advisory |
+| security | `pip-audit` finds a known vulnerability in a backend dependency (accepted advisories are listed with their reason in the workflow), `bandit` reports an issue in `backend/src` or `clients/python/src`, or `npm audit --omit=dev` finds a high-severity advisory |
 | infra | invalid compose file, shell or PowerShell error, invalid workflow or Dependabot config |
 | docker | an image does not build |
 | compose-smoke | the stack does not become healthy with demo data, or the smoke test fails (logs uploaded) |
@@ -268,8 +272,9 @@ The owner's rule for this repository: **dry-run and test everything before every
 
 1. Run what you touched, for real: the CLI command, the script, the compose change, the page in
    the browser (`make dev-mock` is enough for UI work).
-2. Run the checks: `make lint` and the relevant suites (`make test-backend`, `make test-frontend`,
-   `npm run test:e2e`, `make test-infra`). Run everything before opening a pull request: `make test`.
+2. Run the checks: `make lint` and the relevant suites (`make test-backend`, `make test-client`,
+   `make test-frontend`, `npm run test:e2e`, `make test-infra`). Run everything before opening a
+   pull request: `make test`.
 3. Record exact commands and results (pass counts, coverage) in the commit message's `Tests:`
    section, for example:
 

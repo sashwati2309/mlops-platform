@@ -962,7 +962,8 @@ after 30 s, 2 min, 10 min and 1 h; every other answer is final. Redirects are no
 
 ### Python example
 
-Run against the same dev server (it printed `200 setosa 200 True`):
+The [Python client](../clients/python/README.md) in this repository does the same with less code. Without
+it, any HTTP library works:
 
 ```python
 import os

@@ -21,8 +21,9 @@
       dev-mock        Frontend only, with the mock API (no backend needed)
 
     Quality
-      test            Backend and frontend test suites with coverage
+      test            Backend, client and frontend test suites
       test-backend    pytest with coverage
+      test-client     pytest of the Python client against the real API
       test-frontend   vitest with coverage
       test-infra      Validate compose files, lint scripts, test the bucket init
       lint            ruff, ruff format --check, mypy, eslint, tsc, prettier --check
@@ -57,8 +58,8 @@
 param(
     [Parameter(Position = 0)]
     [ValidateSet('help', 'up', 'demo', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
-        'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-frontend', 'test-infra',
-        'lint', 'format', 'doctor')]
+        'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-client', 'test-frontend',
+        'test-infra', 'lint', 'format', 'doctor')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -272,11 +273,11 @@ function Invoke-Setup {
         }
     }
     if ($uv) {
-        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]')
+        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python')
     }
     else {
         Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'pip')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]')
+        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python')
     }
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('ci') }
     Write-Ok 'Setup complete - next: .\scripts\dev.ps1 dev'
@@ -318,6 +319,13 @@ function Invoke-TestBackend {
     }
 }
 
+function Invoke-TestClient {
+    Assert-Prerequisite 'venv'
+    & $VenvPython -c 'import driftwise_client' 2>$null
+    if ($LASTEXITCODE -ne 0) { Stop-WithError 'The Python client is not installed in backend\.venv - run: .\scripts\dev.ps1 setup' }
+    Invoke-InDirectory 'clients/python' { Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pytest') }
+}
+
 function Invoke-TestFrontend {
     Assert-Prerequisite 'node_modules'
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('run', 'test:coverage') }
@@ -348,10 +356,12 @@ function Invoke-TestInfra {
 
 function Invoke-Lint {
     Assert-Prerequisite @('venv', 'node_modules')
-    Invoke-InDirectory 'backend' {
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '.')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '--check', '.')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'mypy')
+    foreach ($directory in @('backend', 'clients/python')) {
+        Invoke-InDirectory $directory {
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '.')
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '--check', '.')
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'mypy')
+        }
     }
     Invoke-InDirectory 'frontend' {
         Invoke-Native -FilePath 'npm' -ArgumentList @('run', 'lint')
@@ -363,9 +373,11 @@ function Invoke-Lint {
 
 function Invoke-Format {
     Assert-Prerequisite @('venv', 'node_modules')
-    Invoke-InDirectory 'backend' {
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '--fix', '.')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '.')
+    foreach ($directory in @('backend', 'clients/python')) {
+        Invoke-InDirectory $directory {
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '--fix', '.')
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '.')
+        }
     }
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('run', 'format') }
     Write-Ok 'Formatted'
@@ -396,8 +408,9 @@ switch ($Command) {
         Write-Step 'Console with the mock API on http://localhost:5173 (no backend needed)'
         Invoke-InDirectory 'frontend' { & npm run dev:mock }
     }
-    'test' { Invoke-TestBackend; Invoke-TestFrontend; Write-Ok 'All test suites passed' }
+    'test' { Invoke-TestBackend; Invoke-TestClient; Invoke-TestFrontend; Write-Ok 'All test suites passed' }
     'test-backend' { Invoke-TestBackend }
+    'test-client' { Invoke-TestClient }
     'test-frontend' { Invoke-TestFrontend }
     'test-infra' { Invoke-TestInfra }
     'lint' { Invoke-Lint }

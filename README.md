@@ -207,6 +207,7 @@ Every screen, in both themes, is in the [user guide](docs/user-guide.md).
 ```text
 .
 ├── backend/                    Python package `driftwise`
+├── clients/python/             Python client for the API
 │   ├── src/driftwise/
 │   │   ├── core/               pure ML library: schema, datasets, training, evaluation,
 │   │   │                       drift, promotion, registry (MLflow), simulator

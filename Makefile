@@ -15,7 +15,7 @@ YES ?=
 SMOKE_ARGS ?=
 
 .PHONY: help up demo down clean logs ps build smoke setup dev dev-demo dev-mock \
-        test test-backend test-frontend test-infra lint format doctor
+        test test-backend test-client test-frontend test-infra lint format doctor
 
 help: ## Show this help
 	@awk 'BEGIN { FS = ":.*## "; printf "\nUsage: make \033[36m<target>\033[0m [VAR=value]\n" } \
@@ -65,11 +65,14 @@ dev-mock: ## Frontend only, with the mock API (no backend needed)
 
 ##@ Quality
 
-test: ## Run backend and frontend tests with coverage
+test: ## Run backend, client and frontend tests
 	@$(DEV) test
 
 test-backend: ## Run backend tests (pytest + coverage)
 	@$(DEV) test-backend
+
+test-client: ## Run the Python client's tests against the real API
+	@$(DEV) test-client
 
 test-frontend: ## Run frontend tests (vitest + coverage)
 	@$(DEV) test-frontend

@@ -16,6 +16,18 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: pip
+    directory: /clients/python
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      client:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: pip
     directory: /docker/mlflow
     schedule:
       interval: weekly

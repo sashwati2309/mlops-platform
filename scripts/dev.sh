@@ -20,8 +20,9 @@
 #   dev-mock        Frontend only, with the mock API (no backend needed)
 #
 # Quality
-#   test            Backend and frontend test suites with coverage
+#   test            Backend, client and frontend test suites
 #   test-backend    pytest with coverage
+#   test-client     pytest of the Python client against the real API
 #   test-frontend   vitest with coverage
 #   test-infra      Validate compose files, lint scripts, test the bucket init
 #   lint            ruff, ruff format --check, mypy, eslint, tsc, prettier --check
@@ -163,10 +164,10 @@ cmd_setup() {
     if command -v uv >/dev/null; then run uv venv "$VENV"; else run "$PYTHON" -m venv "$VENV"; fi
   fi
   if command -v uv >/dev/null; then
-    run uv pip install --python "$VENV_PY" -c backend/requirements-dev.lock -e "backend[dev]"
+    run uv pip install --python "$VENV_PY" -c backend/requirements-dev.lock -e "backend[dev]" -e clients/python
   else
     run "$VENV_PY" -m pip install --upgrade pip
-    run "$VENV_PY" -m pip install -c backend/requirements-dev.lock -e "backend[dev]"
+    run "$VENV_PY" -m pip install -c backend/requirements-dev.lock -e "backend[dev]" -e clients/python
   fi
   (cd frontend && run npm ci)
   ok "Setup complete — next: scripts/dev.sh dev"
@@ -201,12 +202,19 @@ cmd_test_backend() {
   (cd backend && run "$VENV_PY" -m pytest --cov --cov-report=term-missing --cov-report=xml "$@")
 }
 
+cmd_test_client() {
+  need venv
+  "$VENV_PY" -c 'import driftwise_client' 2>/dev/null \
+    || die "The Python client is not installed in backend/.venv — run: scripts/dev.sh setup"
+  (cd clients/python && run "$VENV_PY" -m pytest "$@")
+}
+
 cmd_test_frontend() {
   need node_modules
   (cd frontend && run npm run test:coverage -- "$@")
 }
 
-cmd_test() { cmd_test_backend; cmd_test_frontend; ok "All test suites passed"; }
+cmd_test() { cmd_test_backend; cmd_test_client; cmd_test_frontend; ok "All test suites passed"; }
 
 cmd_test_infra() {
   need docker
@@ -237,14 +245,20 @@ cmd_test_infra() {
 
 cmd_lint() {
   need venv; need node_modules
-  (cd backend && run "$VENV_PY" -m ruff check . && run "$VENV_PY" -m ruff format --check . && run "$VENV_PY" -m mypy)
+  local dir
+  for dir in backend clients/python; do
+    (cd "$dir" && run "$VENV_PY" -m ruff check . && run "$VENV_PY" -m ruff format --check . && run "$VENV_PY" -m mypy)
+  done
   (cd frontend && run npm run lint && run npm run typecheck && run npm run format:check)
   ok "Lint passed"
 }
 
 cmd_format() {
   need venv; need node_modules
-  (cd backend && run "$VENV_PY" -m ruff check --fix . && run "$VENV_PY" -m ruff format .)
+  local dir
+  for dir in backend clients/python; do
+    (cd "$dir" && run "$VENV_PY" -m ruff check --fix . && run "$VENV_PY" -m ruff format .)
+  done
   (cd frontend && run npm run format)
   ok "Formatted"
 }
@@ -268,6 +282,7 @@ case "$command" in
   dev-mock) cmd_dev_mock ;;
   test) cmd_test ;;
   test-backend) cmd_test_backend "$@" ;;
+  test-client) cmd_test_client "$@" ;;
   test-frontend) cmd_test_frontend "$@" ;;
   test-infra) cmd_test_infra ;;
   lint) cmd_lint ;;

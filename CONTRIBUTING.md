@@ -170,6 +170,7 @@ These rules are not optional — they are what keeps Driftwise shippable.
 |---|---|
 | Backend lint + types | `make lint` (ruff check, ruff format --check, mypy + frontend checks) |
 | Backend tests | `make test-backend` (`pytest -m "not integration"` for a quick unit-only run) |
+| Python client | `make test-client` |
 | Frontend tests | `make test-frontend` |
 | End-to-end | `cd frontend && npm run test:e2e` |
 | Compose files, scripts, workflows | `make test-infra` |

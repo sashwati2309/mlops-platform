@@ -464,15 +464,16 @@ curl -s -X POST http://localhost:3000/api/v1/models/iris-classifier/predict \
  "latency_ms": 7.4}
 ```
 
-```python
-import os
-import httpx
+With the [Python client](../clients/python/README.md) (`pip install ./clients/python`):
 
-api = httpx.Client(base_url="http://localhost:3000/api/v1",
-                   headers={"X-API-Key": os.environ["DRIFTWISE_API_KEY"]})
-result = api.post("/models/iris-classifier/predict", json={"instances": [
-    {"sepal_length": 6.7, "sepal_width": 3.0, "petal_length": 5.8, "petal_width": 2.2}]}).json()
-prediction = result["predictions"][0]          # keep prediction["id"] for feedback
+```python
+from driftwise_client import Client
+
+with Client("http://localhost:3000") as client:    # the key comes from DRIFTWISE_API_KEY
+    result = client.predict("iris-classifier", [
+        {"sepal_length": 6.7, "sepal_width": 3.0, "petal_length": 5.8, "petal_width": 2.2}])
+    prediction = result["predictions"][0]          # keep prediction["id"] for feedback
+    client.send_feedback(prediction["id"], "virginica")
 ```
 
 Port 3000 is the console's nginx, which forwards `/api`; you can also call the API directly on
@@ -520,7 +521,8 @@ data** when *Include feedback* / *Learn from production* is on.
    address, the model and a real row from its reference data, so it runs as it is once
    `DRIFTWISE_API_KEY` holds your key.
 
-**API reference** opens the interactive list of every endpoint.
+The Python tab uses the small client in `clients/python`; its [README](../clients/python/README.md) lists
+every method and error. **API reference** opens the interactive list of every endpoint.
 
 ### Access level and expiry
 
