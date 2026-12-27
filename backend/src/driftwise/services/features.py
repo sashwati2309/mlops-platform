@@ -72,7 +72,6 @@ FEATURES: dict[str, Feature] = {
             "MCP server",
             "Lets AI tools such as Claude read this workspace with an API key.",
             default=False,
-            available=False,
         ),
         Feature(
             "model_cards",

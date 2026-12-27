@@ -27,6 +27,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Serving predictions](#serving-predictions)
 * [Sending ground-truth feedback](#sending-ground-truth-feedback)
 * [Connecting your own programs](#connecting-your-own-programs)
+* [Asking an AI tool](#asking-an-ai-tool)
 * [Monitoring drift](#monitoring-drift)
 * [Automation policies](#automation-policies)
 * [Jobs and logs](#jobs-and-logs)
@@ -517,7 +518,8 @@ data** when *Include feedback* / *Learn from production* is on.
 1. **Address.** Copy it. It is the address of the console plus `/api/v1`.
 2. **Key.** Choose **Create a key**, give it a name, and pick the access level and the expiry. Copy the
    key now; it is not shown again. Viewers cannot create keys and see whom to ask.
-3. **Code.** Pick a model and a language: curl, Python or JavaScript. The code already contains the
+3. **Code.** Pick a model and a language: curl, Python or JavaScript. **Claude** is there too while the
+   [MCP server](#asking-an-ai-tool) is switched on. The code already contains the
    address, the model and a real row from its reference data, so it runs as it is once
    `DRIFTWISE_API_KEY` holds your key.
 
@@ -544,6 +546,94 @@ one before that. The level and the expiry of a key cannot be changed later. Keys
 * The code shows the address at which you opened the console. If other machines reach it under another
   name, open the console under that name.
 * A model without a champion answers `409 no_champion` until a version is promoted.
+
+## Asking an AI tool
+
+Claude and other AI tools that speak MCP (Model Context Protocol) can read your workspace and answer
+questions about it: "How are my models doing?", "Why is the Iris classifier drifting?", "What did last
+night's failed job say?". They can **only read**. To train, approve or roll back, use the console.
+
+> What the tool reads is sent to the AI service behind it: model and feature names, scores, drift
+> statistics, events with the e-mail addresses of who did what, and job logs. It never gets single
+> predictions, dataset rows, passwords or keys. This is why the part is off until an admin switches it on.
+
+### Set it up
+
+1. An admin switches on **MCP server** under **Settings → Features**.
+2. An editor or admin creates a key under **Settings → API keys** with **Read** access.
+3. On the computer where the AI tool runs, install the server from a copy of the repository. It needs
+   Python 3.11 or newer:
+
+   ```bash
+   pip install "./clients/python[mcp]"
+   ```
+
+4. Add it to your tool. **Connect → Claude** in the console shows the same with your address filled in.
+
+**Claude Code:** run this in a terminal, then check with `claude mcp list`:
+
+```bash
+claude mcp add --env DRIFTWISE_API_URL=http://localhost:3000 --env DRIFTWISE_API_KEY=dw_... \
+  --transport stdio driftwise -- driftwise-mcp
+```
+
+**Claude Desktop:** open `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`,
+Windows: `%APPDATA%\Claude\`), add this, and restart the app:
+
+```json
+{
+  "mcpServers": {
+    "driftwise": {
+      "command": "driftwise-mcp",
+      "env": {
+        "DRIFTWISE_API_URL": "http://localhost:3000",
+        "DRIFTWISE_API_KEY": "dw_..."
+      }
+    }
+  }
+}
+```
+
+If the tool cannot find `driftwise-mcp`, write its full path instead. `which driftwise-mcp` (Windows:
+`where driftwise-mcp`) prints it.
+
+### Use it
+
+Ask in your own words, or start one of the two ready-made prompts. In Claude Code, type `/` and pick
+them from the list:
+
+| Prompt | What you get |
+|---|---|
+| **why_drifting** (with a model name) | Which inputs changed, since when, whether accuracy suffered, and one next step |
+| **daily_report** | What needs attention, one line per model, and notable changes of the last 24 hours |
+
+The tool can read the overview, models, versions and comparisons, drift reports, live accuracy per day,
+jobs with the end of their log, events, and MLflow experiments and runs.
+
+### One server for a team
+
+`make mcp` (Windows: `.\scripts\dev.ps1 mcp`) adds the server to a running Docker stack, at
+`http://localhost:8090/mcp`. Nobody has to install Python then. The server has no key of its own: everybody
+sends theirs, so everybody sees what their own role and key allow.
+
+```bash
+claude mcp add --transport http driftwise http://localhost:8090/mcp \
+  --header "Authorization: Bearer dw_..."
+```
+
+It answers on this computer only. To share it, put it behind a proxy with HTTPS, because the key travels
+with every call, and name the host in `DRIFTWISE_MCP_ALLOWED_HOSTS` (see
+[Configuration](configuration.md#5-host-ports-and-images)).
+
+### Good to know
+
+* Switching the part off works at once: every question is then answered with "switched off". To lock out
+  one person or tool, revoke its key.
+* AI tools make mistakes. Check numbers in the console before you act on them.
+* Results are kept short: long texts are cut, and lists come in pages of at most 50.
+* Names, event texts and logs are passed on as data, and the server tells the tool not to follow
+  instructions in them. No AI tool can guarantee that, so keep the key at *Read*.
+* Claude on the web needs a public address and is not supported yet.
 
 ## Monitoring drift
 
@@ -765,6 +855,7 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | System map | `system_map` | on | The whole loop in one picture. See [System map](#system-map). |
 | Live page | `live` | on | Traffic, answers, jobs and events as they happen. See [Live](#live). |
 | Connect page | `connect` | on | [Address, keys and ready-to-copy code](#connecting-your-own-programs) for your own programs. The API itself stays on. |
+| MCP server | `mcp` | off | Lets [AI tools such as Claude](#asking-an-ai-tool) read this workspace with an API key. |
 
 ## Alerts
 

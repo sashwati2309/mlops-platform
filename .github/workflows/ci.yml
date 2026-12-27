@@ -90,7 +90,7 @@ jobs:
       - name: Python client
         working-directory: clients/python
         run: |
-          uv pip install --system --constraint ../../backend/requirements-dev.lock -e .
+          uv pip install --system --constraint ../../backend/requirements-dev.lock -e ".[mcp]"
           ruff check --output-format=github .
           ruff format --check .
           mypy
@@ -195,7 +195,7 @@ jobs:
 
       - name: Install the backend environment
         working-directory: backend
-        run: uv pip install --system -e ".[dev,postgres]" -e ../clients/python
+        run: uv pip install --system -e ".[dev,postgres]" -e "../clients/python[mcp]"
 
       # Audits the environment installed above (everything the backend and its
       # tooling resolve to). The tools run from their own uvx environments so
@@ -286,11 +286,12 @@ jobs:
         run: |
           docker compose config -q
           docker compose --profile demo config -q
+          docker compose --profile mcp config -q
           docker compose -f docker-compose.yml -f docker-compose.override.example.yml config -q
           cp .env.example .env
-          docker compose config > /tmp/with-env.yml
+          docker compose --profile '*' config > /tmp/with-env.yml
           rm .env
-          docker compose config > /tmp/without-env.yml
+          docker compose --profile '*' config > /tmp/without-env.yml
           diff -u /tmp/without-env.yml /tmp/with-env.yml
           DRIFTWISE_DOMAIN=example.com DRIFTWISE_ACME_EMAIL=ops@example.com \
             docker compose -f docker-compose.yml -f docker/caddy/compose.caddy.yml config -q
@@ -339,6 +340,9 @@ jobs:
             build-args: BUILD_MODE=demo
           - name: mlflow
             dockerfile: docker/mlflow.Dockerfile
+            build-args: ""
+          - name: mcp
+            dockerfile: docker/mcp.Dockerfile
             build-args: ""
     steps:
       - uses: actions/checkout@v5

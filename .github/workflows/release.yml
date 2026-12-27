@@ -60,6 +60,8 @@ jobs:
             dockerfile: docker/frontend.Dockerfile
           - image: mlflow
             dockerfile: docker/mlflow.Dockerfile
+          - image: mcp
+            dockerfile: docker/mcp.Dockerfile
     steps:
       - uses: actions/checkout@v5
 
@@ -129,7 +131,7 @@ jobs:
             echo "## Container images"
             echo
             echo '```text'
-            for image in backend frontend mlflow; do
+            for image in backend frontend mlflow mcp; do
               echo "ghcr.io/${REPO}/${image}:${version}"
             done
             echo '```'

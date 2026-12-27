@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useDataset, useDatasets, useModel, useModels } from "@/lib/api/hooks";
+import { useDataset, useDatasets, useFeature, useModel, useModels } from "@/lib/api/hooks";
 import type { DatasetDetail, ModelDetail } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
 import { API_BASE_URL, IS_STATIC_DEMO } from "@/lib/env";
@@ -75,11 +75,54 @@ console.log(predictions[0].prediction);`,
   };
 }
 
+/** How to add the MCP server, which runs on the user's own computer, to Claude. */
+function ClaudeSetup({ origin, model }: { origin: string; model: ModelDetail }) {
+  const env = { DRIFTWISE_API_URL: origin, DRIFTWISE_API_KEY: "dw_..." };
+  const steps = [
+    {
+      title: "Install the MCP server once, from a copy of the repository",
+      code: 'pip install "./clients/python[mcp]"',
+      language: "bash",
+    },
+    {
+      title: "Claude Code: run this in a terminal",
+      code: `claude mcp add --env DRIFTWISE_API_URL=${origin} --env DRIFTWISE_API_KEY=dw_... \\
+  --transport stdio driftwise -- driftwise-mcp`,
+      language: "bash",
+    },
+    {
+      title: "Claude Desktop: add this to claude_desktop_config.json and restart the app",
+      code: JSON.stringify(
+        { mcpServers: { driftwise: { command: "driftwise-mcp", env } } },
+        null,
+        2,
+      ),
+      language: "json",
+    },
+  ];
+  return (
+    <div className="space-y-4">
+      <p className="text-[13px] text-muted-foreground">
+        Claude can then read this workspace and answer questions such as &ldquo;Why is{" "}
+        {model.display_name} drifting?&rdquo; It cannot change anything. Use a key with Read access.
+        What Claude reads is sent to the AI service behind it.
+      </p>
+      {steps.map((step) => (
+        <div key={step.title}>
+          <p className="mb-1.5 text-[13px] font-medium">{step.title}</p>
+          <CodeBlock code={step.code} language={step.language} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function CodeCard({ origin, model }: { origin: string; model: ModelDetail }) {
   const datasets = useDatasets(model.name);
   const reference = datasets.data?.find((d) => d.kind === "reference") ?? datasets.data?.[0];
   const dataset = useDataset(reference?.id);
   const [tab, setTab] = useState("curl");
+  const mcp = useFeature("mcp") === true;
   if (datasets.isPending || (reference && dataset.isPending))
     return <Skeleton className="h-72 rounded-lg" />;
   const code = snippets(origin, model.name, exampleRow(model, dataset.data));
@@ -95,6 +138,7 @@ function CodeCard({ origin, model }: { origin: string; model: ModelDetail }) {
           <TabsTrigger value="curl">curl</TabsTrigger>
           <TabsTrigger value="python">Python</TabsTrigger>
           <TabsTrigger value="javascript">JavaScript</TabsTrigger>
+          {mcp && <TabsTrigger value="claude">Claude</TabsTrigger>}
         </TabsList>
         <TabsContent value="curl">
           <CodeBlock code={code.curl} language="bash" />
@@ -105,6 +149,11 @@ function CodeCard({ origin, model }: { origin: string; model: ModelDetail }) {
         <TabsContent value="javascript">
           <CodeBlock code={code.javascript} language="javascript" />
         </TabsContent>
+        {mcp && (
+          <TabsContent value="claude">
+            <ClaudeSetup origin={origin} model={model} />
+          </TabsContent>
+        )}
       </Tabs>
     </>
   );

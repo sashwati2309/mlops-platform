@@ -189,9 +189,14 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 | `DRIFTWISE_MLFLOW_PORT` | `5000` | MLflow UI. **No authentication** — keep private. |
 | `DRIFTWISE_OBJECT_STORE_API_PORT` | `9000` | S3 API of the bundled object store. |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_PORT` | `9001` | Object storage web console (RustFS: `/rustfs/console/`). **No Driftwise authentication** — keep private. |
+| `DRIFTWISE_MCP_PORT` | `8090` | [MCP server](user-guide.md#asking-an-ai-tool) for AI tools (profile `mcp`). |
+| `DRIFTWISE_MCP_ALLOWED_HOSTS` | empty | Host names the MCP server answers to besides `localhost`, separated by commas, for example `mcp.example.com`. Other `Host` and `Origin` headers are refused. |
 | `DRIFTWISE_IMAGE_PREFIX` | `driftwise` | Image repository prefix. Set to `ghcr.io/<owner>/<repo>` to run published release images. |
 | `DRIFTWISE_IMAGE_TAG` | `local` | Image tag, e.g. `1.0.0` for a release. |
 | `COMPOSE_PROJECT_NAME` | `driftwise` (from `name:` in the compose file) | Prefix for containers, networks and volumes. Change it to run two isolated stacks side by side. |
+
+The [Python client](../clients/python/README.md) and `driftwise-mcp` read two variables on the computer
+where they run: `DRIFTWISE_API_URL` (default `http://localhost:8000`) and `DRIFTWISE_API_KEY`.
 
 ## 6. Demo profile
 

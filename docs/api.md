@@ -960,6 +960,13 @@ def is_from_driftwise(headers, raw_body: bytes, secret: str) -> bool:
 Answer with any `2xx` within 10 seconds. `408`, `429`, `5xx` and connection problems are retried
 after 30 s, 2 min, 10 min and 1 h; every other answer is final. Redirects are not followed.
 
+### MCP server
+
+`driftwise-mcp` (in the [Python client](../clients/python/README.md#mcp-server)) offers part of this API
+to AI tools over the Model Context Protocol. It calls the `GET` routes above with the user's API key, so
+roles, access levels and errors are the same. Before each call it reads `GET /system/features` and refuses
+while `mcp` is off. Set-up: [user guide](user-guide.md#asking-an-ai-tool).
+
 ### Python example
 
 The [Python client](../clients/python/README.md) in this repository does the same with less code. Without

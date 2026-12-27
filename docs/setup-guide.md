@@ -494,6 +494,7 @@ Still stuck? Open an issue with the output of `make doctor`, `make ps` and the r
 | List commands | `make help` | `.\scripts\dev.ps1 help` |
 | Check prerequisites | `make doctor` | `.\scripts\dev.ps1 doctor` |
 | Start (empty) / with demo | `make up` / `make demo` | `.\scripts\dev.ps1 up` / `demo` |
+| Add the [MCP server](user-guide.md#asking-an-ai-tool) for AI tools | `make mcp` | `.\scripts\dev.ps1 mcp` |
 | Smoke test | `make smoke` | `.\scripts\smoke.ps1` |
 | Stop / delete all data | `make down` / `make clean` | `.\scripts\dev.ps1 down` / `clean` |
 | Logs of one service | `make logs SERVICE=worker` | `.\scripts\dev.ps1 logs worker` |

@@ -356,6 +356,12 @@ const FEATURES: T.Feature[] = (
       "Addresses, keys and ready-to-copy code for calling Driftwise from outside.",
       true,
     ],
+    [
+      "mcp",
+      "MCP server",
+      "Lets AI tools such as Claude read this workspace with an API key.",
+      false,
+    ],
   ] as [T.FeatureKey, string, string, boolean][]
 ).map(([key, label, description, on]) => ({
   key,

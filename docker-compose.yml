@@ -2,6 +2,7 @@
 #
 #   docker compose up -d --build              # console on http://localhost:3000
 #   docker compose --profile demo up -d       # + demo models, history and live traffic
+#   docker compose --profile mcp up -d        # + MCP server for AI tools (docs/user-guide.md)
 #   docker compose down                       # stop (data is kept in named volumes)
 #   docker compose down -v                    # stop and DELETE all data
 #
@@ -292,6 +293,32 @@ services:
     depends_on:
       seed:
         condition: service_completed_successfully
+
+  # --------------------------------------------------------------------------
+  # MCP profile: `make mcp` or `docker compose --profile mcp up -d`
+  # --------------------------------------------------------------------------
+  mcp:
+    # Lets AI tools read the workspace. Holds no key: each caller sends their
+    # own API key. It also needs the "MCP server" switch in Settings → Features.
+    image: ${DRIFTWISE_IMAGE_PREFIX:-driftwise}/mcp:${DRIFTWISE_IMAGE_TAG:-local}
+    profiles: ["mcp"]
+    build:
+      context: .
+      dockerfile: docker/mcp.Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DRIFTWISE_API_URL: http://api:8000
+      DRIFTWISE_MCP_ALLOWED_HOSTS: ${DRIFTWISE_MCP_ALLOWED_HOSTS:-}
+    ports:
+      - "${DRIFTWISE_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_MCP_PORT:-8090}:8090"
+    depends_on:
+      api:
+        condition: service_healthy
+    logging: *default-logging
 
 volumes:
   pgdata:

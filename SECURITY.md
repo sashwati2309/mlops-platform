@@ -64,8 +64,8 @@ the test that covers it.
   revokes older tokens and is recorded as `user.password_changed`.
 * **API keys** (`X-API-Key: dw_…`) are shown once at creation. Only their **SHA-256 digest**
   (re-checked in constant time) and an 8-character display prefix are stored. A key acts with
-  its owner's *current* role, records when it was last used, and stops working when it is revoked
-  it has expired or its owner is disabled. An **access level** (`read`, `predict` or `full`) narrows
+  its owner's *current* role, records when it was last used, and stops working when it is revoked,
+  when it has expired, or when its owner is disabled. An **access level** (`read`, `predict` or `full`) narrows
   what a key may do; new write routes need `full` unless they are opened on purpose. A password change does not revoke API keys; revoke them explicitly.
   Keys **cannot use session-only routes**: `/api/v1/api-keys`, `/api/v1/users` and
   `/api/v1/auth/password` answer `403 session_required` to any key, whatever its owner's role,
@@ -74,6 +74,11 @@ the test that covers it.
   promote, roll back, predict, label, upload, edit policies, manage own API keys) and `admin`
   (everything, including users). Nobody can delete or deactivate themselves, and the last active
   admin cannot be demoted, deactivated or deleted.
+* **MCP server** (`driftwise-mcp`, off by default): read-only tools for AI programs. It is a client of the
+  API and holds no secret in HTTP mode: each caller sends their own API key as a bearer token, and the
+  server never falls back to a key of its own. It listens on `127.0.0.1` by default and refuses unknown
+  `Host` and `Origin` headers (DNS rebinding). Its container is non-root, with a read-only file system,
+  no capabilities and `no-new-privileges`. What a tool reads goes to the AI service its user chose.
 * **Unauthenticated endpoints** are only `/healthz`, `/readyz`, `/metrics`,
   `GET /api/v1/system/info`, `POST /api/v1/auth/login` and the API docs (`/api/docs`,
   `/api/redoc`, `/docs/oauth2-redirect`, `/api/v1/openapi.json`). Of these, `/readyz` and
@@ -191,11 +196,13 @@ otherwise, with the reason logged). Keep MLflow and the object store on a privat
 Backend dependencies are locked (`backend/requirements.lock`, `backend/requirements-dev.lock`)
 and installed as constraints by the Docker image and CI, so builds are reproducible; the frontend
 uses `package-lock.json`. Dependencies are audited in CI on every push (`pip-audit`,
-`npm audit --omit=dev`, `bandit -r backend/src`); accepted advisories are listed with their
+`npm audit --omit=dev`, `bandit -r backend/src clients/python/src`); accepted advisories are listed with their
 reason in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — currently one Pillow
 advisory with no fixed release, in code Driftwise never calls. `bandit` reports no issues (three
 annotated, justified exceptions). The declared minimum versions in `backend/pyproject.toml` are
 the first releases without known advisories.
+
+The MCP server image is locked the same way (`clients/python/requirements-mcp.lock`).
 
 ### Out of scope
 

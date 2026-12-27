@@ -117,6 +117,7 @@ flowchart LR
 | `objectstore-init` | `docker/mlflow.Dockerfile` (boto3) | — | Creates `mlflow-artifacts` bucket, then exits |
 | `seed` (profile `demo`) | backend image | — | `driftwise seed --demo` |
 | `simulator` (profile `demo`) | backend image | — | `driftwise simulate --forever` |
+| `mcp` (profile `mcp`) | `docker/mcp.Dockerfile` | 8090 | `driftwise-mcp --http`: read-only MCP server, calls `api` with the caller's API key; read-only file system, no capabilities |
 
 Dev mode without Docker: `DRIFTWISE_DATABASE_URL=sqlite:///./.driftwise/app.db`,
 `DRIFTWISE_MLFLOW_TRACKING_URI=sqlite:///./.driftwise/mlflow.db`,

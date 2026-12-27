@@ -58,6 +58,28 @@ Calls that only read are repeated twice when the server is busy or unreachable. 
 never repeated**, because the first one may have worked: decide yourself whether to try again. Set
 `Client(timeout=..., retries=...)` to change the defaults (30 seconds, 2 retries).
 
+## MCP server
+
+`driftwise-mcp` lets AI tools read a workspace over the Model Context Protocol. It needs the `[mcp]`
+extra, a key with *Read* access, and the switch **MCP server** under **Settings → Features**. The
+[user guide](../../docs/user-guide.md#asking-an-ai-tool) shows how to add it to Claude.
+
+```bash
+pip install "./clients/python[mcp]"
+driftwise-mcp          # over stdin/stdout; started by the AI tool, key from DRIFTWISE_API_KEY
+driftwise-mcp --http   # serves http://127.0.0.1:8090/mcp; each caller sends "Authorization: Bearer <key>"
+```
+
+| Tools | Read |
+|---|---|
+| `workspace_overview`, `monitoring_summary`, `list_events` | State of the workspace, drift per model, activity |
+| `list_models`, `get_model`, `list_versions`, `compare_versions`, `live_accuracy` | Models and versions |
+| `list_drift_reports`, `get_drift_report` | Drift checks and the inputs that changed |
+| `list_jobs`, `get_job`, `list_experiments`, `list_runs` | Jobs with the end of their log, MLflow runs |
+
+`--http` has no encryption. Before you listen on another address with `--host`, put a proxy with HTTPS in
+front and name its host with `--allowed-host`.
+
 ## Develop
 
 The tests start the real API and use the test fixtures of the backend, so install both:
@@ -65,4 +87,12 @@ The tests start the real API and use the test fixtures of the backend, so instal
 ```bash
 make setup         # once, from the repository root
 make test-client
+```
+
+`requirements-mcp.lock` pins what the Docker image of the MCP server installs. Refresh it from the
+repository root after a change of the dependencies:
+
+```bash
+uv pip compile clients/python/pyproject.toml --extra mcp --universal --python-version 3.11 \
+  --constraint backend/requirements-dev.lock -o clients/python/requirements-mcp.lock
 ```

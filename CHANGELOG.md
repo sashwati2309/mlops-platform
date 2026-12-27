@@ -29,6 +29,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Existing keys keep full access. The new **Connect** page shows the address, the way to a key and
   code for curl, Python and JavaScript with a real example.
 - **Python client** in `clients/python`: predict, send feedback, follow jobs and read drift reports.
+- **MCP server:** Claude and other AI tools can read the workspace and answer questions about it, with an
+  API key and without changing anything. `driftwise-mcp` runs on a user's computer, or for a team with
+  `make mcp`. Off by default (Settings → Features).
 
 ### Changed
 

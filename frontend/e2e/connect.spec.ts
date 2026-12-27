@@ -40,4 +40,18 @@ test.describe("connect", () => {
     expect(await post("/models/wine-cultivar-classifier/predict", body)).toBe(200);
     expect(await post("/models/wine-cultivar-classifier/rollback", "{}")).toBe(403);
   });
+
+  test("the Claude tab appears when an admin switches the MCP server on", async ({ page }) => {
+    await startSignedIn(page, "admin");
+    await page.goto("/connect");
+    await expect(page.getByRole("tab", { name: "JavaScript" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Claude" })).toHaveCount(0);
+
+    await page.goto("/settings/features");
+    await page.getByRole("switch", { name: "MCP server" }).click();
+    await expect(page.getByRole("switch", { name: "MCP server" })).toBeChecked();
+    await page.getByRole("link", { name: "Connect", exact: true }).click();
+    await page.getByRole("tab", { name: "Claude" }).click();
+    await expect(page.getByText("claude mcp add")).toBeVisible();
+  });
 });

@@ -133,7 +133,8 @@ against a Postgres 16 service with this variable set.
 
 **The Python client** (`clients/python`) has its own tests. They start the real API with a trained model
 and call it over HTTP, with the fixtures of the backend: `make test-client`, or `pytest` in
-`clients/python` with the backend's environment.
+`clients/python` with the backend's environment. The MCP server is tested with the official MCP client
+library, over HTTP and over stdin/stdout.
 
 ## 4. Frontend tests
 
@@ -208,7 +209,7 @@ recorded by `npm run demo:record` (`e2e/demo-tour.spec.ts` plus an ffmpeg conver
 
 | Check | Command | What it does |
 |---|---|---|
-| Infra lint | `make test-infra` | `docker compose config` for the default, demo and dev-override files; `bash -n` + shellcheck on `scripts/*.sh`; PowerShell parse check of every `.ps1`; tests of the bucket-init helper and of the web container's nginx configuration (routing, client addresses, body limits, headers) against the real nginx image |
+| Infra lint | `make test-infra` | `docker compose config` for the default, demo, MCP and dev-override files; `bash -n` + shellcheck on `scripts/*.sh`; PowerShell parse check of every `.ps1`; tests of the bucket-init helper and of the web container's nginx configuration (routing, client addresses, body limits, headers) against the real nginx image |
 | Stack smoke | `make demo && make smoke` (Windows: `.\scripts\dev.ps1 demo; .\scripts\smoke.ps1`) | Waits for `/healthz`, checks `/api/v1/system/info`, signs in, waits until the database and MLflow report `up` in `/api/v1/system/health`, lists models and makes a schema-driven prediction — public routes only, so it also works against a remote deployment |
 | Smoke against no-Docker mode | `scripts/smoke.sh --base-url http://localhost:8000` | Same checks against `driftwise dev` |
 | Smoke against a server | `scripts/smoke.sh --base-url https://driftwise.example.com` | Post-deploy verification |
@@ -226,7 +227,7 @@ flowchart LR
   PR --> E["e2e<br/>Playwright (mock API)<br/>static demo"]
   PR --> SEC["security<br/>pip-audit · bandit ·<br/>npm audit"]
   PR --> I["infra<br/>compose configs · shellcheck ·<br/>PowerShell parse · actionlint"]
-  PR --> D["docker<br/>build backend, frontend,<br/>frontend-demo, mlflow"]
+  PR --> D["docker<br/>build backend, frontend,<br/>frontend-demo, mlflow, mcp"]
   D --> S["compose-smoke<br/>stack + demo data<br/>smoke.sh + smoke.ps1"]
   D --> H["helm<br/>lint · schemas ·<br/>install on kind"]
 ```

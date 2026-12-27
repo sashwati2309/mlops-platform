@@ -6,6 +6,7 @@
 # Docker stack
 #   up              Build and start the full stack, wait until healthy
 #   demo            Same as up, plus demo data and live simulated traffic
+#   mcp             Add the MCP server for AI tools to the running stack
 #   down            Stop the stack (data is kept)
 #   clean [--yes]   Stop the stack and DELETE all data volumes
 #   logs [service]  Follow logs (all services, or one)
@@ -135,7 +136,16 @@ cmd_demo() {
   print_urls
 }
 
-cmd_down() { need docker; compose --profile demo down "$@"; }
+cmd_mcp() {
+  need docker
+  # Only this service: the running stack may be the demo, which other settings would restart.
+  [[ -n "$(docker compose ps -q api 2>/dev/null)" ]] || die "Start the stack first: scripts/dev.sh up (or demo)"
+  compose --profile mcp up -d --build --wait --no-deps mcp
+  ok "MCP server on http://localhost:$(env_value DRIFTWISE_MCP_PORT 8090)/mcp"
+  info "Switch on 'MCP server' in Settings → Features, then see docs/user-guide.md, 'Asking an AI tool'"
+}
+
+cmd_down() { need docker; compose --profile demo --profile mcp down "$@"; }
 
 cmd_clean() {
   need docker
@@ -149,12 +159,12 @@ cmd_clean() {
       die "Refusing to delete volumes without confirmation: run 'scripts/dev.sh clean --yes'"
     fi
   fi
-  compose --profile demo down -v --remove-orphans
+  compose --profile demo --profile mcp down -v --remove-orphans
   ok "Stack stopped and all volumes deleted"
 }
 
 cmd_logs()  { need docker; compose logs -f --tail=200 "$@"; }
-cmd_ps()    { need docker; compose --profile demo ps -a "$@"; }
+cmd_ps()    { need docker; compose --profile demo --profile mcp ps -a "$@"; }
 cmd_build() { need docker; compose build "$@"; }
 cmd_smoke() { "$ROOT/scripts/smoke.sh" "$@"; }
 
@@ -164,10 +174,10 @@ cmd_setup() {
     if command -v uv >/dev/null; then run uv venv "$VENV"; else run "$PYTHON" -m venv "$VENV"; fi
   fi
   if command -v uv >/dev/null; then
-    run uv pip install --python "$VENV_PY" -c backend/requirements-dev.lock -e "backend[dev]" -e clients/python
+    run uv pip install --python "$VENV_PY" -c backend/requirements-dev.lock -e "backend[dev]" -e "clients/python[mcp]"
   else
     run "$VENV_PY" -m pip install --upgrade pip
-    run "$VENV_PY" -m pip install -c backend/requirements-dev.lock -e "backend[dev]" -e clients/python
+    run "$VENV_PY" -m pip install -c backend/requirements-dev.lock -e "backend[dev]" -e "clients/python[mcp]"
   fi
   (cd frontend && run npm ci)
   ok "Setup complete — next: scripts/dev.sh dev"
@@ -204,7 +214,7 @@ cmd_test_backend() {
 
 cmd_test_client() {
   need venv
-  "$VENV_PY" -c 'import driftwise_client' 2>/dev/null \
+  "$VENV_PY" -c 'import driftwise_client, mcp' 2>/dev/null \
     || die "The Python client is not installed in backend/.venv — run: scripts/dev.sh setup"
   (cd clients/python && run "$VENV_PY" -m pytest "$@")
 }
@@ -220,6 +230,7 @@ cmd_test_infra() {
   need docker
   run docker compose config -q
   run docker compose --profile demo config -q
+  run docker compose --profile mcp config -q
   run docker compose -f docker-compose.yml -f docker-compose.override.example.yml config -q
   ok "compose files valid"
   local f
@@ -270,6 +281,7 @@ command="${1:-help}"
 case "$command" in
   up) cmd_up "$@" ;;
   demo) cmd_demo "$@" ;;
+  mcp) cmd_mcp ;;
   down) cmd_down "$@" ;;
   clean) cmd_clean "$@" ;;
   logs) cmd_logs "$@" ;;

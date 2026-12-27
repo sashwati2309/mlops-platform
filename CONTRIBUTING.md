@@ -56,6 +56,7 @@ for the list.
 ```bash
 make up          # build + start, waits until every service is healthy
 make demo        # same, with demo models, history and live traffic
+make mcp         # adds the MCP server for AI tools to the running stack
 make smoke       # end-to-end check: health, login, models, prediction
 make logs SERVICE=api
 make down        # stop, keep data      ·   make clean   # stop and delete data (asks first)

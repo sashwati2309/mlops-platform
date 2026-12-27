@@ -523,3 +523,48 @@ message. Pages checked on screenshots in dark and light, at 390, 1024 and 1440 p
 **Docs updated:** user guide, API guide, SPEC, frontend, performance, architecture, ADR 0007, docs index,
 `CHANGELOG.md`, OpenAPI.
 **Next / caveats:** there are no screenshots of the two pages in the docs yet (X-11).
+**Next / caveats:** run the Playwright tests (`e2e/live.spec.ts`, and the changed a11y, console and
+navigation specs). There are no screenshots of the two pages in the docs yet.
+### X-03 — Limited API keys, Python client, Connect page  (2026-12-27, branch `local/x-connect`)
+**What:** API keys have an access level (`read`, `predict`, `full`) and an optional expiry (migration
+`0008_api_key_access`). `clients/python` is a small typed client. The page `/connect` (feature `connect`)
+shows the address, the way to a key, and code with a real row of the chosen model.
+**Why:** programs outside need a safe key and an example that works at once.
+**Decisions:**
+- `api/deps.py` checks the level for every route: `GET` needs `read`, everything else `full`. A route opens
+  itself to `predict` keys with `@predict_access` (and in the mock API through `PREDICT_ROUTES`). New
+  `POST` routes that a predict key should use need both.
+- The API creates `full` keys without expiry unless told otherwise, as before. The form in the console starts
+  with *Predict* and 90 days. `expires_in_days` instead of a date avoids time zone questions. Neither can
+  be edited later: create a new key.
+- Session-only routes answer `session_required` to keys of any level.
+- The downgrade of `0008` revokes limited and expiring keys, because the old code would treat them as full.
+- The client is called `driftwise-client` (import `driftwise_client`), returns plain dictionaries with
+  types, repeats only `GET`, follows no redirects, and is not on PyPI. No licence is stated.
+**Tests / dry run:** see the commit messages. Every operation of the OpenAPI document is called with every
+level; the migration ran up and down with data on SQLite and Postgres 16; the client's tests call the real
+API over HTTP.
+**Docs updated:** user guide, API guide, SPEC, frontend guide, testing guide, `SECURITY.md`,
+`CHANGELOG.md`, OpenAPI.
+**Next / caveats:** the PowerShell scripts were changed but not run.
+
+### X-04 — MCP server  (2026-12-27, branch `local/x-connect`)
+**What:** `driftwise-mcp` in the client package (extra `[mcp]`): 14 read-only tools and the prompts
+`why_drifting` and `daily_report`, over stdin/stdout or HTTP. Feature `mcp`, off by default. Compose profile
+`mcp` with its own small image (`docker/mcp.Dockerfile`), `make mcp`, a Claude tab on the Connect page.
+**Why:** people can ask an AI tool about their models without giving it any way to change them.
+**Decisions:**
+- HTTP mode passes the caller's API key through instead of having its own token: roles, levels, expiry and
+  revocation apply per person, and the container holds no secret. A wrong key can list the tool names, which
+  are public, but every tool answers with the API's `401`.
+- The feature is checked with `GET /system/features` before every tool and prompt, so a switch acts at once.
+  The tools stay listed while it is off and say what to do.
+- An own image instead of the backend image: no database driver, no ML libraries, no change to the backend's
+  lock file. `make mcp` starts only this service, so it does not restart a demo stack with other settings.
+- Predictions and dataset rows are not offered, because they may be personal data. Feature statistics are.
+- Package `mcp` 2.x; its API differs from 1.x.
+**Tests / dry run:** see the commit message.
+**Docs updated:** user guide (Asking an AI tool), configuration, API guide, SPEC, architecture, setup and
+testing guides, `SECURITY.md`, client README, `CHANGELOG.md`.
+**Next / caveats:** the image was not built here: run `docker compose --profile mcp build mcp`, then `make demo`
+and `make mcp`. The Helm chart does not contain the MCP server. Actions with confirmation are for later.

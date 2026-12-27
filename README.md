@@ -207,7 +207,6 @@ Every screen, in both themes, is in the [user guide](docs/user-guide.md).
 ```text
 .
 ├── backend/                    Python package `driftwise`
-├── clients/python/             Python client for the API
 │   ├── src/driftwise/
 │   │   ├── core/               pure ML library: schema, datasets, training, evaluation,
 │   │   │                       drift, promotion, registry (MLflow), simulator
@@ -218,6 +217,7 @@ Every screen, in both themes, is in the [user guide](docs/user-guide.md).
 │   │   ├── cli.py              the `driftwise` command
 │   │   └── config.py           settings (DRIFTWISE_* environment variables)
 │   └── tests/                  unit/ (core, api) and integration/
+├── clients/python/             Python client for the API, and the MCP server for AI tools
 ├── frontend/                   React console
 │   ├── src/                    pages/, components/, lib/api (typed client), mocks/ (MSW)
 │   └── e2e/                    Playwright specs

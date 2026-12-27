@@ -14,7 +14,7 @@ SERVICE ?=
 YES ?=
 SMOKE_ARGS ?=
 
-.PHONY: help up demo down clean logs ps build smoke setup dev dev-demo dev-mock \
+.PHONY: help up demo mcp down clean logs ps build smoke setup dev dev-demo dev-mock \
         test test-backend test-client test-frontend test-infra lint format doctor
 
 help: ## Show this help
@@ -30,6 +30,9 @@ up: ## Build and start the full stack, wait until healthy
 
 demo: ## Start the stack with demo data and live simulated traffic
 	@$(DEV) demo
+
+mcp: ## Add the MCP server for AI tools to the running stack
+	@$(DEV) mcp
 
 down: ## Stop the stack (data is kept)
 	@$(DEV) down

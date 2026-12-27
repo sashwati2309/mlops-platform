@@ -78,6 +78,7 @@ flowchart TB
 | **Postgres** | `postgres:16-alpine` | Application database (`driftwise`) and MLflow's backend store (`mlflow`). |
 | **MLflow server** | MLflow 3 | Experiments, runs, metrics, the model registry (aliases, tags), artifact proxy. |
 | **Object store** | RustFS (S3-compatible; MinIO or AWS S3 also work) | Model artifacts and run JSON artifacts, bucket created by the one-shot `objectstore-init`. |
+| **MCP server** (`driftwise-mcp`, optional) | Python process on a user's computer, or the `mcp` container | Read-only tools for AI programs. A client of the REST API: it uses the caller's API key and has no access to the database, MLflow or secrets. |
 | **Dev mode** (`driftwise dev`) | one process | API + in-process worker thread, SQLite for both the app DB and MLflow, local artifact folder. Same code paths. |
 
 ## 3. Backend layering
@@ -483,8 +484,12 @@ flowchart TB
     seed["seed (one-shot)"]
     sim["simulator"]
   end
+  subgraph ai["--profile mcp"]
+    mcp["mcp :8090"]
+  end
   seed --> api
   sim --> api
+  mcp --> api
 ```
 
 * **Start-up order** is enforced with health checks: `postgres` healthy → object store healthy →

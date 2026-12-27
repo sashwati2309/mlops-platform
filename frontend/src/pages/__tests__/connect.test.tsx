@@ -48,6 +48,25 @@ describe("Connect", () => {
     await waitFor(() => expect(code()).toContain(`/models/${other.name}/predict`));
   });
 
+  it("shows how to add the MCP server to Claude only while it is switched on", async () => {
+    const { unmount } = renderApp("/connect");
+    await screen.findByRole("tab", { name: "JavaScript" });
+    expect(screen.queryByRole("tab", { name: "Claude" })).not.toBeInTheDocument();
+    unmount();
+
+    getDb().features.find((f) => f.key === "mcp")!.enabled = true;
+    const { user } = renderApp("/connect");
+    await user.click(await screen.findByRole("tab", { name: "Claude" }));
+    const [, claudeCode, desktop] = [...document.querySelectorAll("pre code")].map(
+      (el) => el.textContent!,
+    );
+    expect(claudeCode).toContain(`DRIFTWISE_API_URL=${window.location.origin} `);
+    expect(JSON.parse(desktop!)).toMatchObject({
+      mcpServers: { driftwise: { command: "driftwise-mcp" } },
+    });
+    await expectNoA11yViolations();
+  });
+
   it("tells viewers whom to ask for a key", async () => {
     renderApp("/connect", { as: "viewer" });
     expect(await screen.findByText(/Creating a key needs the Editor role/)).toBeInTheDocument();

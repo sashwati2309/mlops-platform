@@ -7,6 +7,7 @@
     Docker stack
       up              Build and start the full stack, wait until healthy
       demo            Same as up, plus demo data and live simulated traffic
+      mcp             Add the MCP server for AI tools to the running stack
       down            Stop the stack (data is kept)
       clean [-Yes]    Stop the stack and DELETE all data volumes
       logs [service]  Follow logs (all services, or one)
@@ -57,9 +58,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'up', 'demo', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
-        'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-client', 'test-frontend',
-        'test-infra', 'lint', 'format', 'doctor')]
+    [ValidateSet('help', 'up', 'demo', 'mcp', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
+        'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-client',
+        'test-frontend', 'test-infra', 'lint', 'format', 'doctor')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -247,6 +248,15 @@ function Invoke-Demo {
     Show-Urls
 }
 
+function Invoke-Mcp {
+    Assert-Prerequisite 'docker'
+    # Only this service: the running stack may be the demo, which other settings would restart.
+    if (-not (& docker compose ps -q api)) { Stop-WithError 'Start the stack first: .\scripts\dev.ps1 up (or demo)' }
+    Invoke-Compose @('--profile', 'mcp', 'up', '-d', '--build', '--wait', '--no-deps', 'mcp')
+    Write-Ok ('MCP server on http://localhost:{0}/mcp' -f (Get-Setting 'DRIFTWISE_MCP_PORT' '8090'))
+    Write-Note "Switch on 'MCP server' in Settings > Features, then see docs\user-guide.md, 'Asking an AI tool'"
+}
+
 function Invoke-Clean {
     Assert-Prerequisite 'docker'
     if (-not $Yes) {
@@ -256,7 +266,7 @@ function Invoke-Clean {
         $answer = Read-Host 'This deletes ALL Driftwise data (database, artifacts, datasets). Type "yes" to continue'
         if ($answer -ne 'yes') { Stop-WithError 'Aborted - nothing was deleted' }
     }
-    Invoke-Compose @('--profile', 'demo', 'down', '-v', '--remove-orphans')
+    Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', 'down', '-v', '--remove-orphans')
     Write-Ok 'Stack stopped and all volumes deleted'
 }
 
@@ -273,11 +283,11 @@ function Invoke-Setup {
         }
     }
     if ($uv) {
-        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python')
+        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python[mcp]')
     }
     else {
         Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'pip')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python')
+        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python[mcp]')
     }
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('ci') }
     Write-Ok 'Setup complete - next: .\scripts\dev.ps1 dev'
@@ -321,7 +331,7 @@ function Invoke-TestBackend {
 
 function Invoke-TestClient {
     Assert-Prerequisite 'venv'
-    & $VenvPython -c 'import driftwise_client' 2>$null
+    & $VenvPython -c 'import driftwise_client, mcp' 2>$null
     if ($LASTEXITCODE -ne 0) { Stop-WithError 'The Python client is not installed in backend\.venv - run: .\scripts\dev.ps1 setup' }
     Invoke-InDirectory 'clients/python' { Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pytest') }
 }
@@ -335,6 +345,7 @@ function Invoke-TestInfra {
     Assert-Prerequisite 'docker'
     Invoke-Compose @('config', '-q')
     Invoke-Compose @('--profile', 'demo', 'config', '-q')
+    Invoke-Compose @('--profile', 'mcp', 'config', '-q')
     Invoke-Compose @('-f', 'docker-compose.yml', '-f', 'docker-compose.override.example.yml', 'config', '-q')
     Write-Ok 'compose files valid'
     $powershell = (Get-Process -Id $PID).Path
@@ -389,7 +400,8 @@ switch ($Command) {
     'help' { Show-Help }
     'up' { Invoke-Up }
     'demo' { Invoke-Demo }
-    'down' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', 'down') }
+    'mcp' { Invoke-Mcp }
+    'down' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', 'down') }
     'clean' { Invoke-Clean }
     'logs' {
         Assert-Prerequisite 'docker'
@@ -397,7 +409,7 @@ switch ($Command) {
         if ($Service) { $composeArgs += $Service }
         Invoke-Compose $composeArgs
     }
-    'ps' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', 'ps', '-a') }
+    'ps' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', 'ps', '-a') }
     'build' { Assert-Prerequisite 'docker'; Invoke-Compose @('build') }
     'smoke' { & (Join-Path $PSScriptRoot 'smoke.ps1'); exit $LASTEXITCODE }
     'setup' { Invoke-Setup }

@@ -36,6 +36,7 @@ docker-compose.override.yml
 **/coverage.xml
 **/htmlcov
 backend/tests
+clients/python/tests
 backend/build
 backend/dist
 

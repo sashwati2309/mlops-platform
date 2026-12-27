@@ -11,7 +11,12 @@ requires-python = ">=3.11"
 dependencies = ["httpx>=0.27"]
 
 [project.optional-dependencies]
+# The driftwise-mcp command.
+mcp = ["mcp>=2.4,<3", "uvicorn>=0.30"]
 dev = ["pytest>=9.0.3", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+driftwise-mcp = "driftwise_client.mcp_server:main"
 
 [tool.hatch.version]
 path = "src/driftwise_client/__init__.py"

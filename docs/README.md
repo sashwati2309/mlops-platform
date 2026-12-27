@@ -35,7 +35,7 @@ Working on the project itself? Start with the [project status](STATUS.md). New h
 | [CLI reference](../backend/README.md#cli-reference) | The `driftwise` command: `dev`, `api`, `worker`, `seed`, `train`, `promote`, `drift`, `simulate`, `create-user`, `export-openapi`, … |
 | [Backend README](../backend/README.md) | Package layout, quick start, settings, migrations, running tests. |
 | [Console README](../frontend/README.md) | Stack, scripts, environment, mock mode, project structure. |
-| [Python client](../clients/python/README.md) | Install, methods and errors of the small client for your own programs. |
+| [Python client](../clients/python/README.md) | Install, methods and errors of the small client for your own programs, and the MCP server. |
 | [Performance](performance.md) | Measured endpoint and predict latency on 50,000 predictions (SQLite and Postgres), the benchmark scripts and tuning suggestions. |
 | [Glossary](glossary.md) | Champion, challenger, PSI, KS, JS, reference data, feedback, drift share and more. |
 | [Technical specification](design/SPEC.md) | The v1.0 contract: architecture, settings, ML core API, database, REST API, closed-loop behaviour. |
