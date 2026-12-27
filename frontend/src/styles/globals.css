@@ -56,6 +56,8 @@
   /* Sequential ramp end points (heatmaps). */
   --seq-low: oklch(0.97 0.012 285);
   --seq-high: oklch(0.45 0.22 285);
+  /* Text on the dark end of the ramp (at least 80 % --seq-high, see confusion-matrix.tsx). */
+  --on-seq-high: oklch(1 0 0);
 
   --shadow-color: 240 10% 10%;
   --sidebar: oklch(0.975 0.003 286);
@@ -107,6 +109,7 @@
     --chart-axis: oklch(0.66 0.012 286);
     --seq-low: oklch(0.2 0.01 286);
     --seq-high: oklch(0.72 0.18 285);
+    --on-seq-high: oklch(0.18 0.01 286);
 
     --shadow-color: 240 30% 2%;
     --sidebar: oklch(0.155 0.006 286);

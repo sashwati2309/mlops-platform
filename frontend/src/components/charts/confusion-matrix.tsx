@@ -1,5 +1,16 @@
 import { cn } from "@/lib/utils";
 
+/**
+ * How strongly a cell is tinted, in percent of `--seq-high` (diagonal) or `--danger` (the rest),
+ * and whether its text switches to `--on-seq-high`. The two ranges leave out the middle of the
+ * ramp, where neither dark nor light text reaches 4.5:1 (checked in `styles/contrast.test.ts`).
+ */
+export function cellTint(share: number, diagonal: boolean): { mix: number; strong: boolean } {
+  if (!diagonal) return { mix: Math.round(12 + share * 48), strong: false };
+  if (share > 0.5) return { mix: Math.round(80 + (share - 0.5) * 40), strong: true };
+  return { mix: Math.round(18 + share * 82), strong: false };
+}
+
 /** Confusion matrix as a heatmap with row-normalised intensity and raw counts. */
 export function ConfusionMatrix({
   matrix,
@@ -54,6 +65,7 @@ export function ConfusionMatrix({
                 {row.map((v, j) => {
                   const share = v / total;
                   const diag = i === j;
+                  const { mix, strong } = cellTint(share, diag);
                   return (
                     <td
                       key={j}
@@ -67,20 +79,14 @@ export function ConfusionMatrix({
                           v === 0
                             ? "var(--muted)"
                             : diag
-                              ? `color-mix(in oklch, var(--seq-high) ${Math.round(18 + share * 82)}%, var(--seq-low))`
-                              : `color-mix(in oklch, var(--danger) ${Math.round(12 + share * 70)}%, var(--card))`,
-                        color: diag && share > 0.5 ? "white" : undefined,
+                              ? `color-mix(in oklch, var(--seq-high) ${mix}%, var(--seq-low))`
+                              : `color-mix(in oklch, var(--danger) ${mix}%, var(--card))`,
+                        color: v > 0 && strong ? "var(--on-seq-high)" : undefined,
                       }}
                     >
                       <span className="tabular block text-sm font-semibold">{v}</span>
-                      <span
-                        className={cn(
-                          "tabular block text-[10px]",
-                          diag && share > 0.5 ? "text-white/80" : "text-muted-foreground",
-                        )}
-                      >
-                        {(share * 100).toFixed(0)}%
-                      </span>
+                      {/* Same colour as the count: muted text is unreadable on a tinted cell. */}
+                      <span className="tabular block text-[10px]">{(share * 100).toFixed(0)}%</span>
                     </td>
                   );
                 })}
