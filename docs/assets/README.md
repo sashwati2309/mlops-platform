@@ -15,11 +15,25 @@ images by hand; regenerate them.
 | `demo.webp`                                                          | ~33 s animated tour: sign in → overview → model detail → drift report → playground prediction → promote a challenger (960×600, 12 fps) | ≈ 2.0 MB                 |
 | `screenshots/{page}-{theme}.png`                                     | 20 pages × `dark`/`light` at 1440×900                                                                                                  | 30–90 KB each            |
 | `screenshots/overview-mobile-dark.png`, `playground-mobile-dark.png` | Phone layout, 390×844 at 2×                                                                                                            | ≈ 100 KB                 |
+| `screenshots/v11/{name}-{theme}.png`                                 | 1.1 user guide: 12 features × `dark`/`light` at 1440×900 (see below)                                                                   | 35–70 KB each            |
 
 Pages: `login`, `overview`, `models`, `model-detail`, `model-versions`, `version-detail`, `compare`,
 `experiments`, `run-detail`, `jobs`, `job-detail`, `monitoring`, `drift-report`, `playground`,
 `datasets`, `dataset-detail`, `activity`, `settings-api-keys`, `settings-system`,
 `command-palette`.
+
+1.1 user guide (`screenshots/v11/`): `map` (system map), `live` (Live page), `connect` (Connect
+page), `ai-settings` (Settings → AI with Claude filled in and a passed connection test),
+`assistant` (assistant panel with a streamed demo answer and "Data used"), `insights` (overview
+with AI insight notes), `accuracy` (model monitoring: live accuracy card and threshold), `lineage`
+(version v4's lineage boxes), `tuning` (a finished "Try all algorithms" job with its leaderboard),
+`demo-story` (the Simulate drift steps panel once the story is complete), `notebooks` ("Open in
+notebook" dialog on a model) and `shadow` (a running shadow test with its live numbers). Parts that
+are off by default (Insights, AI assistant, Notebooks) are switched on in the mock under Settings →
+Features before the capture, the AI service is connected through the mock's `PUT /ai/settings`
+(demo answers; no service is called) and the mock is given a JupyterLab address — nothing in the
+app's defaults changes. Those shots then move inside the app instead of reloading, because the
+mock's state lives in the page. Refresh just this set with `npm run screenshots -- -g v11/`.
 
 ## Regenerate
 
@@ -56,8 +70,9 @@ npm run demo:record                 # record the tour and convert it (needs ffmp
   npm run screenshots -- --optimize-only   # optimises the files the container just wrote
   ```
 
-  (`/work/../docs` resolves to the mounted `/docs`. Use `DEMO_TOUR=1` and `e2e/demo-tour.spec.ts`
-  for the tour, then `npm run demo:record -- --convert-only`.)
+  (`/work/../docs` resolves to the mounted `/docs`. Keep the dev server on port 5173: the Connect
+  page and the `v11/connect` shot print the address the console runs at. Use `DEMO_TOUR=1` and
+  `e2e/demo-tour.spec.ts` for the tour, then `npm run demo:record -- --convert-only`.)
 
 For visual QA there is also a review set with full-page captures and extra states (dialogs, tabs,
 404, phone drawer) that is written outside the repo:
