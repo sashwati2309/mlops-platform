@@ -3,6 +3,7 @@
  * Parses the OKLCH custom properties in globals.css and converts them to sRGB.
  */
 import { describe, expect, it } from "vitest";
+import { cellTint } from "@/components/charts/confusion-matrix";
 import css from "./globals.css?raw";
 
 type RGB = [number, number, number];
@@ -77,6 +78,36 @@ describe.each([
 
   it("primary buttons keep white text AA", () => {
     expect(contrast([1, 1, 1], color(t.primary!))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("confusion matrix counts stay AA on every tint of their cell", () => {
+    /** `color-mix(in oklch, a p%, b)`: L and C linear, the hue along the shorter arc. */
+    const mixed = (a: string, b: string, p: number) => {
+      const parse = (v: string) =>
+        /oklch\(([\d.]+) ([\d.]+) ([\d.]+)/.exec(v)!.slice(1).map(Number) as [
+          number,
+          number,
+          number,
+        ];
+      const [[L1, C1, h1], [L2, C2, h2]] = [parse(a), parse(b)];
+      // An achromatic colour has no hue of its own: it takes the other one's.
+      const [ha, hb] = [C1 === 0 ? h2 : h1, C2 === 0 ? h1 : h2];
+      const dh = ((hb - ha + 540) % 360) - 180;
+      return oklchToSrgb(L1 * p + L2 * (1 - p), C1 * p + C2 * (1 - p), ha + dh * (1 - p));
+    };
+    for (let k = 1; k <= 100; k++) {
+      const share = k / 100;
+      for (const diagonal of [true, false]) {
+        const { mix, strong } = cellTint(share, diagonal);
+        const bg = diagonal
+          ? mixed(t["seq-high"]!, t["seq-low"]!, mix / 100)
+          : mixed(t.danger!, t.card!, mix / 100);
+        const text = color(strong ? t["on-seq-high"]! : t.foreground!);
+        expect(contrast(text, bg), `share ${share}, diagonal ${diagonal}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    }
   });
 
   it("muted text stays AA on muted surfaces", () => {

@@ -60,14 +60,38 @@ describe("auth & users (§7.1)", () => {
     asEditor();
     const before = await api.listApiKeys();
     expect(before.every((k) => k.user_email === "editor@driftwise.dev")).toBe(true);
-    const created = await api.createApiKey("ci");
+    const created = await api.createApiKey({ name: "ci" });
     expect(created.key).toMatch(/^dw_/);
     expect(created.prefix).toBe(created.key.slice(0, 8));
     const listed = await api.listApiKeys();
     expect(listed.find((k) => k.id === created.id)).not.toHaveProperty("key");
     await api.revokeApiKey(created.id);
     expect((await api.listApiKeys()).find((k) => k.id === created.id)!.revoked_at).not.toBeNull();
-    await expect(api.createApiKey("  ")).rejects.toMatchObject({ status: 422 });
+    await expect(api.createApiKey({ name: "  " })).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("limits a key to its access level and expiry, like the API", async () => {
+    asEditor();
+    const call = async (key: string, method: string, path: string) => {
+      const res = await fetch(`/api/v1${path}`, { method, headers: { "X-API-Key": key } });
+      return res.ok ? "ok" : ((await res.json()) as { error: { code: string } }).error.code;
+    };
+    const read = await api.createApiKey({ name: "r", access: "read", expires_in_days: 7 });
+    expect(read).toMatchObject({ access: "read" });
+    expect(await call(read.key, "GET", "/models")).toBe("ok");
+    expect(await call(read.key, "POST", "/models/iris-classifier/predict")).toBe(
+      "insufficient_scope",
+    );
+    const predict = await api.createApiKey({ name: "p", access: "predict" });
+    expect(predict.expires_at).toBeNull();
+    expect(await call(predict.key, "POST", "/models/iris-classifier/predict")).not.toBe(
+      "insufficient_scope",
+    );
+    expect(await call(predict.key, "POST", "/models/iris-classifier/rollback")).toBe(
+      "insufficient_scope",
+    );
+    getDb().apiKeys.find((k) => k.id === read.id)!.expires_at = new Date(0).toISOString();
+    expect(await call(read.key, "GET", "/models")).toBe("api_key_expired");
   });
 
   it("accepts X-API-Key for machine access", async () => {
@@ -165,6 +189,21 @@ describe("system & overview (§7.2–7.3)", () => {
     expect(o.kpis.models).toBe(3);
     expect(o.traffic).toHaveLength(48);
     expect(o.recent_events.length).toBeGreaterThan(0);
+  });
+
+  it("answers what happens right now, for the fleet and for one model", async () => {
+    asViewer();
+    const fleet = await api.live();
+    expect(fleet.traffic.series).toHaveLength(60);
+    expect(fleet.traffic.per_second).toBeGreaterThan(0);
+    expect(fleet.predictions).toHaveLength(12);
+    expect(fleet.predictions[0]).not.toHaveProperty("features");
+    expect(fleet.labels.share).toBeGreaterThan(0.5);
+    expect(fleet.jobs[0]).toMatchObject({ type: "train", status: "running" });
+    const one = await api.live("iris-classifier");
+    expect(one.traffic.count).toBeLessThan(fleet.traffic.count);
+    expect(new Set(one.predictions.map((p) => p.model_name))).toEqual(new Set(["iris-classifier"]));
+    await expect(api.live("nope")).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -314,6 +353,111 @@ describe("jobs (§7.6)", () => {
     db.tick(t0 + 90 * 60_000);
     expect(sim.status).toBe("succeeded");
     expect(m.live.length).toBe(40);
+  });
+});
+
+describe("lineage, data checks and tuning (X-08)", () => {
+  const finishAll = (db: ReturnType<typeof getDb>) => {
+    const t0 = Date.now();
+    for (let i = 1; i <= 12; i++) db.tick(t0 + i * 10 * 60_000);
+  };
+
+  it("traces a version from its data to its drift reports", async () => {
+    asViewer();
+    const m = getDb().model("iris-classifier")!;
+    const champion = m.versions.find((v) => v.aliases.includes("champion"))!;
+    const graph = await api.getLineage("iris-classifier", champion.version);
+    expect(graph.version).toBe(champion.version);
+    const kinds = new Set(graph.nodes.map((n) => n.kind));
+    for (const kind of ["dataset", "run", "version", "predictions"]) expect(kinds).toContain(kind);
+    const ids = new Set(graph.nodes.map((n) => n.id));
+    for (const e of graph.edges) {
+      expect(ids).toContain(e.source);
+      expect(ids).toContain(e.target);
+    }
+    expect(graph.nodes.find((n) => n.kind === "version")!.link).toBe(
+      `/models/iris-classifier/versions/${champion.version}`,
+    );
+    const whole = await api.getLineage("iris-classifier");
+    expect(whole.version).toBeNull();
+    expect(whole.nodes.filter((n) => n.kind === "version")).toHaveLength(m.versions.length);
+    // The drift retrain of the story is joined to the report that started it.
+    expect(whole.edges.some((e) => e.kind === "triggered")).toBe(true);
+    await expect(api.getLineage("iris-classifier", 999)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("checks training data, warns by default and blocks when the policy says so", async () => {
+    const db = getDb();
+    const m = db.model("iris-classifier")!;
+    const historic = db.jobs.find((j) => j.model_name === m.name && j.type === "retrain_pipeline");
+    expect(historic?.data_checks?.status).toBe("warning"); // drifted production rows
+    expect(historic?.data_checks?.checks.find((c) => c.key === "ranges")?.passed).toBe(false);
+
+    asEditor();
+    await api.updatePolicy(m.name, { ...m.policy, data_check_policy: "block" });
+    m.injected = { features: { petal_length: 1, petal_width: 1 }, at: Date.now() };
+    const job = await api.createJob({ type: "train", model_name: m.name, params: {} });
+    finishAll(db);
+    const done = await api.getJob(job.id);
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/^Data checks failed and the policy blocks training/);
+    expect(done.data_checks?.status).toBe("failed");
+    await expect(
+      api.updatePolicy(m.name, { ...m.policy, data_check_policy: "maybe" as "warn" }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("checks a dataset from its page", async () => {
+    asEditor();
+    const datasets = await api.listDatasets("iris-classifier");
+    const upload = datasets.find((d) => d.kind !== "reference")!;
+    const report = await api.checkDataset(upload.id);
+    expect(report.source).toBe("dataset");
+    expect(report.checks.map((c) => c.key)).toEqual([
+      "missing_values",
+      "types",
+      "ranges",
+      "new_categories",
+    ]);
+    expect((await api.getDataset(upload.id)).checks).toEqual(report);
+    asViewer();
+    await expect(api.checkDataset(upload.id)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("tunes: a leaderboard while it runs, the winner trained and gated", async () => {
+    const db = getDb();
+    asEditor();
+    await expect(
+      api.createJob({
+        type: "tune",
+        model_name: "wine-cultivar-classifier",
+        params: { max_trials: 0 },
+      }),
+    ).rejects.toMatchObject({ status: 422, code: "invalid_params" });
+    const job = await api.createJob({
+      type: "tune",
+      model_name: "wine-cultivar-classifier",
+      params: { algorithms: ["random_forest", "logistic_regression"], max_trials: 3 },
+    });
+    finishAll(db);
+    const done = await api.getJob(job.id);
+    expect(done.status).toBe("succeeded");
+    const tuning = done.result!.tuning!;
+    expect(tuning.trials).toHaveLength(6);
+    expect(tuning.trials.slice(0, 2).map((t) => t.hyperparams)).toEqual([{}, {}]);
+    const best = tuning.trials.find((t) => t.index === tuning.best_index)!;
+    expect(best.rank).toBe(1);
+    expect(done.result!.version).toBeDefined();
+    expect(done.result!.decision).toBeDefined();
+
+    asAdmin();
+    await api.updateFeature("tuning", false);
+    asEditor();
+    await expect(
+      api.createJob({ type: "tune", model_name: "wine-cultivar-classifier", params: {} }),
+    ).rejects.toMatchObject({ status: 403, code: "feature_disabled" });
+    asAdmin();
+    await api.updateFeature("tuning", true);
   });
 });
 
@@ -598,5 +742,156 @@ describe("backend error codes", () => {
     }
     expect(mockErrorResponse("rate_limited").headers.get("Retry-After")).toBe("299");
     expect(mockErrorResponse("nope").status).toBe(500);
+  });
+});
+
+describe("live accuracy (X-10b)", () => {
+  it("reports the state, the rule and the checks", async () => {
+    asViewer();
+    const wine = await api.accuracy("wine-cultivar-classifier", 14);
+    expect(wine.state).toBe("low");
+    expect(wine.action).toBe("alert");
+    expect(wine.window_hours).toBe(48);
+    expect(wine.threshold).toBeCloseTo(wine.baseline! - 0.05, 6);
+    expect(wine.checks.length).toBeGreaterThan(10);
+    expect(wine.latest?.id).toBe(wine.checks.at(-1)!.id);
+    const iris = await api.accuracy("iris-classifier", 14);
+    expect(iris.state).toBe("ok");
+    expect(iris.checks.map((c) => c.status)).toContain("low"); // the dip under drift
+    const types = getDb()
+      .events.filter((e) => e.model_name === "iris-classifier" && e.type.startsWith("accuracy."))
+      .map((e) => e.type);
+    expect(types).toEqual(["accuracy.dropped", "accuracy.recovered"]);
+    await expect(api.accuracy("nope")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("runs a check job that alerts on a fall and retrains when the policy says so", async () => {
+    const db = getDb();
+    const m = db.model("iris-classifier")!;
+    m.policy.accuracy_floor = 0.99; // the champion now falls short
+    m.policy.accuracy_action = "both";
+    asEditor();
+    const job = await api.createJob({ type: "accuracy_check", model_name: m.name, params: {} });
+    const t0 = Date.now();
+    for (const t of [10, 12, 30, 32]) db.tick(t0 + t * 60_000);
+    const done = db.jobs.find((j) => j.id === job.id)!;
+    expect(done.status).toBe("succeeded");
+    expect(done.result).toMatchObject({ status: "low", transition: "dropped" });
+    const retrain = db.jobs.find((j) => j.id === done.result!.retrain_job_id)!;
+    expect(retrain).toMatchObject({ type: "retrain_pipeline", trigger: "accuracy" });
+    expect(db.events.filter((e) => e.type === "accuracy.dropped").at(-1)).toMatchObject({
+      model_name: m.name,
+      severity: "warning",
+    });
+  });
+
+  it("validates the rule and refuses everything while switched off", async () => {
+    asEditor();
+    const policy = await api.getPolicy("iris-classifier");
+    const { model_name: _m, updated_at: _u, updated_by: _b, ...body } = policy;
+    await expect(
+      api.updatePolicy("iris-classifier", { ...body, accuracy_floor: null, accuracy_drop: null }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      api.updatePolicy("iris-classifier", { ...body, accuracy_min_labels: 0 }),
+    ).rejects.toMatchObject({ status: 422 });
+    const saved = await api.updatePolicy("iris-classifier", { ...body, accuracy_floor: 0.85 });
+    expect(saved.accuracy_floor).toBe(0.85);
+
+    getDb().features.find((f) => f.key === "accuracy_alerts")!.enabled = false;
+    await expect(api.accuracy("iris-classifier")).rejects.toMatchObject({
+      status: 403,
+      code: "feature_disabled",
+    });
+    await expect(
+      api.createJob({ type: "accuracy_check", model_name: "iris-classifier", params: {} }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      api.updatePolicy("iris-classifier", { ...body, accuracy_floor: 0.7 }),
+    ).rejects.toMatchObject({ status: 403 });
+    // Unchanged values still save with the rest of the policy.
+    const again = await api.updatePolicy("iris-classifier", {
+      ...body,
+      accuracy_floor: 0.85,
+      window_hours: 12,
+    });
+    expect(again.window_hours).toBe(12);
+  });
+});
+
+describe("shadow tests (X-09)", () => {
+  const M = "breast-cancer-screening";
+
+  it("lists the demo test, stops it and starts another", async () => {
+    asViewer();
+    const listed = await api.listShadowTests(M);
+    expect(listed.total).toBe(1);
+    const [demo] = listed.items;
+    expect(demo).toMatchObject({ id: 1, version: 4, champion_version: 3, status: "running" });
+    expect(demo!.stats.samples).toBeGreaterThan(0);
+    expect(demo!.verdict.checks.map((c) => c.name)).toEqual(["samples", "agreement"]);
+    expect((await api.listShadowTests(M, { version: 3 })).total).toBe(0);
+    await expect(api.stopShadowTest(M, 1)).rejects.toMatchObject({ status: 403 });
+
+    asEditor();
+    await expect(api.startShadowTest(M, { version: 4, sample_rate: 0.5 })).rejects.toMatchObject({
+      status: 409,
+      code: "shadow_running",
+    });
+    const stopped = await api.stopShadowTest(M, 1);
+    expect(stopped).toMatchObject({ status: "stopped", finish_reason: "manual" });
+    expect(stopped.result?.verdict.reason).toBe(stopped.verdict.reason);
+    await expect(api.stopShadowTest(M, 1)).rejects.toMatchObject({ code: "shadow_not_running" });
+    await expect(api.startShadowTest(M, { version: 3, sample_rate: 0.5 })).rejects.toMatchObject({
+      code: "shadow_is_champion",
+    });
+    await expect(
+      api.startShadowTest(M, { version: 4, sample_rate: 0.5, ends_at: "2000-01-01T00:00:00Z" }),
+    ).rejects.toMatchObject({ status: 422, code: "invalid_shadow_test" });
+    const started = await api.startShadowTest(M, {
+      version: 4,
+      sample_rate: 1,
+      max_requests: 10,
+    });
+    expect(started).toMatchObject({ id: 2, status: "running", max_requests: 10, origin: "manual" });
+    const rows = await api.listShadowRows(M, 1, { disagreements: true });
+    expect(rows.items.every((r) => !r.agrees)).toBe(true);
+    expect(getDb().events.at(-1)?.type).toBe("shadow.started");
+  });
+
+  it("answers 403 feature_disabled while the part is off", async () => {
+    asViewer();
+    getDb().features.find((f) => f.key === "shadow")!.enabled = false;
+    await expect(api.listShadowTests(M)).rejects.toMatchObject({
+      status: 403,
+      code: "feature_disabled",
+    });
+  });
+});
+
+describe("alert channels", () => {
+  it("accepts event types and groups, and refuses unknown ones like the API", async () => {
+    asAdmin();
+    const ok = await api.createAlertChannel({
+      name: "experiments",
+      kind: "webhook",
+      url: "https://hooks.example.com/exp",
+      min_severity: "info",
+      event_types: ["shadow.", "ai.disconnected", "data_checks."],
+    });
+    expect(ok.event_types).toEqual(["ai.disconnected", "data_checks.", "shadow."]);
+    await expect(
+      api.createAlertChannel({
+        name: "bad",
+        kind: "webhook",
+        url: "https://hooks.example.com/bad",
+        min_severity: "info",
+        event_types: ["lineage.", "shadow"],
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: "invalid_alert_channel",
+      details: { fields: { event_types: "unknown: lineage., shadow" } },
+    });
   });
 });

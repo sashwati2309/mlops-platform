@@ -10,6 +10,8 @@ test.describe("navigation", () => {
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "Main" });
     for (const name of [
+      "System map",
+      "Live",
       "Models",
       "Experiments",
       "Datasets",
@@ -159,6 +161,32 @@ test.describe("phone layout @mobile", () => {
       }
     });
   }
+
+  test("tables show their key columns without sideways scrolling", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "phone-only layout");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startSignedIn(page, "admin");
+    for (const path of [
+      "/jobs",
+      "/datasets",
+      "/experiments",
+      "/monitoring",
+      "/models/iris-classifier/predictions",
+    ]) {
+      await page.goto(path);
+      await settle(page, 200);
+      const hidden = await page
+        .locator("main table")
+        .first()
+        .evaluate((t) => t.scrollWidth - t.parentElement!.clientWidth);
+      expect(hidden, `table cut off on ${path}`).toBeLessThanOrEqual(1);
+    }
+    // The current settings tab is scrolled into view.
+    await page.goto("/settings/system");
+    await expect(
+      page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "System" }),
+    ).toBeInViewport({ ratio: 1 });
+  });
 
   test("model tabs scroll inside their bar with faded edges", async ({ page, isMobile }) => {
     test.skip(!isMobile, "phone-only layout");

@@ -58,4 +58,37 @@ describe("promotion gate presentation", () => {
     expect(rows[2]).toHaveTextContent("—");
     expect(screen.getByText("Rejected")).toBeInTheDocument();
   });
+
+  it("explains a candidate held back for a shadow test", () => {
+    expect(decisionCopy("shadow_not_passed")).toEqual({
+      title: "Waiting for a shadow test",
+      tone: "info",
+    });
+    render(
+      <GateDecisionCard
+        decision={{
+          promote: false,
+          reason: "shadow_not_passed",
+          message:
+            "Candidate accuracy 0.97 beats champion 0.95, but the policy requires a passed shadow test.",
+          metric: "accuracy",
+          candidate_value: 0.97,
+          champion_value: 0.95,
+          delta: 0.02,
+          shadow: {
+            required: true,
+            test_id: 7,
+            passed: false,
+            reason: null,
+            message: "no shadow test of this version has run yet",
+            rule: { min_samples: 200, min_agreement: 0.9, min_labeled: 0, min_accuracy_delta: 0 },
+          },
+        }}
+        outcome="Waiting for its shadow test"
+      />,
+    );
+    expect(screen.getByText("Promotion gate · Waiting for a shadow test")).toBeInTheDocument();
+    expect(screen.getByText(/Shadow test not passed/)).toHaveTextContent("#7");
+    expect(screen.getByText(/no shadow test of this version has run yet/)).toBeInTheDocument();
+  });
 });

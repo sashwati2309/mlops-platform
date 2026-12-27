@@ -15,10 +15,11 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Legend } from "@/components/charts/chart-kit";
 import { Sparkline } from "@/components/charts/sparkline";
 import { TrafficCharts } from "@/components/charts/traffic-charts";
+import { InsightNotes } from "@/components/ai/insight-notes";
 import { EventItem } from "@/components/common/event-item";
+import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -299,11 +300,13 @@ export default function OverviewPage() {
         description="Fleet health at a glance: traffic, live accuracy against ground truth, drift and the state of the closed loop."
         actions={
           <>
-            <Button variant="secondary" size="sm" asChild>
-              <Link to="/playground">
-                <SquareTerminal /> Playground
-              </Link>
-            </Button>
+            <IfFeature feature="playground">
+              <Button variant="secondary" size="sm" asChild>
+                <Link to="/playground">
+                  <SquareTerminal /> Playground
+                </Link>
+              </Button>
+            </IfFeature>
             <PermissionGate capability="train">
               <Button variant="primary" size="sm" asChild>
                 <Link to="/jobs?launch=train">
@@ -314,6 +317,8 @@ export default function OverviewPage() {
           </>
         }
       />
+
+      <InsightNotes target={{ kind: "overview" }} className="mb-4" />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
@@ -426,19 +431,9 @@ export default function OverviewPage() {
           </CardHeader>
           <CardContent>
             {loading ? (
-              <Skeleton className="h-[340px] w-full" />
+              <Skeleton className="h-[490px] w-full" />
             ) : traffic.length ? (
-              <>
-                <TrafficCharts data={traffic} syncId="overview" />
-                <Legend
-                  className="mt-4"
-                  items={[
-                    { label: "Requests", color: "var(--chart-1)" },
-                    { label: "p95 latency", color: "var(--chart-2)" },
-                    { label: "Average latency", color: "var(--chart-3)", dashed: true },
-                  ]}
-                />
-              </>
+              <TrafficCharts data={traffic} syncId="overview" height={260} />
             ) : (
               <EmptyState
                 icon={Activity}

@@ -91,6 +91,8 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   not_authenticated: fixed("Session ended", SESSION_ENDED),
   unauthorized: fixed("Session ended", SESSION_ENDED),
   invalid_api_key: keep("Invalid API key"),
+  api_key_expired: keep("API key expired"),
+  insufficient_scope: keep("API key not allowed to do this"),
   account_disabled: fixed(
     "Account disabled",
     "This account is disabled. Ask a workspace admin to reactivate it.",
@@ -100,6 +102,8 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
     "This account is disabled. Ask a workspace admin to reactivate it.",
   ),
   forbidden: keep("Not allowed"),
+  feature_disabled: keep("Switched off"),
+  feature_locked: keep("Fixed by the server"),
   session_required: fixed(
     "Sign in to do this",
     "API keys can't manage API keys, users, alert channels or passwords. Sign in to the console with your account and try again.",
@@ -163,8 +167,35 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   dataset_in_use: keep("Dataset in use"),
   email_taken: keep("Email already in use"),
   last_admin: keep("Last admin"),
+  result_not_ready: keep("No result yet"),
+  result_expired: keep("Result deleted"),
+  shadow_running: keep("A shadow test is running"),
+  shadow_is_champion: keep("That's the champion"),
+  shadow_not_running: keep("Shadow test already ended"),
+  invalid_shadow_test: keep("Check the shadow test"),
   job_finished: keep("Job already finished"),
+  demo_story_running: keep("Already running"),
+  demo_story_cooldown: (err) => ({
+    title: "Wait a moment",
+    message:
+      err.retryAfter !== null
+        ? `A demo story ran for this model a moment ago. Try again in ${formatWait(err.retryAfter)}.`
+        : "A demo story ran for this model a moment ago. Try again in a few minutes.",
+  }),
   too_many_instances: keep("Too many instances"),
+
+  // --- AI connection, insights and assistant ----------------------------------------
+  ai_not_configured: keep("No AI service connected"),
+  ai_limit_reached: (err) => ({
+    title: "AI token limit reached",
+    message: `${err.message}${err.retryAfter ? ` It resets in ${formatWait(err.retryAfter)}.` : ""}`,
+  }),
+  ai_key_required: keep("Key needed"),
+  invalid_ai_settings: keep("Check the AI settings"),
+  ai_secret_unreadable: keep("Stored key can't be read"),
+  empty_question: keep("Ask a question"),
+  question_too_long: keep("Question too long"),
+  invalid_title: keep("Check the title"),
 };
 
 function byStatus(err: ApiError): ErrorDescription {

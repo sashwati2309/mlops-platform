@@ -27,15 +27,15 @@ repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.8
     hooks:
-      # Python lives in backend/ (config: backend/pyproject.toml) and docker/
+      # Python lives in backend/ (config: backend/pyproject.toml), clients/ and docker/
       # (docker/ruff.toml). Markdown code samples are left alone.
       - id: ruff-check
         args: [--fix]
         types_or: [python, pyi]
-        files: ^(backend|docker|scripts)/
+        files: ^(backend|clients|docker|scripts)/
       - id: ruff-format
         types_or: [python, pyi]
-        files: ^(backend|docker|scripts)/
+        files: ^(backend|clients|docker|scripts)/
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.12.0.1

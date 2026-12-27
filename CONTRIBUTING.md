@@ -56,6 +56,7 @@ for the list.
 ```bash
 make up          # build + start, waits until every service is healthy
 make demo        # same, with demo models, history and live traffic
+make mcp         # adds the MCP server for AI tools to the running stack
 make smoke       # end-to-end check: health, login, models, prediction
 make logs SERVICE=api
 make down        # stop, keep data      ·   make clean   # stop and delete data (asks first)
@@ -170,6 +171,7 @@ These rules are not optional — they are what keeps Driftwise shippable.
 |---|---|
 | Backend lint + types | `make lint` (ruff check, ruff format --check, mypy + frontend checks) |
 | Backend tests | `make test-backend` (`pytest -m "not integration"` for a quick unit-only run) |
+| Python client | `make test-client` |
 | Frontend tests | `make test-frontend` |
 | End-to-end | `cd frontend && npm run test:e2e` |
 | Compose files, scripts, workflows | `make test-infra` |
@@ -194,6 +196,8 @@ These rules are not optional — they are what keeps Driftwise shippable.
 
 ## Documentation and the handoff log
 
+* [`docs/STATUS.md`](docs/STATUS.md) shows every branch, the action list and how to go back to a
+  working version. Update it in the commit that finishes a task.
 * Update the docs **in the same commit** as the behaviour: `README.md`, the guides in `docs/`,
   `docs/configuration.md` for settings, `CHANGELOG.md` under *Unreleased* for user-visible
   changes.

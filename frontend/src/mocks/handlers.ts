@@ -12,8 +12,21 @@ import {
 } from "msw";
 import type * as T from "@/lib/api/types";
 import { UPLOAD_LIMITS } from "@/lib/constants";
+import { isKnownEventFilter } from "@/lib/event-types";
+import { checkUploadFile, parseCsvPreview } from "@/pages/datasets/csv";
+import type { DatasetDef } from "./data/datasets";
+import {
+  cannedAnswer,
+  insightsResponse,
+  modelNotes,
+  overviewNotes,
+  pieces,
+  reportNotes,
+  sseStream,
+} from "./ai";
 import { APP_VERSION, getDb, type AlertChannelRec, type MockDb } from "./db";
 import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
+import { keepBusy, liveSnapshot } from "./live";
 import { rngFor } from "./prng";
 
 const API = "*/api/v1";
@@ -27,15 +40,21 @@ type Via = "session" | "api_key";
  * Routes the API only accepts from a signed-in session, never from an API key (W4 contract §2): a
  * leaked key must not be able to mint more keys, manage users or change a password.
  */
-const SESSION_ONLY = /\/api\/v1\/(api-keys|users|alert-channels|auth\/password)(\/|$)/;
+const SESSION_ONLY =
+  /\/api\/v1\/(api-keys|users|alert-channels|auth\/password|ai\/settings|ai\/usage|assistant)(\/|$)/;
+
+/** Write routes open to `predict` keys (`@predict_access` in the API); other writes need `full`. */
+const PREDICT_ROUTES = /\/(predict|feedback|explain|batch-predictions)$/;
+const ACCESS_RANK: Record<T.ApiKeyAccess, number> = { read: 0, predict: 1, full: 2 };
 
 function error(
   status: number,
   code: string,
   message: string,
   details: Record<string, unknown> = {},
+  headers?: Record<string, string>,
 ) {
-  return HttpResponse.json({ error: { code, message, details } }, { status });
+  return HttpResponse.json({ error: { code, message, details } }, { status, headers });
 }
 
 const modelArchived = (name: string) =>
@@ -75,7 +94,10 @@ function revokedByPasswordChange(db: MockDb, request: Request): boolean {
   return !!user && version < (user.tokenVersion ?? 0);
 }
 
-function currentUser(db: MockDb, request: Request): { user: T.User; via: Via } | null {
+function currentUser(
+  db: MockDb,
+  request: Request,
+): { user: T.User; via: Via; access?: T.ApiKeyAccess } | null {
   const auth = request.headers.get("authorization");
   if (auth?.startsWith("Bearer ")) {
     const parts = auth.slice(7).split(".");
@@ -90,10 +112,29 @@ function currentUser(db: MockDb, request: Request): { user: T.User; via: Via } |
     if (rec) {
       rec.last_used_at = new Date().toISOString();
       const user = db.users.find((u) => u.id === rec.userId);
-      return user ? { user: stripPassword(user), via: "api_key" } : null;
+      return user ? { user: stripPassword(user), via: "api_key", access: rec.access } : null;
     }
   }
   return null;
+}
+
+function expiredKey(db: MockDb, request: Request): boolean {
+  const key = request.headers.get("x-api-key");
+  const rec = key && db.apiKeys.find((k) => k.key === key && !k.revoked_at);
+  return !!rec && !!rec.expires_at && Date.parse(rec.expires_at) <= Date.now();
+}
+
+function accessProblem(request: Request, access: T.ApiKeyAccess): Response | null {
+  const path = new URL(request.url).pathname;
+  const needed: T.ApiKeyAccess =
+    request.method === "GET" ? "read" : PREDICT_ROUTES.test(path) ? "predict" : "full";
+  if (ACCESS_RANK[access] >= ACCESS_RANK[needed]) return null;
+  return error(
+    403,
+    "insufficient_scope",
+    `This action needs an API key with ${needed} access; this key has ${access}`,
+    { required_access: needed, key_access: access },
+  );
 }
 
 function stripPassword(u: T.User & { password?: string; tokenVersion?: number }): T.User {
@@ -117,6 +158,8 @@ function channelProblem(body: T.UpdateAlertChannelRequest): Response | null {
   if (body.url !== undefined && !(/^https?:\/\//.test(body.url) && URL.canParse(body.url))) {
     fields.url = "must start with http:// or https://";
   }
+  const unknown = (body.event_types ?? []).filter((t) => !isKnownEventFilter(t));
+  if (unknown.length) fields.event_types = `unknown: ${unknown.join(", ")}`;
   const problems = Object.entries(fields);
   if (!problems.length) return null;
   return error(
@@ -175,12 +218,15 @@ function route<P extends PathParams = PathParams, B extends DefaultBodyType = De
     if (role !== null) {
       const problem = tokenProblem(request);
       if (problem) return problem;
+      if (expiredKey(db, request)) return mockErrorResponse("api_key_expired");
       if (revokedByPasswordChange(db, request)) return mockErrorResponse("token_revoked");
       const auth = currentUser(db, request);
       if (!auth) return error(401, "unauthorized", "Authentication required. Sign in again.");
       user = auth.user;
       if (auth.via === "api_key" && SESSION_ONLY.test(new URL(request.url).pathname))
         return mockErrorResponse("session_required");
+      const denied = auth.access && accessProblem(request, auth.access);
+      if (denied) return denied;
       if (ROLE_RANK[user.role] < ROLE_RANK[role]) {
         return error(
           403,
@@ -208,6 +254,56 @@ function paginate<X>(items: X[], url: URL): T.Paginated<X> {
   const limit = intParam(url, "limit", 50);
   const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
   return { items: items.slice(offset, offset + limit), total: items.length };
+}
+
+/** Like `require_feature` in the API. */
+function featureOff(db: MockDb, key: T.FeatureKey): Response | null {
+  const feature = db.features.find((f) => f.key === key);
+  if (feature?.enabled) return null;
+  return error(
+    403,
+    "feature_disabled",
+    `${feature?.label ?? key} is switched off in this workspace`,
+    { feature: key },
+  );
+}
+
+/** The API's `schema_error` for rows with missing or non-numeric features. */
+function badRow(def: DatasetDef, rows: Record<string, unknown>[]): Response | null {
+  const names = def.features.map((f) => f.name);
+  for (const [i, row] of rows.entries()) {
+    const missing = names.filter((n) => row[n] === undefined || row[n] === null);
+    const nonNumeric = names.filter((n) => row[n] !== undefined && typeof row[n] !== "number");
+    if (missing.length || nonNumeric.length)
+      return error(422, "schema_error", `Row ${i} does not match the model's schema.`, {
+        row: i,
+        missing,
+        non_numeric: nonNumeric,
+      });
+  }
+  return null;
+}
+
+/** A shorter version of the document the API writes (`services/model_cards.py`). */
+function cardMarkdown(card: T.ModelCard): string {
+  const missing = "not recorded";
+  return [
+    `# Model card: ${card.display_name} v${card.version}`,
+    ...[
+      ["Purpose", card.text.purpose || card.description],
+      ["Intended use", card.text.intended_use],
+      ["Known limits", card.text.limitations],
+      ["Algorithm", card.algorithm],
+      [
+        "Scores on held-back data",
+        Object.entries(card.metrics)
+          .map(([k, v]) => `- ${k}: ${v.toFixed(4)}`)
+          .join("\n"),
+      ],
+      ["Gate decision", card.gate?.message],
+    ].map(([title, text]) => `## ${title}\n\n${text || missing}`),
+    "",
+  ].join("\n\n");
 }
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
@@ -257,6 +353,48 @@ export const handlers = [
         max_upload_mb: UPLOAD_LIMITS.maxMb,
       }),
     ),
+  ),
+  http.get(
+    `${API}/system/notebooks`,
+    route(
+      "viewer",
+      ({ db }) =>
+        featureOff(db, "notebooks") ?? HttpResponse.json<T.NotebookLink>({ url: db.notebookUrl }),
+    ),
+  ),
+  http.get(
+    `${API}/system/features`,
+    route("viewer", ({ db }) => HttpResponse.json(db.features)),
+  ),
+  http.patch(
+    `${API}/system/features/:key`,
+    route<PathParams, { enabled: boolean }>("admin", ({ db, params, body, user }) => {
+      const f = db.features.find((x) => x.key === params.key);
+      if (!f) return error(404, "not_found", `Feature '${String(params.key)}' not found`);
+      if (f.locked)
+        return error(
+          409,
+          "feature_locked",
+          `${f.label} is fixed by the server setting DRIFTWISE_FEATURES`,
+        );
+      if (f.enabled !== body.enabled) {
+        Object.assign(f, {
+          enabled: body.enabled,
+          updated_at: new Date().toISOString(),
+          updated_by: user.email,
+        });
+        db.addEvent({
+          type: "feature.changed",
+          severity: "info",
+          model_name: null,
+          title: `${f.label} switched ${f.enabled ? "on" : "off"}`,
+          message: "",
+          payload: { feature: f.key, enabled: f.enabled },
+          actor: user.email,
+        });
+      }
+      return HttpResponse.json(f);
+    }),
   ),
   http.get(
     `${API}/system/health`,
@@ -436,7 +574,7 @@ export const handlers = [
   ),
   http.post(
     `${API}/api-keys`,
-    route<PathParams, { name?: string }>("editor", ({ db, body, user }) => {
+    route<PathParams, Partial<T.CreateApiKeyRequest>>("editor", ({ db, body, user }) => {
       const name = String(body?.name ?? "").trim();
       if (!name) return error(422, "validation_error", "Name is required.", { field: "name" });
       const r = rngFor("newkey", name, Date.now());
@@ -448,6 +586,10 @@ export const handlers = [
         created_at: new Date().toISOString(),
         last_used_at: null,
         revoked_at: null,
+        access: body.access ?? "full",
+        expires_at: body.expires_in_days
+          ? new Date(Date.now() + body.expires_in_days * 86_400_000).toISOString()
+          : null,
         user_email: user.email,
         key,
         userId: user.id,
@@ -565,6 +707,20 @@ export const handlers = [
   http.get(
     `${API}/overview`,
     route("viewer", ({ db }) => HttpResponse.json(db.overview())),
+  ),
+
+  http.get(
+    `${API}/live`,
+    route("viewer", ({ db, request }) => {
+      if (!db.features.some((f) => ["live", "system_map"].includes(f.key) && f.enabled))
+        return error(403, "feature_disabled", "Live page is switched off in this workspace", {
+          feature: "live",
+        });
+      const model = new URL(request.url).searchParams.get("model") || undefined;
+      if (model && !db.model(model)) return notFound(`Model '${model}'`);
+      if (import.meta.env.MODE !== "test") keepBusy(db);
+      return HttpResponse.json(liveSnapshot(db, model));
+    }),
   ),
 
   // --- models & versions -----------------------------------------------------
@@ -689,6 +845,162 @@ export const handlers = [
       return HttpResponse.json(db.version(m, v, true));
     }),
   ),
+  // --- shadow tests (X-09) ------------------------------------------------------
+  http.get(
+    `${API}/models/:name/shadow-tests`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const url = new URL(request.url);
+      const version = Number(url.searchParams.get("version") ?? 0);
+      const status = url.searchParams.get("status");
+      const items = db.shadowTests
+        .filter((t) => t.modelName === m.name)
+        .map((t) => db.shadowTest(t))
+        .filter((t) => (!version || t.version === version) && (!status || t.status === status))
+        .sort((a, b) => b.id - a.id);
+      return HttpResponse.json(paginate(items, url));
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/shadow-tests`,
+    route<{ name: string }, T.ShadowTestCreate>("editor", ({ db, params, body, user }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      if (!(body.sample_rate > 0 && body.sample_rate <= 1))
+        return error(422, "validation_error", "sample_rate must be above 0 and at most 1.");
+      if (body.max_requests != null && !(body.max_requests >= 1))
+        return error(422, "validation_error", "max_requests must be at least 1.");
+      if (body.ends_at && Date.parse(body.ends_at) <= Date.now())
+        return error(422, "invalid_shadow_test", "ends_at must be in the future");
+      const v = m.versions.find((x) => x.version === body.version);
+      if (!v) return notFound(`Version ${body.version} of '${m.name}'`);
+      const champion = m.versions.find((x) => x.aliases.includes("champion"));
+      if (!champion)
+        return error(409, "no_champion", `Model '${m.name}' has no champion to compare with`);
+      if (champion.version === v.version)
+        return error(
+          409,
+          "shadow_is_champion",
+          `v${v.version} is the champion; shadow-test another version`,
+        );
+      const running = db.runningShadow(m);
+      if (running)
+        return error(
+          409,
+          "shadow_running",
+          `Shadow test #${running.id} of v${running.version} is still running; stop it first`,
+          { test_id: running.id },
+        );
+      const rec = db.startShadow(m, body, user.email);
+      return HttpResponse.json(db.shadowTest(rec), { status: 201 });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/shadow-tests/:id`,
+    route<{ name: string; id: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const rec = db.shadowTests.find(
+        (t) => t.modelName === params.name && t.id === Number(params.id),
+      );
+      if (!rec) return notFound(`Shadow test ${params.id} of '${params.name}'`);
+      return HttpResponse.json(db.shadowTest(rec));
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/shadow-tests/:id/stop`,
+    route<{ name: string; id: string }>("editor", ({ db, params, user }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const rec = db.shadowTests.find(
+        (t) => t.modelName === params.name && t.id === Number(params.id),
+      );
+      if (!rec) return notFound(`Shadow test ${params.id} of '${params.name}'`);
+      if (rec.status !== "running")
+        return error(409, "shadow_not_running", `Shadow test #${rec.id} is already ${rec.status}`);
+      db.finishShadow(rec, "manual", user.email);
+      return HttpResponse.json(db.shadowTest(rec));
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/shadow-tests/:id/rows`,
+    route<{ name: string; id: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const rec = db.shadowTests.find(
+        (t) => t.modelName === params.name && t.id === Number(params.id),
+      );
+      if (!rec) return notFound(`Shadow test ${params.id} of '${params.name}'`);
+      const url = new URL(request.url);
+      const rows = db.shadowRowList(rec, url.searchParams.get("disagreements") === "true");
+      return HttpResponse.json(paginate(rows, url));
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/versions/:v/card`,
+    route<{ name: string; v: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "model_cards");
+      if (off) return off;
+      const m = db.model(params.name);
+      const v = m?.versions.find((x) => x.version === Number(params.v));
+      if (!m || !v) return notFound(`Version ${params.v} of '${params.name}'`);
+      const card = db.card(m, v);
+      if (new URL(request.url).searchParams.get("format") !== "md") return HttpResponse.json(card);
+      return new HttpResponse(cardMarkdown(card), {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${m.name}-v${v.version}-card.md"`,
+        },
+      });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/lineage`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "lineage");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const raw = new URL(request.url).searchParams.get("version");
+      const version = raw === null ? undefined : Number(raw);
+      if (version !== undefined && !m.versions.some((v) => v.version === version))
+        return notFound(`Version ${raw} of '${m.name}'`);
+      return HttpResponse.json(db.lineage(m, version));
+    }),
+  ),
+  http.put(
+    `${API}/models/:name/card`,
+    route<{ name: string }, Partial<T.ModelCardTexts>>("editor", ({ db, params, body, user }) => {
+      const off = featureOff(db, "model_cards");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const fields = (["purpose", "intended_use", "limitations"] as const).filter(
+        (f) => body?.[f] !== undefined && body[f] !== m.card[f],
+      );
+      if (fields.length) {
+        for (const f of fields) m.card[f] = body[f]!.trim();
+        m.card.updated_at = new Date().toISOString();
+        m.card.updated_by = user.email;
+        db.addEvent({
+          type: "model.card_updated",
+          severity: "info",
+          model_name: m.name,
+          title: `Model card of ${m.displayName} edited`,
+          message: "",
+          payload: { fields },
+          actor: user.email,
+        });
+      }
+      return HttpResponse.json(m.card);
+    }),
+  ),
   http.post(
     `${API}/models/:name/versions/:v/promote`,
     route<{ name: string; v: string }, T.PromoteRequest>("editor", ({ db, params, body, user }) => {
@@ -792,15 +1104,31 @@ export const handlers = [
   http.post(
     `${API}/jobs`,
     route<PathParams, T.CreateJobRequest>("editor", ({ db, body, user }) => {
-      const valid: T.JobType[] = [
+      const valid: T.LaunchableJobType[] = [
         "train",
         "drift_check",
         "retrain_pipeline",
         "simulate_traffic",
         "seed_demo",
+        "accuracy_check",
+        "tune",
       ];
       if (!body || !valid.includes(body.type))
         return error(422, "validation_error", "Unknown job type.", { field: "type" });
+      if (body.type === "accuracy_check") {
+        const off = featureOff(db, "accuracy_alerts");
+        if (off) return off;
+      }
+      if (body.type === "tune") {
+        const off = featureOff(db, "tuning");
+        if (off) return off;
+        const p = (body.params ?? {}) as T.TuneJobParams;
+        const bad =
+          (p.algorithms !== undefined && !p.algorithms.length) ||
+          (p.max_trials !== undefined && (p.max_trials < 1 || p.max_trials > 20)) ||
+          (p.time_budget_s !== undefined && (p.time_budget_s < 10 || p.time_budget_s > 3600));
+        if (bad) return error(422, "invalid_params", "Invalid params for a tune job");
+      }
       const m = db.model(body.model_name);
       if (!m) return notFound(`Model '${body.model_name}'`);
       if (m.archivedMs !== null) return modelArchived(m.name);
@@ -856,18 +1184,9 @@ export const handlers = [
       const instances = body?.instances ?? [];
       if (!instances.length)
         return error(422, "validation_error", "instances must contain at least one row.");
+      const invalid = badRow(m.def, instances);
+      if (invalid) return invalid;
       const names = m.def.features.map((f) => f.name);
-      for (const [i, row] of instances.entries()) {
-        const missing = names.filter((n) => row[n] === undefined || row[n] === null);
-        const nonNumeric = names.filter((n) => row[n] !== undefined && typeof row[n] !== "number");
-        if (missing.length || nonNumeric.length) {
-          return error(422, "schema_error", `Row ${i} does not match the ${m.name} schema.`, {
-            row: i,
-            missing,
-            non_numeric: nonNumeric,
-          });
-        }
-      }
       const source: T.PredictionSource = request.headers.get("x-api-key") ? "api" : "ui";
       const started = performance.now();
       const preds = instances.map((row) =>
@@ -888,6 +1207,79 @@ export const handlers = [
         })),
         latency_ms: Math.round(latency * 100) / 100,
       });
+    }),
+  ),
+  http.post(
+    `${API}/batch-predictions`,
+    route("editor", async ({ db, request, user }) => {
+      const off = featureOff(db, "batch_scoring");
+      if (off) return off;
+      const form = await request.formData();
+      const file = form.get("file") as File | null;
+      const m = db.model(String(form.get("model_name")));
+      if (!file) return error(422, "validation_error", "A CSV file is required.");
+      if (!m) return notFound(`Model '${String(form.get("model_name"))}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      const wanted = Number(form.get("version") ?? 0);
+      const v = m.versions.find((x) =>
+        wanted ? x.version === wanted : x.aliases.includes("champion"),
+      );
+      if (!v && wanted) return notFound(`Version ${wanted} of '${m.name}'`);
+      if (!v) return error(409, "no_champion", `Model '${m.name}' has no champion version yet.`);
+      const problem = checkUploadFile(file);
+      if (problem) return error(422, "invalid_csv", problem);
+      const { columns, rows } = parseCsvPreview(await file.text(), Infinity);
+      const missing = m.def.features.map((f) => f.name).filter((f) => !columns.includes(f));
+      if (missing.length)
+        return error(
+          422,
+          "schema_mismatch",
+          `The CSV does not match the model schema: missing columns: ${missing.join(", ")}`,
+          { missing },
+        );
+      if (!rows.length) return error(422, "empty_file", "The CSV has no data rows");
+      const id = crypto.randomUUID();
+      db.batchFiles.set(id, { columns, rows });
+      const job = db.enqueue({
+        type: "batch_predict",
+        model: m,
+        params: { file: id, filename: file.name, n_rows: rows.length, version: v.version },
+        createdBy: user.email,
+        trigger: "manual",
+      });
+      return HttpResponse.json(db.job(job), { status: 201 });
+    }),
+  ),
+  http.get(
+    `${API}/batch-predictions/:id/download`,
+    route<{ id: string }>("editor", ({ db, params }) => {
+      const off = featureOff(db, "batch_scoring");
+      if (off) return off;
+      const job = db.jobs.find((j) => j.id === Number(params.id) && j.type === "batch_predict");
+      if (!job) return notFound(`Batch prediction #${params.id}`);
+      if (job.status !== "succeeded")
+        return error(409, "result_not_ready", `Job ${job.id} has no result (it is ${job.status})`);
+      const p = job.params as T.BatchPredictJobParams;
+      return new HttpResponse(db.batchResults.get(p.file), {
+        headers: { "Content-Type": "text/csv; charset=utf-8" },
+      });
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/explain`,
+    route<{ name: string }, T.ExplainRequest>("editor", ({ db, params, body }) => {
+      const off = featureOff(db, "explanations");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      const v = m.versions.find((x) =>
+        body?.version ? x.version === body.version : x.aliases.includes("champion"),
+      );
+      if (!v && body?.version) return notFound(`Version ${body.version} of '${m.name}'`);
+      if (!v) return error(409, "no_champion", `Model '${m.name}' has no champion version yet.`);
+      const invalid = badRow(m.def, [body!.instance]);
+      return invalid ?? HttpResponse.json(db.explain(m, body!.instance, v.version));
     }),
   ),
   http.get(
@@ -959,6 +1351,18 @@ export const handlers = [
 
   // --- monitoring ------------------------------------------------------------
   http.get(
+    `${API}/models/:name/accuracy`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "accuracy_alerts");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      return HttpResponse.json(
+        db.accuracyStatus(m, intParam(new URL(request.url), "days", 14, 365)),
+      );
+    }),
+  ),
+  http.get(
     `${API}/models/:name/drift/reports`,
     route<{ name: string }>("viewer", ({ db, params, request }) => {
       const m = db.model(params.name);
@@ -994,6 +1398,81 @@ export const handlers = [
         trigger: "manual",
       });
       return HttpResponse.json(db.job(job), { status: 201 });
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/demo-story`,
+    route<{ name: string }, T.DemoStoryRequest>("editor", ({ db, params, body, user }) => {
+      const off = featureOff(db, "simulate_drift");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      const n = body?.n ?? 600;
+      const drift = body?.drift ?? 0.7;
+      const features = [...new Set(body?.drift_features ?? [])];
+      if (!Number.isInteger(n) || n < 1 || n > 5000 || drift < 0.1 || drift > 1)
+        return error(422, "validation_error", "Request validation failed");
+      const unknown = features.filter((f) => !m.def.features.some((d) => d.name === f));
+      if (unknown.length)
+        return error(422, "invalid_params", "Unknown drift features", { unknown });
+      const active = db.jobs.find(
+        (j) =>
+          j.model_name === m.name &&
+          j.type === "demo_story" &&
+          (j.status === "queued" || j.status === "running"),
+      );
+      if (active)
+        return error(
+          409,
+          "demo_story_running",
+          `A demo story for ${m.displayName} is already running (job ${active.id})`,
+          { job_id: active.id },
+        );
+      const wait = db.demoStoryCooldownLeft(m);
+      if (wait)
+        return HttpResponse.json(
+          {
+            error: {
+              code: "demo_story_cooldown",
+              message: `A demo story ran for ${m.displayName} a moment ago; try again in ${wait} s`,
+              details: { retry_after: wait },
+            },
+          },
+          { status: 429, headers: { "Retry-After": String(wait) } },
+        );
+      if (!m.versions.some((v) => v.aliases.includes("champion")))
+        return error(409, "no_champion", `Model '${m.name}' has no champion yet`);
+      const job = db.enqueue({
+        type: "demo_story",
+        model: m,
+        params: { n, drift, drift_features: features, retrain: body?.retrain ?? true },
+        createdBy: user.email,
+        trigger: "manual",
+      });
+      db.addEvent({
+        type: "demo.started",
+        severity: "info",
+        model_name: m.name,
+        title: `Simulated drift started for ${m.displayName}`,
+        message: `${n} made-up requests with drift ${Math.round(drift * 100)}%${
+          features.length ? ` on ${features.join(", ")}` : " on every input"
+        }. Nothing here comes from real users.`,
+        payload: { job_id: job.id, simulated: true, n, drift },
+        actor: user.email,
+      });
+      return HttpResponse.json(db.demoStory(m), { status: 202 });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/demo-story`,
+    route<{ name: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "simulate_drift");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      // `null` until a story ran: not an error, like the real API.
+      return HttpResponse.json(db.demoStory(m));
     }),
   ),
   http.get(
@@ -1103,6 +1582,7 @@ export const handlers = [
         csv,
         createdBy: user.email,
       });
+      if (ds.model_name && kind !== "reference" && db.featureOn("data_checks")) db.checkDataset(ds); // a first look for the dataset page, as the API does
       return HttpResponse.json(publicDataset(ds), { status: 201 });
     }),
   ),
@@ -1115,7 +1595,27 @@ export const handlers = [
         ...publicDataset(ds),
         profile: db.datasetProfile(ds),
         preview: db.datasetRows(ds).slice(0, 50),
+        checks: db.featureOn("data_checks") ? (ds.checks ?? null) : null,
       });
+    }),
+  ),
+  http.post(
+    `${API}/datasets/:id/checks`,
+    route<{ id: string }>("editor", ({ db, params }) => {
+      const off = featureOff(db, "data_checks");
+      if (off) return off;
+      const ds = db.datasets.find((d) => d.id === Number(params.id));
+      if (!ds) return notFound(`Dataset #${params.id}`);
+      const report = db.checkDataset(ds);
+      if (report === "no_model")
+        return error(
+          409,
+          "no_model",
+          "This dataset belongs to no model, so there is no reference to check it against",
+        );
+      if (report === "no_reference")
+        return error(409, "no_reference", "The model has no reference dataset to check against");
+      return HttpResponse.json(report);
     }),
   ),
   http.delete(
@@ -1201,6 +1701,46 @@ export const handlers = [
         (body.guardrail_tolerance < 0 || body.guardrail_tolerance > 1)
       )
         errs.guardrail_tolerance = "Must be between 0 and 1.";
+      // Live accuracy rule (part `accuracy_alerts`), as `services/policies.py` checks it.
+      const accuracyKeys = [
+        "accuracy_enabled",
+        "accuracy_floor",
+        "accuracy_drop",
+        "accuracy_window_hours",
+        "accuracy_min_labels",
+        "accuracy_action",
+      ] as const;
+      const current = m.policy as unknown as Record<string, unknown>;
+      if (
+        accuracyKeys.some((k) => body[k] !== undefined && body[k] !== current[k]) &&
+        featureOff(db, "accuracy_alerts")
+      )
+        return featureOff(db, "accuracy_alerts")!;
+      const { accuracy_floor: floor, accuracy_drop: drop } = body;
+      if (floor != null && (floor < 0 || floor > 1))
+        errs.accuracy_floor = "Must be between 0 and 1.";
+      if (drop != null && (drop < 0 || drop > 0.5))
+        errs.accuracy_drop = "Must be between 0 and 0.5.";
+      const win = body.accuracy_window_hours;
+      if (win !== undefined && (!Number.isInteger(win) || win < 1 || win > 2160))
+        errs.accuracy_window_hours = "Must be between 1 and 2160.";
+      const labels = body.accuracy_min_labels;
+      if (labels !== undefined && (!Number.isInteger(labels) || labels < 1 || labels > 1_000_000))
+        errs.accuracy_min_labels = "Must be between 1 and 1000000.";
+      if (
+        body.accuracy_action !== undefined &&
+        !["alert", "retrain", "both"].includes(body.accuracy_action)
+      )
+        errs.accuracy_action = "Must be one of alert, retrain, both.";
+      const nextFloor = floor === undefined ? m.policy.accuracy_floor : floor;
+      const nextDrop = drop === undefined ? m.policy.accuracy_drop : drop;
+      if (nextFloor === null && nextDrop === null && !errs.accuracy_floor)
+        errs.accuracy_floor = "set an absolute floor, an allowed drop or both";
+      if (
+        body.data_check_policy !== undefined &&
+        !["warn", "block"].includes(body.data_check_policy)
+      )
+        errs.data_check_policy = "must be one of warn, block";
       if (Object.keys(errs).length)
         return error(422, "validation_error", "Policy is invalid.", { fields: errs });
       const changed = Object.entries(body)
@@ -1247,7 +1787,244 @@ export const handlers = [
       return HttpResponse.json(paginate(items, url));
     }),
   ),
+
+  // --- AI connection, insights and assistant (X-07) ---------------------------
+  http.get(
+    `${API}/ai/status`,
+    route("viewer", ({ db }) => HttpResponse.json(db.ai.status())),
+  ),
+  http.get(
+    `${API}/ai/settings`,
+    route("admin", ({ db }) => HttpResponse.json(db.ai.view())),
+  ),
+  http.put(
+    `${API}/ai/settings`,
+    route<PathParams, T.AISettingsUpdate>("admin", ({ db, body, user }) => {
+      const result = db.ai.draft(body ?? {}, user.email);
+      if ("error" in result) {
+        const [code, message, field] = result.error;
+        return error(422, code, message, { field });
+      }
+      db.ai.settings = result.settings;
+      db.addEvent({
+        type: "ai.settings_changed",
+        severity: "info",
+        model_name: null,
+        title: `AI connection changed: ${result.settings.provider}, ${result.settings.model}`,
+        message: "",
+        payload: { provider: result.settings.provider, model: result.settings.model },
+        actor: user.email,
+      });
+      return HttpResponse.json(db.ai.view());
+    }),
+  ),
+  http.delete(
+    `${API}/ai/settings`,
+    route("admin", ({ db, user }) => {
+      if (db.ai.settings) {
+        db.ai.settings = null;
+        db.addEvent({
+          type: "ai.disconnected",
+          severity: "info",
+          model_name: null,
+          title: "AI connection removed",
+          message: "",
+          payload: {},
+          actor: user.email,
+        });
+      }
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+  http.post(
+    `${API}/ai/settings/test`,
+    route<PathParams, T.AISettingsUpdate>("admin", ({ db, body, user }) => {
+      const changes = body ?? {};
+      const result = Object.keys(changes).length
+        ? db.ai.draft(changes, user.email)
+        : db.ai.settings
+          ? { settings: db.ai.settings }
+          : null;
+      if (!result)
+        return error(
+          409,
+          "ai_not_configured",
+          "No AI service is connected. An admin can connect one under Settings, AI.",
+        );
+      if ("error" in result) {
+        const [code, message, field] = result.error;
+        return error(422, code, message, { field });
+      }
+      if (db.ai.limitReached) return aiLimit();
+      // In the demo a key that contains "bad" is refused, everything else answers.
+      if (changes.api_key?.includes("bad"))
+        return HttpResponse.json<T.AITestResult>({
+          ok: false,
+          code: "ai_auth_failed",
+          message: "The AI service refused the credentials",
+          latency_ms: 180,
+          tokens: 0,
+        });
+      db.ai.record("test", 30, 5);
+      const label = db.ai.view().providers.find((p) => p.kind === result.settings.provider)!.label;
+      return HttpResponse.json<T.AITestResult>({
+        ok: true,
+        code: null,
+        message: `${label.split(" (")[0]} answered with ${result.settings.model}.`,
+        latency_ms: 240,
+        tokens: 35,
+      });
+    }),
+  ),
+  http.get(
+    `${API}/ai/usage`,
+    route("admin", ({ db }) => HttpResponse.json(db.ai.usageView())),
+  ),
+  http.get(
+    `${API}/insights/overview`,
+    route("viewer", ({ db }) => {
+      const off = featureOff(db, "ai_insights");
+      if (off) return off;
+      return HttpResponse.json(insightsResponse(db, "overview", overviewNotes(db)));
+    }),
+  ),
+  http.get(
+    `${API}/insights/models/:name`,
+    route<{ name: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "ai_insights");
+      if (off) return off;
+      const notes = modelNotes(db, params.name);
+      if (!notes) return notFound(`Model '${params.name}'`);
+      return HttpResponse.json(insightsResponse(db, `model:${params.name}`, notes));
+    }),
+  ),
+  http.get(
+    `${API}/insights/drift-reports/:id`,
+    route<{ id: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "ai_insights");
+      if (off) return off;
+      const r = db.reports.find((x) => x.id === Number(params.id));
+      if (!r) return notFound(`Drift report #${params.id}`);
+      return HttpResponse.json(
+        insightsResponse(db, `drift_report:${params.id}`, reportNotes(db.report(r))),
+      );
+    }),
+  ),
+  http.get(
+    `${API}/assistant/conversations`,
+    route("viewer", ({ db, user }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      return HttpResponse.json(db.ai.chatsOf(user.id));
+    }),
+  ),
+  http.post(
+    `${API}/assistant/conversations`,
+    route<PathParams, { title?: string }>("viewer", ({ db, user, body }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      return HttpResponse.json(db.ai.chatView(db.ai.newChat(user.id, body?.title)), {
+        status: 201,
+      });
+    }),
+  ),
+  http.get(
+    `${API}/assistant/conversations/:id`,
+    route<{ id: string }>("viewer", ({ db, user, params }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      const chat = db.ai.chat(user.id, Number(params.id));
+      if (!chat) return notFound(`Chat ${params.id}`);
+      return HttpResponse.json<T.ConversationDetail>({
+        ...db.ai.chatView(chat),
+        messages: chat.messages,
+      });
+    }),
+  ),
+  http.patch(
+    `${API}/assistant/conversations/:id`,
+    route<{ id: string }, { title?: string }>("viewer", ({ db, user, params, body }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      const chat = db.ai.chat(user.id, Number(params.id));
+      if (!chat) return notFound(`Chat ${params.id}`);
+      const title = (body?.title ?? "").split(/\s+/).filter(Boolean).join(" ");
+      if (!title) return error(422, "invalid_title", "The title must not be empty");
+      chat.title = title.slice(0, 200);
+      return HttpResponse.json(db.ai.chatView(chat));
+    }),
+  ),
+  http.delete(
+    `${API}/assistant/conversations/:id`,
+    route<{ id: string }>("viewer", ({ db, user, params }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      const chat = db.ai.chat(user.id, Number(params.id));
+      if (!chat) return notFound(`Chat ${params.id}`);
+      db.ai.chats = db.ai.chats.filter((c) => c !== chat);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+  http.post(
+    `${API}/assistant/conversations/:id/messages`,
+    route<{ id: string }, { content?: string; page?: string }>(
+      "viewer",
+      ({ db, user, params, body }) => {
+        const off = featureOff(db, "ai_assistant");
+        if (off) return off;
+        const chat = db.ai.chat(user.id, Number(params.id));
+        if (!chat) return notFound(`Chat ${params.id}`);
+        const question = (body?.content ?? "").trim();
+        if (!question) return error(422, "empty_question", "Ask a question");
+        if (!db.ai.configured)
+          return error(
+            409,
+            "ai_not_configured",
+            "No AI service is connected. An admin can connect one under Settings, AI.",
+          );
+        if (db.ai.limitReached) return aiLimit();
+        const asked = db.ai.message("user", question);
+        chat.messages.push(asked);
+        if (chat.title === "New chat") chat.title = question.slice(0, 80);
+        const answer = cannedAnswer(db, question);
+        const stored = db.ai.message("assistant", answer.text, {
+          sources: answer.sources,
+          tools: [answer.tool],
+          input_tokens: 900,
+          output_tokens: 120,
+        });
+        chat.messages.push(stored);
+        chat.updated_at = stored.created_at;
+        db.ai.record("assistant", 900, 120);
+        const events: T.AssistantEvent[] = [
+          { event: "start", data: { conversation_id: chat.id, message_id: asked.id } },
+          { event: "tool", data: { name: answer.tool, label: answer.label } },
+          ...pieces(answer.text).map((text) => ({ event: "delta" as const, data: { text } })),
+          { event: "done", data: { message: stored } },
+        ];
+        const gap = import.meta.env.MODE === "test" ? 0 : 35;
+        return new HttpResponse(sseStream(events, gap), {
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-store, no-transform",
+            "X-Accel-Buffering": "no",
+          },
+        });
+      },
+    ),
+  ),
 ];
+
+function aiLimit(): Response {
+  const retry = 86_400;
+  return error(
+    429,
+    "ai_limit_reached",
+    "This month's AI token limit is used up. An admin can raise it under Settings, AI.",
+    { retry_after: retry },
+    { "Retry-After": String(retry) },
+  );
+}
 
 function publicDataset(ds: MockDb["datasets"][number]): T.Dataset {
   return {

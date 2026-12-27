@@ -7,9 +7,12 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 
-from driftwise.api.deps import Admin, CtxDep, Editor, SessionDep, Viewer
+from driftwise.api.deps import Admin, CtxDep, Editor, SessionDep, Viewer, require_feature
 from driftwise.api.schemas.common import error_responses
+from driftwise.api.schemas.data_checks import DataCheckReport
 from driftwise.api.schemas.datasets import Dataset, DatasetDetail
+from driftwise.errors import DriftwiseError
+from driftwise.services import data_checks
 from driftwise.services import datasets as dataset_service
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
@@ -60,6 +63,11 @@ async def upload_dataset(
         kind=kind,
         actor=principal.email,
     )
+    if dataset.model_name and dataset.kind != "reference" and data_checks.enabled(ctx, session):
+        try:  # a first look for the dataset page; never a reason to refuse the upload
+            await run_in_threadpool(data_checks.check_dataset, ctx, session, dataset)
+        except DriftwiseError:
+            session.rollback()
     return Dataset.model_validate(dataset)
 
 
@@ -78,8 +86,26 @@ def get_dataset(dataset_id: int, _: Viewer, ctx: CtxDep, session: SessionDep) ->
             **Dataset.model_validate(dataset).model_dump(),
             "profile": dataset.profile,
             "preview": preview,
+            "checks": dataset.checks if data_checks.enabled(ctx, session) else None,
         }
     )
+
+
+@router.post(
+    "/{dataset_id}/checks",
+    response_model=DataCheckReport,
+    summary="Check a dataset against its model's reference",
+    responses=error_responses(401, 403, 404, 409),
+    dependencies=[require_feature("data_checks")],
+)
+def check_dataset(dataset_id: int, _: Editor, ctx: CtxDep, session: SessionDep) -> DataCheckReport:
+    """Missing values, types, ranges and new classes, compared with the reference's profile.
+
+    The report is stored on the dataset and replaces the previous one. A dataset that belongs to
+    no model answers `409 no_model`; a model without a reference `409 no_reference`.
+    """
+    dataset = dataset_service.get_dataset(session, dataset_id)
+    return DataCheckReport.model_validate(data_checks.check_dataset(ctx, session, dataset))
 
 
 @router.delete(

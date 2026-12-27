@@ -27,8 +27,11 @@ EVENT_TYPES = (
     "model.rolled_back",
     "model.archived",
     "model.restored",
+    "model.card_updated",
     "drift.detected",
     "drift.cleared",
+    "accuracy.dropped",
+    "accuracy.recovered",
     "retrain.triggered",
     "job.failed",
     "dataset.uploaded",
@@ -42,6 +45,14 @@ EVENT_TYPES = (
     "alert_channel.created",
     "alert_channel.updated",
     "alert_channel.deleted",
+    "feature.changed",
+    "ai.settings_changed",
+    "ai.disconnected",
+    "data_checks.failed",
+    "demo.started",
+    "shadow.started",
+    "shadow.stopped",
+    "shadow.completed",
 )
 
 

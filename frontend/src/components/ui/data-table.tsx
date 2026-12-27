@@ -25,7 +25,11 @@ export interface Column<T> {
   align?: "left" | "right";
   className?: string;
   headClassName?: string;
+  /** Hidden on phones; show what matters in another cell with `sm:hidden`. */
+  wide?: boolean;
 }
+
+const WIDE = "max-sm:hidden";
 
 /**
  * Client-side table: optional text filter, sortable columns, pagination, row click.
@@ -125,7 +129,7 @@ export function DataTable<T>({
                   <SortableHead
                     key={c.id}
                     align={c.align}
-                    className={c.headClassName}
+                    className={cn(c.wide && WIDE, c.headClassName)}
                     active={sort?.id === c.id}
                     direction={sort?.id === c.id ? sort.direction : "desc"}
                     onSort={() => {
@@ -142,7 +146,11 @@ export function DataTable<T>({
                 ) : (
                   <TableHead
                     key={c.id}
-                    className={cn(c.align === "right" && "text-right", c.headClassName)}
+                    className={cn(
+                      c.align === "right" && "text-right",
+                      c.wide && WIDE,
+                      c.headClassName,
+                    )}
                   >
                     {c.header}
                   </TableHead>
@@ -155,7 +163,7 @@ export function DataTable<T>({
               ? Array.from({ length: 5 }).map((_, i) => (
                   <TableRow key={i}>
                     {columns.map((c) => (
-                      <TableCell key={c.id}>
+                      <TableCell key={c.id} className={cn(c.wide && WIDE)}>
                         <Skeleton className="h-4 w-full max-w-28" />
                       </TableCell>
                     ))}
@@ -172,6 +180,7 @@ export function DataTable<T>({
                         key={c.id}
                         className={cn(
                           c.align === "right" && "tabular text-right whitespace-nowrap",
+                          c.wide && WIDE,
                           c.className,
                         )}
                       >

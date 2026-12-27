@@ -5,10 +5,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useNavigate } from "react-router";
 import { StatusDot } from "@/components/common/status-badge";
 import { Kbd } from "@/components/ui/kbd";
-import { useModels } from "@/lib/api/hooks";
+import { useFeature, useModels } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
-import { NAV } from "./nav";
+import { useNav } from "./nav";
 
 interface PaletteContextValue {
   open: boolean;
@@ -59,6 +59,8 @@ function CommandPalette({
   const { resolvedTheme, toggleTheme } = useTheme();
   const { logout, can } = useAuth();
   const models = useModels();
+  const nav = useNav();
+  const playground = useFeature("playground");
 
   const run = useCallback(
     (fn: () => void) => {
@@ -109,13 +111,15 @@ function CommandPalette({
                     <Plus /> Create model
                   </Command.Item>
                 )}
-                <Command.Item
-                  className={itemClass}
-                  onSelect={() => run(() => navigate("/playground"))}
-                  keywords={["predict", "try"]}
-                >
-                  <Workflow /> Go to playground
-                </Command.Item>
+                {playground !== false && (
+                  <Command.Item
+                    className={itemClass}
+                    onSelect={() => run(() => navigate("/playground"))}
+                    keywords={["predict", "try"]}
+                  >
+                    <Workflow /> Go to playground
+                  </Command.Item>
+                )}
                 {can("train") && (
                   <Command.Item
                     className={itemClass}
@@ -144,17 +148,19 @@ function CommandPalette({
                 </Command.Item>
               </Command.Group>
               <Command.Group heading="Pages" className={groupClass}>
-                {NAV.flatMap((g) => g.items).map((item) => (
-                  <Command.Item
-                    key={item.to}
-                    className={itemClass}
-                    onSelect={() => run(() => navigate(item.to))}
-                    keywords={item.keywords}
-                    value={`page ${item.label}`}
-                  >
-                    <item.icon /> {item.label}
-                  </Command.Item>
-                ))}
+                {nav
+                  .flatMap((g) => g.items)
+                  .map((item) => (
+                    <Command.Item
+                      key={item.to}
+                      className={itemClass}
+                      onSelect={() => run(() => navigate(item.to))}
+                      keywords={item.keywords}
+                      value={`page ${item.label}`}
+                    >
+                      <item.icon /> {item.label}
+                    </Command.Item>
+                  ))}
               </Command.Group>
               {models.data && models.data.length > 0 && (
                 <Command.Group heading="Models" className={groupClass}>

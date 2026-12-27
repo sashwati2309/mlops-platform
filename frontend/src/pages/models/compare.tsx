@@ -21,7 +21,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useCompare, useModel, useVersions } from "@/lib/api/hooks";
-import type { ModelVersionDetail } from "@/lib/api/types";
+import type { ModelVersion, ModelVersionDetail } from "@/lib/api/types";
 import { formatMetric, humanizeAlgorithm, metricLabel } from "@/lib/format";
 import { cn, isLowerBetter } from "@/lib/utils";
 
@@ -46,16 +46,28 @@ function best(metric: string, versions: ModelVersionDetail[]): number | undefine
   return isLowerBetter(metric) ? Math.min(...values) : Math.max(...values);
 }
 
+/** Without a selection, compare the champion with the newest other version. */
+function defaultPair(versions: ModelVersion[]): number[] {
+  const newestFirst = [...versions].sort((a, b) => b.version - a.version);
+  const champion = newestFirst.find((v) => v.aliases.includes("champion")) ?? newestFirst[0];
+  const other = newestFirst.find((v) => v !== champion);
+  return champion && other ? [champion.version, other.version].sort((a, b) => a - b) : [];
+}
+
 export default function ComparePage() {
   const { name = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const model = useModel(name);
   const versions = useVersions(name);
-  const selected = (params.get("versions") ?? "")
-    .split(",")
-    .map(Number)
-    .filter((n) => Number.isInteger(n) && n > 0)
-    .slice(0, 3);
+  const requested = params.get("versions");
+  const selected =
+    requested === null
+      ? defaultPair(versions.data ?? [])
+      : requested
+          .split(",")
+          .map(Number)
+          .filter((n) => Number.isInteger(n) && n > 0)
+          .slice(0, 3);
   const compare = useCompare(name, selected);
 
   const toggle = (v: number) => {

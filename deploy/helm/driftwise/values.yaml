@@ -24,9 +24,17 @@ admin:
 secrets:
   # Signs console sessions; at least 32 random characters.
   secretKey: ""
+  # Optional (DRIFTWISE_ENCRYPTION_KEY): encrypts stored secrets such as the AI provider's key; at
+  # least 32 random characters. Empty = a key derived from secretKey. Changing it later needs the
+  # rotation in docs/kubernetes.md, or stored secrets can no longer be read.
+  encryptionKey: ""
+  # Optional (DRIFTWISE_ENCRYPTION_OLD_KEYS): earlier encryption keys, comma-separated, still read
+  # while `driftwise rotate-secrets` re-encrypts with encryptionKey. Empty once the rotation is done.
+  encryptionOldKeys: ""
   # Use a Secret you manage instead of the values in this file. Required keys: secret-key,
   # admin-password, database-url, mlflow-database-url, s3-access-key, s3-secret-key; and
-  # postgres-password when postgresql.enabled is true.
+  # postgres-password when postgresql.enabled is true. Optional keys: encryption-key and
+  # encryption-old-keys (the two values above).
   existingSecret: ""
 
 # Extra environment for the api and worker, e.g. DRIFTWISE_LOG_LEVEL: DEBUG (docs/configuration.md).

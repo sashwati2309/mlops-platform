@@ -52,10 +52,38 @@ audit log — driven from a polished web console, a REST API or a CLI.
 
 | | |
 |---|---|
-| **🧪 Training & registry** — three scikit-learn algorithms with tunable hyperparameters, deterministic runs, MLflow 3 tracking, and a registry driven by **aliases** (`champion`, `challenger`, `previous`) instead of deprecated stages. | **🚦 Promotion gate** — configurable metric, minimum improvement and absolute floor, plus **guardrail metrics** (log loss and ROC AUC by default) that may not regress beyond a tolerance; the champion is re-scored on the candidate's hold-out so the comparison is fair; six explicit decision codes; manual promote and one-click rollback. |
+| **🧪 Training & registry** — three scikit-learn algorithms with tunable hyperparameters, deterministic runs, MLflow 3 tracking, and a registry driven by **aliases** (`champion`, `challenger`, `previous`) instead of deprecated stages. | **🚦 Promotion gate** — configurable metric, minimum improvement and absolute floor, plus **guardrail metrics** (log loss and ROC AUC by default) that may not regress beyond a tolerance; the champion is re-scored on the candidate's hold-out so the comparison is fair; explicit decision codes; optionally a passed **shadow test** on live traffic first; manual promote and one-click rollback. |
 | **⚡ Serving** — `POST /models/{name}/predict` with batch input, class probabilities and schema validation; the champion is cached and hot-reloaded after a promotion; one database insert per request. | **🎯 Feedback & live accuracy** — attach ground-truth labels to predictions (single or bulk, by class name or index); daily live accuracy is computed from feedback and shown next to offline metrics. |
 | **📈 Drift monitoring** — a native engine computes **KS, PSI and Jensen–Shannon** per feature plus prediction drift, with stored history, a feature × time heatmap and reference-vs-current histograms. | **🔁 Automation policies** — per-model schedules, windows and thresholds; auto-retrain on drift (with a cooldown), auto-promote or human review, a learn-from-production toggle. |
 | **🧭 Web console** — overview dashboard, models (also from your own CSV uploads), version detail with the gate's verdict and side-by-side compare, experiments, jobs with live logs, monitoring, prediction playground, datasets, activity log, settings with password management; dark and light themes that follow your system, ⌘K palette, mobile layout, axe-checked accessibility. | **🔐 Operable & secure** — JWT sessions revoked on password change, hashed API keys that cannot mint keys or manage users, viewer/editor/admin roles, login rate limiting by real client IP, models loaded only through a skops allow-list, an audit log of every lifecycle action, `/healthz`, internal-only `/readyz` and Prometheus `/metrics`, JSON logs, non-root containers, locked dependencies, CI with security audits, image builds and a full-stack smoke test. |
+| **🗺️ See the loop** — a **system map** of the whole loop with the live state of each step, a **Live** page updated every two seconds, **lineage** from data and training job to predictions and drift reports, and a **Simulate drift** button that plays the whole story for an audience. | **🔌 Connect your tools** — API keys with an **access level** (read, predict, full) and an expiry, a **Connect** page with ready-to-run curl, Python and JavaScript, a small **Python client**, and a read-only **MCP server** so Claude and other AI tools can answer questions about the workspace. |
+| **🔬 Model insight** — **model cards**, **"why this prediction?"** explanations, **batch predictions** from a CSV, **"try all algorithms"** tuning, **data checks** before training, and **alerts or retrains when live accuracy falls**. | **✨ Optional extras** — **insights** and an **assistant** backed by the AI service you connect (Claude, OpenAI, Gemini, Vertex AI or any OpenAI-compatible server), a **JupyterLab** workspace, and **feature switches** to turn every optional part on or off. |
+
+## What's new in 1.1
+
+Version 1.1 is being finished on the `duet/*` branches and is not released yet; see
+[`docs/STATUS.md`](docs/STATUS.md). It adds, each as a part an admin can switch on or off under
+**Settings → Features**:
+
+- **See what is happening:** the [system map](docs/user-guide.md#system-map) and the
+  [Live](docs/user-guide.md#live) page; [lineage](docs/user-guide.md#lineage) of every version; a
+  [Simulate drift](docs/user-guide.md#simulate-drift) button for demonstrations.
+- **Safer approvals:** [shadow tests](docs/user-guide.md#shadow-tests) of a challenger on live
+  traffic, which the promotion gate can require; [data checks](docs/user-guide.md#data-checks-before-training)
+  before training; [alerts or retrains when live accuracy falls](docs/user-guide.md#when-live-accuracy-falls).
+- **Better models and explanations:** [try all algorithms](docs/user-guide.md#try-all-algorithms),
+  [model cards](docs/user-guide.md#model-cards), ["why this prediction?"](docs/user-guide.md#why-this-prediction)
+  and [batch predictions](docs/user-guide.md#batch-predictions).
+- **Connecting:** API keys with access levels and expiry, the
+  [Connect page and Python client](docs/user-guide.md#connecting-your-own-programs), and a read-only
+  [MCP server](docs/user-guide.md#asking-an-ai-tool) for AI tools (off by default).
+- **AI help (off by default):** [insights and an assistant](docs/user-guide.md#ai-in-the-console)
+  that use the AI service you connect; nothing is sent anywhere until an admin connects one. An
+  optional [JupyterLab workspace](docs/user-guide.md#notebooks).
+- **A complete [user guide](docs/user-guide.md)** covering every screen, with
+  [troubleshooting](docs/user-guide.md#troubleshooting) per feature.
+
+The full list is in the [changelog](CHANGELOG.md).
 
 ## Architecture
 
@@ -158,7 +186,7 @@ cd frontend && npm ci && npm run dev    # console on http://localhost:5173
 Or try the console with **no backend at all**: `cd frontend && npm ci && npm run dev:mock`.
 
 Next: the [setup guide](docs/setup-guide.md) (per-OS details and troubleshooting) and the
-[10-minute closed-loop tutorial](docs/user-guide.md#your-first-closed-loop-in-10-minutes).
+[tour in 10 minutes](docs/user-guide.md#tour-in-10-minutes) of the user guide.
 
 ## Screenshots
 
@@ -217,12 +245,14 @@ Every screen, in both themes, is in the [user guide](docs/user-guide.md).
 │   │   ├── cli.py              the `driftwise` command
 │   │   └── config.py           settings (DRIFTWISE_* environment variables)
 │   └── tests/                  unit/ (core, api) and integration/
+├── clients/python/             Python client for the API, and the MCP server for AI tools
 ├── frontend/                   React console
 │   ├── src/                    pages/, components/, lib/api (typed client), mocks/ (MSW)
 │   └── e2e/                    Playwright specs
 ├── docker/                     Dockerfiles, nginx templates, MLflow image, Caddy overlay, Postgres init
-├── docker-compose.yml          the full stack (+ `demo` profile)
-├── scripts/                    dev.sh / dev.ps1 (same commands), smoke.sh / smoke.ps1, docs link check
+├── docker-compose.yml          the full stack (+ `demo`, `mcp` and `notebooks` profiles)
+├── notebooks/                  example notebooks for the optional JupyterLab workspace
+├── scripts/                    dev.sh / dev.ps1 (same commands), smoke and demo-story scripts, docs link check
 ├── docs/                       guides, reference, architecture, ADRs, showcase
 ├── .github/                    CI and release workflows, issue/PR templates, Dependabot
 └── Makefile                    `make help` lists every command
@@ -249,7 +279,7 @@ The backend suite also runs against PostgreSQL. Exact, dated numbers and how to 
 | Get started | Use it | Reference | Understand it |
 |---|---|---|---|
 | [Setup guide](docs/setup-guide.md) | [User guide](docs/user-guide.md) | [REST API](docs/api.md) · [OpenAPI](docs/api/openapi.json) | [Architecture](docs/architecture.md) |
-| [10-minute tutorial](docs/user-guide.md#your-first-closed-loop-in-10-minutes) | [Use cases](docs/use-cases.md) | [Configuration](docs/configuration.md) | [ML core & drift maths](docs/ml-core.md) |
+| [Tour in 10 minutes](docs/user-guide.md#tour-in-10-minutes) | [Use cases](docs/use-cases.md) | [Configuration](docs/configuration.md) | [ML core & drift maths](docs/ml-core.md) |
 | [Backend quick start](backend/README.md) | [Deployment](docs/deployment.md) · [Kubernetes](docs/kubernetes.md) | [CLI](backend/README.md#cli-reference) | [Design decisions (ADRs)](docs/adr/) |
 | [Console quick start](frontend/README.md) | [Testing](docs/testing.md) · [Performance](docs/performance.md) | [Glossary](docs/glossary.md) | [Frontend architecture](docs/frontend.md) |
 
@@ -262,7 +292,7 @@ v1.0 focuses on **classification on tabular data**. Highlights of what comes nex
 
 - Alerts by email (Slack-compatible and generic webhooks are built in)
 - Regression tasks and more model families
-- Canary and shadow deployments
+- Canary deployments (shadow tests arrive in 1.1)
 - SSO (OIDC) and multi-tenant workspaces
 - Published images, and hosting the [static demo](docs/deployment.md#static-demo)
 

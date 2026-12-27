@@ -41,12 +41,16 @@ EXPECTED_TABLES = {
     "users",
     "api_keys",
     "ml_models",
+    "model_card_texts",
+    "shadow_tests",
+    "shadow_predictions",
     "datasets",
     "predictions",
     "jobs",
     "drift_reports",
     "events",
     "policies",
+    "accuracy_checks",
     "worker_heartbeats",
     "alembic_version",
 }
@@ -73,6 +77,177 @@ def test_downgrade_to_base_drops_tables(db: Database) -> None:
     migrate.upgrade(db.engine)
     migrate.downgrade(db.engine, "base")
     assert set(inspect(db.engine).get_table_names()) <= {"alembic_version"}
+
+
+def test_api_key_limits_migration_keeps_existing_keys(tmp_path: Path) -> None:
+    """0008: old keys stay full and unlimited; a downgrade must not turn a limited key into one."""
+    from sqlalchemy import text
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine, "0007")
+            insert = (
+                "INSERT INTO api_keys (id, name, prefix, hashed_key, user_id, created_at{}) "
+                "VALUES ({}, 'k', 'dw_', '{}', 1, CURRENT_TIMESTAMP{})"
+            )
+            with database.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO users (id, email, name, hashed_password, role, is_active, "
+                        "created_at) VALUES (1, 'a@b.co', 'a', 'x', 'admin', true, "
+                        "CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(text(insert.format("", 1, "one", "")))
+            migrate.upgrade(database.engine)
+            with database.engine.begin() as conn:
+                old = conn.execute(text("SELECT access, expires_at FROM api_keys")).one()
+                assert tuple(old) == ("full", None)
+                conn.execute(text(insert.format(", access", 2, "two", ", 'read'")))
+            migrate.downgrade(database.engine, "0007")
+            with database.engine.connect() as conn:
+                rows = conn.execute(text("SELECT id, revoked_at FROM api_keys ORDER BY id")).all()
+            assert [(i, revoked is None) for i, revoked in rows] == [(1, True), (2, False)]
+        finally:
+            database.dispose()
+
+
+def test_accuracy_migration_gives_existing_policies_the_defaults(tmp_path: Path) -> None:
+    """0011: old policies get the accuracy defaults; a downgrade removes the new job type only."""
+    from sqlalchemy import text
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine, "0010")
+            with database.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO policies (id, model_name, enabled, "
+                        "drift_check_interval_minutes, window_hours, min_samples, "
+                        "drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, "
+                        "auto_promote, promotion_metric, promotion_min_delta, include_feedback, "
+                        "updated_at) VALUES (1, 'm', true, 60, 24, 50, 0.5, 0.05, 0.2, true, "
+                        "true, 'accuracy', 0.005, true, CURRENT_TIMESTAMP)"
+                    )
+                )
+            migrate.upgrade(database.engine)
+            job = (
+                "INSERT INTO jobs (id, type, model_name, status, trigger, params, logs, progress, "
+                "created_at, cancel_requested) VALUES ({}, '{}', 'm', 'succeeded', '{}', '{{}}', "
+                "'', 1, CURRENT_TIMESTAMP, false)"
+            )
+            with database.engine.begin() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT accuracy_enabled, accuracy_floor, accuracy_drop, "
+                        "accuracy_window_hours, accuracy_min_labels, accuracy_action "
+                        "FROM policies"
+                    )
+                ).one()
+                assert tuple(row) == (True, None, 0.05, 24, 30, "alert")
+                conn.execute(text(job.format(1, "accuracy_check", "schedule")))
+                conn.execute(text(job.format(2, "retrain_pipeline", "accuracy")))
+            migrate.downgrade(database.engine, "0010")
+            with database.engine.connect() as conn:
+                jobs = conn.execute(text("SELECT id, trigger FROM jobs")).all()
+                columns = {c["name"] for c in inspect(conn).get_columns("policies")}
+            assert [tuple(j) for j in jobs] == [(2, "accuracy")]
+            assert not any(c.startswith("accuracy_") for c in columns)
+            assert "accuracy_checks" not in inspect(database.engine).get_table_names()
+        finally:
+            database.dispose()
+
+
+def test_data_checks_migration_keeps_jobs_and_policies(tmp_path: Path) -> None:
+    """0012: old policies warn; on the way down tune jobs live on as train jobs."""
+    from sqlalchemy import text
+
+    job = (
+        "INSERT INTO jobs (id, type, status, trigger, params, logs, progress, created_at, "
+        "cancel_requested) VALUES ({}, '{}', 'succeeded', 'manual', '{{}}', '', 1, "
+        "CURRENT_TIMESTAMP, false)"
+    )
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine, "0011")
+            with database.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO policies (model_name, enabled, drift_check_interval_minutes, "
+                        "window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, "
+                        "psi_threshold, auto_retrain, auto_promote, promotion_metric, "
+                        "promotion_min_delta, guardrail_metrics, guardrail_tolerance, "
+                        "include_feedback, updated_at) VALUES ('m', true, 60, 24, 50, 0.5, "
+                        "0.05, 0.2, true, true, 'accuracy', 0.005, '[]', 0.05, true, "
+                        "CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(text(job.format(1, "train")))
+            migrate.upgrade(database.engine)
+            with database.engine.begin() as conn:
+                policy = conn.execute(text("SELECT data_check_policy FROM policies")).scalar()
+                assert policy == "warn"
+                assert conn.execute(text("SELECT data_checks FROM jobs")).scalar() is None
+                conn.execute(text(job.format(2, "tune")))
+            migrate.downgrade(database.engine, "0011")
+            with database.engine.connect() as conn:
+                types = conn.execute(text("SELECT id, type FROM jobs ORDER BY id")).all()
+            assert [tuple(r) for r in types] == [(1, "train"), (2, "train")]
+            columns = {c["name"] for c in inspect(database.engine).get_columns("jobs")}
+            assert "data_checks" not in columns
+        finally:
+            database.dispose()
+
+
+def test_shadow_migration_keeps_policies_and_steps_back(tmp_path: Path) -> None:
+    """0013: old policies need no shadow test; a downgrade drops the tests and the fields."""
+    from sqlalchemy import text
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine, "0012")
+            with database.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO policies (model_name, enabled, drift_check_interval_minutes, "
+                        "window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, "
+                        "psi_threshold, auto_retrain, auto_promote, promotion_metric, "
+                        "promotion_min_delta, guardrail_metrics, guardrail_tolerance, "
+                        "include_feedback, updated_at) VALUES ('m', true, 60, 24, 50, 0.5, "
+                        "0.05, 0.2, true, true, 'accuracy', 0.005, '[]', 0.05, true, "
+                        "CURRENT_TIMESTAMP)"
+                    )
+                )
+            migrate.upgrade(database.engine)
+            with database.engine.begin() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT require_shadow, shadow_min_samples, shadow_min_agreement, "
+                        "shadow_min_labeled, shadow_min_accuracy_delta FROM policies"
+                    )
+                ).one()
+                assert tuple(row) == (False, 200, 0.9, 0, 0.0)
+                conn.execute(
+                    text(
+                        "INSERT INTO shadow_tests (id, model_name, version, status, sample_rate, "
+                        "origin, auto_promote, requests_sampled, rows_scored, dropped, errors, "
+                        "started_at) VALUES (1, 'm', 2, 'running', 0.5, 'manual', false, 0, 0, "
+                        "0, 0, CURRENT_TIMESTAMP)"
+                    )
+                )
+            migrate.downgrade(database.engine, "0012")
+            tables = inspect(database.engine).get_table_names()
+            assert "shadow_tests" not in tables
+            assert "shadow_predictions" not in tables
+            columns = {c["name"] for c in inspect(database.engine).get_columns("policies")}
+            assert not any(c.endswith("_shadow") or c.startswith("shadow_") for c in columns)
+            assert "data_check_policy" in columns  # 0012 stays
+        finally:
+            database.dispose()
 
 
 def test_offline_sql_renders_for_postgres(capsys: pytest.CaptureFixture[str]) -> None:

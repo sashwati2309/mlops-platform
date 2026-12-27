@@ -113,6 +113,20 @@ pandas. `tests/integration/test_api_concurrency.py` guards this with a real uvic
 must answer in < 750 ms while an upload is being processed) and fails if a new `async def` route
 appears without review — sync `def` routes run in the threadpool automatically.
 
+## Live snapshot
+
+`GET /live` is polled every two seconds, so its queries are limited by a short time window or a row count.
+Measured on 2026-12-27 in a shared 4-CPU container: median time to build one snapshot without the
+cache, for all models / one model.
+
+| Prediction log | SQLite | Postgres 16 |
+|---|---:|---:|
+| 20,000 rows | 2.3 / 2.0 ms | 3.7 / 3.1 ms |
+| 200,000 rows over 14 days | 5.5 / 7.1 ms | 7.1 / 8.9 ms |
+| the same, plus 100,000 rows in the last 5 minutes | 221 / 76 ms | 131 / 73 ms |
+
+Each API process keeps a snapshot for at least 1 s and at least ten times as long as it took to compute.
+
 ## Known limits and next steps
 
 * **Random-forest inference** (~9–10 ms for 200 trees) is scikit-learn's per-tree dispatch; a

@@ -45,6 +45,8 @@ $env:DRIFTWISE_WEB_PORT = "8080"; docker compose up -d   # Windows PowerShell
 | Variable | Default | Used by | Production guidance |
 |---|---|---|---|
 | `DRIFTWISE_SECRET_KEY` | `dev-only-insecure-secret-key-change-me-…` | api, worker | **Required.** Signs login tokens (JWT, HS256). Use ≥ 48 random characters: `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it signs everyone out. |
+| `DRIFTWISE_ENCRYPTION_KEY` | empty | api, worker | Encrypts stored secrets: the AI provider's key and the Vertex AI `service.json` ([AI connection](user-guide.md#ai-connection)). Any long random string (≥ 32 characters in production). Empty: a key derived from `DRIFTWISE_SECRET_KEY`, so changing that one makes the stored AI key unreadable (the console then asks for it again). Set a dedicated key to change the secret key without that. [Rotation](#rotating-the-encryption-key). |
+| `DRIFTWISE_ENCRYPTION_OLD_KEYS` | empty | api, worker | Comma-separated earlier encryption keys, still accepted for reading. Only needed while rotating. |
 | `DRIFTWISE_ADMIN_EMAIL` | `admin@driftwise.dev` | api | Bootstrap admin, created only when the user table is empty. Use a real mailbox. |
 | `DRIFTWISE_ADMIN_PASSWORD` | `driftwise` | api | **Required.** Only used for the bootstrap; change it in the console afterwards too. |
 | `POSTGRES_USER` | `driftwise` | postgres, api, worker, mlflow | Read once, when the `pgdata` volume is first created. |
@@ -68,20 +70,28 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_MLFLOW_REGISTRY_URI` | `http://mlflow:5000` | = tracking URI | Model registry location. |
 | `DRIFTWISE_MLFLOW_ARTIFACT_ROOT` | not set (the MLflow server stores artifacts in S3) | `./.driftwise/mlartifacts` | Used only with a local sqlite/file tracking store. |
 | `DRIFTWISE_PUBLIC_URL` | `http://localhost:3000` (follows `DRIFTWISE_WEB_PORT`) | empty | Address people open the console at. Alerts link to the job or model there; empty = alerts without links. |
+| `DRIFTWISE_FEATURES` | empty | empty | Fixes optional parts on or off, for example `playground=off,experiments=on`. A part named here can't be changed in the console; the others are chosen under **Settings → Features**. An unknown name stops the start. Names: [Features](user-guide.md#features). `accuracy_alerts=off` stops the scheduler from queueing accuracy checks; drift checks go on. |
 | `DRIFTWISE_MLFLOW_UI_URL` | `http://localhost:5000` | `http://localhost:5000` | Link to the MLflow UI shown in the console. Set your public URL (or leave it pointing at an SSH tunnel). Empty = no link. |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | same | Link to the object storage web console shown on the console's System page. The pre-1.0 name `DRIFTWISE_MINIO_CONSOLE_URL` is still read as a deprecated alias (the new name wins when both are set). Empty = no link. |
-| `DRIFTWISE_DATA_DIR` | `/data/datasets` (volume `driftwise-data`, shared by api and worker) | `./.driftwise/data` | Uploaded datasets and reference CSVs. |
+| `DRIFTWISE_NOTEBOOK_URL` | empty | empty | Address of the optional [JupyterLab workspace](user-guide.md#notebooks), for example `http://127.0.0.1:8888`. While it is set and the feature *Notebooks* is on, the console shows a link and "Open in notebook" snippets; empty = nothing. Only signed-in users get it (`GET /system/notebooks`). Leave the token out: an address with a token, password, query or fragment stops the start, because everyone who can sign in would see it. |
+| `DRIFTWISE_DATA_DIR` | `/data/datasets` (volume `driftwise-data`, shared by api and worker) | `./.driftwise/data` | Uploaded datasets, reference CSVs and the files of batch predictions. |
 | `DRIFTWISE_ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | `720` | Lifetime of a console login. Shorter is safer (e.g. `120`). |
 | `DRIFTWISE_CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | same | Comma-separated origins allowed to call the API from a browser. The console on port 3000 is same-origin through nginx and does not need CORS; list only other front-ends. Never `*`. |
 | `DRIFTWISE_RUN_WORKER_IN_PROCESS` | `false` (fixed: the `worker` service does the work) | `false` | `driftwise dev` sets it to `true`. |
 | `DRIFTWISE_WORKER_POLL_SECONDS` | `2.0` | `2.0` | How often the worker looks for queued jobs. |
-| `DRIFTWISE_SCHEDULER_TICK_SECONDS` | `30` | `30` | How often the scheduler evaluates drift-check policies. |
+| `DRIFTWISE_SCHEDULER_TICK_SECONDS` | `30` | `30` | How often the scheduler evaluates the policies and queues due drift and [live accuracy](user-guide.md#when-live-accuracy-falls) checks. The checks themselves follow each model's `drift_check_interval_minutes`. |
 | `DRIFTWISE_MODEL_CACHE_TTL_SECONDS` | `15` | `15` | How quickly serving notices a newly promoted champion. |
 | `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` | `1.0` | `1.0` | Longest a prediction waits for that re-check before serving the cached model (the check finishes in the background), so a slow MLflow never stalls serving for long. |
 | `DRIFTWISE_MAX_UPLOAD_MB` | `50` | `50` | Largest CSV upload. Enforced while the body streams (limit + 1 MB of multipart framing → `413 payload_too_large`) and on the file (`422 file_too_large`). The web container's nginx follows it ([§4](#4-web-console-container-nginx)). |
 | `DRIFTWISE_MAX_REQUEST_MB` | `10` | `10` | Largest body of any other request (`413 payload_too_large`). |
+| `DRIFTWISE_BATCH_RETENTION_DAYS` | `7` | `7` | Days until the files of [batch predictions](user-guide.md#batch-predictions) are deleted from `DRIFTWISE_DATA_DIR/batch`. The worker that runs the scheduler does it. |
+| `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS` | `300` | `300` | Seconds between two [demo stories](user-guide.md#simulate-drift) for the same model; earlier tries answer `429 demo_story_cooldown` with `Retry-After`. `0` disables the wait. Only one story runs per model at a time, whatever the value. |
+| `DRIFTWISE_SHADOW_WORKERS` | `2` | `2` | Background threads per API process that score [shadow tests](user-guide.md#shadow-tests). They never hold up the champion's answer. |
+| `DRIFTWISE_SHADOW_QUEUE_SIZE` | `200` | `200` | Sampled requests that may wait for those threads. When the queue is full a sampled request is dropped and counted (`dropped` on the test, `driftwise_shadow_requests_total{outcome="dropped"}`), so a slow candidate cannot slow serving down. |
+| `DRIFTWISE_SHADOW_REFRESH_SECONDS` | `5.0` | `5.0` | How often each process re-reads which shadow test runs, so a test started or stopped through another API process is noticed within this time. |
 | `DRIFTWISE_LOGIN_MAX_ATTEMPTS` | `5` | `5` | Failed logins per e-mail **and client IP** within the window before `POST /auth/login` answers `429 rate_limited` with `Retry-After`. A success resets the count; `0` disables the limit. The limiter is in memory, per API process. Behind proxies see [client IP addresses](deployment.md#client-ip-addresses-behind-proxies). |
 | `DRIFTWISE_LOGIN_WINDOW_SECONDS` | `300` | `300` | Sliding window, and lock-out length, for failed logins. |
+| `DRIFTWISE_AI_TIMEOUT_SECONDS` | `60` | `60` | Longest wait for one answer of the connected AI service (insights, assistant, connection test), 1 to 600. |
 | `DRIFTWISE_AUTO_MIGRATE` | not set (`true`) | `true` | Apply database migrations when the API and worker start. Set `false` to run `driftwise migrate` yourself (e.g. as a release step). |
 | `DRIFTWISE_DEMO_MODE` | `false` (`make demo` sets `true`) | `false` | Shows the demo banner and demo credentials hint. Keep `false` in production. |
 | `DRIFTWISE_LOG_LEVEL` | `INFO` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
@@ -188,9 +198,20 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 | `DRIFTWISE_MLFLOW_PORT` | `5000` | MLflow UI. **No authentication** — keep private. |
 | `DRIFTWISE_OBJECT_STORE_API_PORT` | `9000` | S3 API of the bundled object store. |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_PORT` | `9001` | Object storage web console (RustFS: `/rustfs/console/`). **No Driftwise authentication** — keep private. |
+| `DRIFTWISE_MCP_PORT` | `8090` | [MCP server](user-guide.md#asking-an-ai-tool) for AI tools (profile `mcp`). |
+| `DRIFTWISE_NOTEBOOK_BIND_ADDRESS` | `127.0.0.1` | Interface the optional [JupyterLab workspace](user-guide.md#notebooks) (profile `notebooks`) binds to. Separate from `DRIFTWISE_BIND_ADDRESS` on purpose: a notebook runs any code. See [Deployment](deployment.md#optional-jupyterlab-workspace) before you change it. |
+| `DRIFTWISE_NOTEBOOK_PORT` | `8888` | Host port of JupyterLab. |
+| `DRIFTWISE_NOTEBOOK_TOKEN` | empty | Token in JupyterLab's address. Empty (and no password): a new random token at each start, printed by `make notebooks` and in the container log. |
+| `DRIFTWISE_NOTEBOOK_PASSWORD` | empty | Password for JupyterLab's sign-in page instead of a token. Stored only as a hash inside the running container. |
+| `DRIFTWISE_NOTEBOOK_HOSTNAMES` | empty | Host names JupyterLab answers to besides `localhost`, comma-separated, for a proxy in front of it. |
+| `DRIFTWISE_NOTEBOOK_API_KEY` | empty | Optional API key the example notebooks use (as `DRIFTWISE_API_KEY` in the container); without one they ask for it. |
+| `DRIFTWISE_MCP_ALLOWED_HOSTS` | empty | Host names the MCP server answers to besides `localhost`, separated by commas, for example `mcp.example.com`. Other `Host` and `Origin` headers are refused. |
 | `DRIFTWISE_IMAGE_PREFIX` | `driftwise` | Image repository prefix. Set to `ghcr.io/<owner>/<repo>` to run published release images. |
 | `DRIFTWISE_IMAGE_TAG` | `local` | Image tag, e.g. `1.0.0` for a release. |
 | `COMPOSE_PROJECT_NAME` | `driftwise` (from `name:` in the compose file) | Prefix for containers, networks and volumes. Change it to run two isolated stacks side by side. |
+
+The [Python client](../clients/python/README.md) and `driftwise-mcp` read two variables on the computer
+where they run: `DRIFTWISE_API_URL` (default `http://localhost:8000`) and `DRIFTWISE_API_KEY`.
 
 ## 6. Demo profile
 
@@ -219,10 +240,32 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 
 ---
 
+## Rotating the encryption key
+
+Stored secrets (the AI provider's key, the Vertex AI `service.json`) are Fernet tokens
+(AES-128-CBC with HMAC-SHA256). Their key is derived with HKDF-SHA256 from
+`DRIFTWISE_ENCRYPTION_KEY`, or from `DRIFTWISE_SECRET_KEY` while that is empty. Reading tries
+every configured key; writing always uses the current one.
+
+1. Put the new key in `DRIFTWISE_ENCRYPTION_KEY` and the old one in
+   `DRIFTWISE_ENCRYPTION_OLD_KEYS`. When you set a dedicated key for the first time, the old one
+   is `DRIFTWISE_SECRET_KEY`, which is always tried, so `DRIFTWISE_ENCRYPTION_OLD_KEYS` can stay
+   empty.
+2. Restart the API and the worker, then re-encrypt:
+   `docker compose exec api driftwise rotate-secrets`. On Kubernetes the two keys are chart values;
+   see [the Kubernetes guide](kubernetes.md#encryption-key).
+3. Remove the old key from `DRIFTWISE_ENCRYPTION_OLD_KEYS` and restart again.
+
+A key that is lost cannot be recovered: an admin enters the AI key again under
+**Settings → AI**, which shows a warning while a stored key cannot be read.
+
+---
+
 ## Production checklist
 
 1. `cp .env.example .env`, then set `DRIFTWISE_ENVIRONMENT=production`.
-2. Generate a new `DRIFTWISE_SECRET_KEY` (48+ random characters).
+2. Generate a new `DRIFTWISE_SECRET_KEY` (48+ random characters), and a separate
+   `DRIFTWISE_ENCRYPTION_KEY` if you will connect an AI service.
 3. Change `DRIFTWISE_ADMIN_PASSWORD`, `POSTGRES_PASSWORD` and `DRIFTWISE_OBJECT_STORE_SECRET_KEY`
    **before the first start** (Postgres reads its credentials only when its volume is created).
 4. Keep `DRIFTWISE_BIND_ADDRESS=127.0.0.1` and put a TLS reverse proxy in front of the web

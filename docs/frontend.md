@@ -34,6 +34,7 @@ flowchart TB
 | `lib/api/endpoints.ts` | `api.listModels()`, `api.promote()`, … | One function per endpoint, typed request/response |
 | `lib/api/hooks.ts` | `useModels()`, `usePromote()`, … + query keys (`qk`) | Pages only use hooks; mutations invalidate what they change |
 | `lib/auth.tsx` | `AuthProvider`: token in `localStorage`, `/auth/me`, `login`, `logout`, `can(capability)` | 401 anywhere → clear session → `/login?next=…&expired=1` |
+| `lib/event-types.ts` | Runtime list of event types (mirror of the backend's `EVENT_TYPES`) and the alert channel groups | A new backend event type goes here too; `event-types.test.ts` compares the list with `services/events.py` and checks that each type has exactly one group |
 | `lib/permissions.ts` | Role → capability matrix (viewer / editor / admin) | UI hides nothing silently: see `PermissionGate` |
 | `components/ui` | Design-system primitives (Radix + Tailwind) | No data fetching, no app knowledge |
 | `components/layout` | Shell: sidebar, top bar, breadcrumbs, ⌘K palette, theme, health dot | |
@@ -50,12 +51,17 @@ flowchart TB
 |---|---|
 | `/login` | Login (public) |
 | `/` | Overview |
+| `/map`, `/live` | System map, Live page (both take `?model=`) |
 | `/models`, `/models/:name`, `/models/:name/:tab` | Models list, model detail (tabs `overview · versions · monitoring · predictions · policy`) |
 | `/models/:name/versions/:version`, `/models/:name/compare?versions=3,4` | Version detail, version compare |
+| `/models/:name/versions/:version/card` | Model card: print layout and Markdown download (feature `model_cards`) |
+| `/models/:name/batch` | Batch predictions: upload, progress, download (feature `batch_scoring`) |
+| `/map?layer=lineage` | System map with the lineage layer of the chosen model (feature `lineage`) |
 | `/experiments`, `/runs/:runId` | Experiments & runs |
 | `/jobs`, `/jobs/:id` | Jobs list, job detail (live logs) |
 | `/monitoring`, `/monitoring/reports/:id` | Fleet monitoring, drift report |
 | `/playground` | Prediction playground |
+| `/connect` | Address, key and ready-to-copy code for calling the API (`connect`) |
 | `/datasets`, `/datasets/:id` | Datasets |
 | `/activity` | Event timeline |
 | `/settings/{profile,appearance,api-keys,users,system}` | Settings |
@@ -72,7 +78,8 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
   everything about one model.
 * **Stale times** are tuned per resource: system info 10 min, models 30 s, version details 5 min.
 * **Polling**: `useJobs` polls every 2 s while any job is queued/running (30 s otherwise); `useJob`
-  polls every 1.5 s until the job finishes; system health every 30 s; overview every 60 s.
+  polls every 1.5 s until the job finishes; system health every 30 s; overview every 60 s;
+  `useLive` every 2 s until it is paused (ADR 0007). Nothing polls in a hidden tab.
 * **Errors**: 4xx are not retried; network/5xx retry twice. A global `MutationCache.onError` toasts
   mutations without their own handler; see [Error messages](#error-messages) for the wording.
 * **Placeholder data**: paginated tables keep the previous page visible (`keepPreviousData`) and dim
@@ -191,6 +198,21 @@ and Toaster. The `/__ui` route renders all of them in both themes.
   only list checked models.
 * Charts keep ≥ 8 px top margin so the highest tick label is never clipped.
 
+### Live accuracy (feature `accuracy_alerts`)
+
+`components/models/accuracy-card.tsx` holds the pieces: `AccuracyBadge` (state `ok`/`low`/`unknown`
+as a status badge, with what it means in a tooltip), `ModelAccuracyBadge` (the model header; nothing
+while the part is off) and `AccuracyCard` (Monitoring tab: latest check, threshold, labels, "Check
+now", and `charts/accuracy-check-chart.tsx`, which draws each check against the threshold it used as
+a step line; checks with too few labels are hollow). The Overview tab passes the current threshold
+to `AccuracyChart` as a red dashed line. `useAccuracy(name, days, enabled)` is called with
+`enabled: false` while the part is off, so no request is made that would answer `403`. The policy
+form shows its **Live accuracy** card only when the part is on and the policy has `accuracy_*`
+fields, and leaves those fields out of a save while the part is off. Floor and drop are a checkbox
+plus a slider each, because `null` means "rule off". The mock (`mocks/db.ts`) builds checks every
+six hours from the story's expected accuracy, so the demo's state follows the story instead of
+flickering around the threshold: wine is low, iris shows a dip and the recovery.
+
 ### Promotion gate decisions
 
 `components/models/gate-decision.tsx` renders the gate's verdict everywhere it appears (job
@@ -205,6 +227,22 @@ automatic promotions is stripped for display (`displayReason()`). The policy for
 settings (metrics + allowed regression) only when the policy has `guardrail_metrics`, so older
 APIs keep working.
 
+### Shadow tests
+
+`components/models/shadow-panel.tsx` (feature `shadow`, wrapped in `<IfFeature>`): `ShadowPanel`
+sits at the top of a model's Overview tab and on a version page (filtered to that version). It shows
+the running or newest test as `ShadowTestCard` — agreement, accuracy of champion → shadow on labelled
+rows, latency mean/p95 of both, requests scored with drops and failures, the policy's checks and the
+verdict sentence — plus earlier tests as chips and a **Start shadow test** button
+(`StartShadowDialog`: version, share of requests, optional request budget, duration). It renders
+nothing when there is no test and nothing to start (no champion, or only the champion). The list
+polls every 5 s while a test runs (`useShadowTests`, `refetchInterval` off when none runs) and **Show
+disagreements** reads `…/rows?disagreements=true`. The model page's arrow menu has **Start shadow
+test…**, and the waiting-challenger banner says when the challenger is in a shadow test. The gate
+card shows `shadow_not_passed` as "Waiting for a shadow test" with the test's number; the policy form
+shows the shadow requirement only when the policy has `require_shadow`. Capability `shadow` (editor)
+guards start and stop.
+
 ### Datasets and references
 
 * **Create model** offers builtin datasets and CSV uploads (`dataset:<id>`, with a target-column
@@ -218,6 +256,24 @@ APIs keep working.
 * Admins can delete a dataset (`DELETE /datasets/{id}`, capability `delete_datasets`) after a
   confirm dialog; `409 dataset_in_use` (still a model's reference) is explained by the error map.
 * The upload dialog's size check uses `/system/info.max_upload_mb` (contract §4), else 50 MB.
+
+### Lineage, data checks and tuning
+
+* `lib/lineage.ts` turns `GET /models/{name}/lineage` into one **lane** per version (data → job →
+  run → version → predictions → drift reports). `components/lineage/lineage-view.tsx` draws the
+  lanes as rows of linked boxes from `md` up and as ordered lists below it; a *Boxes / List* toggle
+  switches on wide screens. Only one of the two is displayed, so screen readers never read both.
+  The version page shows it in a **Lineage** card; the system map adds it under the loop with the
+  **Lineage layer** switch (`?layer=lineage`, kept next to `?model=`). Both need `lineage`.
+* `components/data-checks/data-checks-card.tsx` shows a `DataCheckReport` on the job page (failed
+  jobs too) and on the dataset page, where editors can run `POST /datasets/{id}/checks`. The policy
+  tab offers `data_check_policy` when the API sends it. All behind `data_checks`.
+* The launch dialog offers **Try all algorithms** (`tune`, behind `tuning`).
+  `components/jobs/tuning-leaderboard.tsx` renders `result.tuning`: trials in run order while the
+  job runs (the job polls every 1.5 s), ranked when it ends, with the winner marked.
+* The mock API mirrors all three: `mocks/data-checks.ts` is a port of `core/data_checks.py`, and
+  `MockDb.lineage()`, `planTuning()` and `planChecks()` build graphs, trials and reports from the
+  demo story (a drift retrain warns about ranges; `block` fails the job early).
 
 ## 6. Mock mode
 
@@ -236,7 +292,12 @@ rendering. The same handlers run in Vitest through `msw/node` (`src/mocks/server
 * `mocks/db.ts` — `MockDb`: users, API keys, models, versions, runs, jobs, drift reports, datasets,
   events, traffic buckets. Generated predictions are derived lazily from hashes, so 14 days of
   traffic cost almost nothing. A job engine advances queued/running jobs on every request using
-  wall-clock time and applies their effects (new versions, promotions, reports, traffic).
+  wall-clock time and applies their effects (new versions, promotions, reports, traffic). A
+  `demo_story` job mirrors `services/demo_story.py` (traffic, a simulated report, the retrain), and
+  `MockDb.demoStory()` builds the same four steps as the API. `notebookUrl` is `null` (no JupyterLab in
+  the mock); tests set it.
+* `mocks/live.ts` — the answer of `GET /live`: a steady stream worked out from the clock, separate from
+  the 24-hour counts, and now and then a scheduled drift check so that the static demo stays alive.
 * `mocks/handlers.ts` — auth (role checks, `X-API-Key`), validation errors with the SPEC error
   envelope, pagination, filters, and the API's limits: login throttling (5 failures in 300 s →
   `429 rate_limited` + `Retry-After`) and upload checks (extension, size, rows).
@@ -314,3 +375,37 @@ story stays coherent.
 
 `npm run test:coverage` enforces global thresholds (lines/statements 70 %, functions 65 %,
 branches 60 %).
+
+## Optional parts (feature switches)
+
+The list lives in `backend/src/driftwise/services/features.py`. To add a part:
+
+1. Backend: set `available=True` for its entry and put `dependencies=[require_feature("key")]` on its
+   router or routes.
+2. Console: wrap its routes with `gated("key", …)` in `router.tsx`, set `feature: "key"` on its entry in
+   `nav.ts`, and wrap buttons, cards and tabs elsewhere in `<IfFeature feature="key">`.
+3. Mock API: add it to `FEATURES` in `src/mocks/db.ts`.
+4. Docs: add a row to the table in the user guide under *Features*.
+
+## AI insights and assistant
+
+* `components/ai/insight-notes.tsx` — `<InsightNotes target={…} />` on the overview, the model
+  overview tab and the drift report. It asks for notes only while `ai_insights` is on, renders
+  nothing when off or failing, and labels them with the API's `label` ("Rule-based" or "AI"; the
+  badge's tooltip says why rule-based notes are shown although an AI is connected).
+* `components/ai/assistant-panel.tsx` — the **Ask** button in the top bar (only while
+  `ai_assistant` is on) and the side panel (a right `Sheet`): chat history with rename and delete,
+  streamed answers, the tool that is running, and **Data used** links. Links are only rendered for
+  console paths (`/…`, never `//…`); the answer itself is plain text with paragraphs and `- ` lists,
+  never HTML or Markdown, so text from the AI or from data cannot inject markup.
+* `lib/api/stream.ts` — `askAssistant()` posts the question with the session token and reads the
+  Server-Sent Events from the `fetch` body (`EventSource` can only GET and can't send headers).
+  `parseSSE()` is unit-tested. It works through the Vite dev proxy and nginx because the API sends
+  `X-Accel-Buffering: no` and `Cache-Control: no-transform`.
+* `pages/settings/ai.tsx` — Settings → AI (admins): provider, model, address, key or `service.json`
+  (read in the browser and sent as text), token limit, the data-sharing switch, **Test connection**
+  with the unsaved form, usage. The key field is always empty: the API only returns `key_hint`. A
+  save remounts the form (`key` = `updated_at`).
+* Mock API: `src/mocks/ai.ts` holds the connection, usage and chats, rule notes like the backend's
+  and a canned, streamed answer built from the demo data. In the demo, a key that contains `bad`
+  fails the connection test.

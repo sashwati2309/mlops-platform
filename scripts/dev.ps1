@@ -7,6 +7,8 @@
     Docker stack
       up              Build and start the full stack, wait until healthy
       demo            Same as up, plus demo data and live simulated traffic
+      mcp             Add the MCP server for AI tools to the running stack
+      notebooks       Add the JupyterLab workspace to the running stack
       down            Stop the stack (data is kept)
       clean [-Yes]    Stop the stack and DELETE all data volumes
       logs [service]  Follow logs (all services, or one)
@@ -21,8 +23,9 @@
       dev-mock        Frontend only, with the mock API (no backend needed)
 
     Quality
-      test            Backend and frontend test suites with coverage
+      test            Backend, client and frontend test suites
       test-backend    pytest with coverage
+      test-client     pytest of the Python client against the real API
       test-frontend   vitest with coverage
       test-infra      Validate compose files, lint scripts, test the bucket init
       lint            ruff, ruff format --check, mypy, eslint, tsc, prettier --check
@@ -56,9 +59,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'up', 'demo', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
-        'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-frontend', 'test-infra',
-        'lint', 'format', 'doctor')]
+    [ValidateSet('help', 'up', 'demo', 'mcp', 'notebooks', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
+        'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-client',
+        'test-frontend', 'test-infra', 'lint', 'format', 'doctor')]
     [string]$Command = 'help',
 
     [Parameter(Position = 1)]
@@ -246,6 +249,41 @@ function Invoke-Demo {
     Show-Urls
 }
 
+function Invoke-Mcp {
+    Assert-Prerequisite 'docker'
+    # Only this service: the running stack may be the demo, which other settings would restart.
+    if (-not (& docker compose ps -q api)) { Stop-WithError 'Start the stack first: .\scripts\dev.ps1 up (or demo)' }
+    Invoke-Compose @('--profile', 'mcp', 'up', '-d', '--build', '--wait', '--no-deps', 'mcp')
+    Write-Ok ('MCP server on http://localhost:{0}/mcp' -f (Get-Setting 'DRIFTWISE_MCP_PORT' '8090'))
+    Write-Note "Switch on 'MCP server' in Settings > Features, then see docs\user-guide.md, 'Asking an AI tool'"
+}
+
+function Invoke-Notebooks {
+    Assert-Prerequisite 'docker'
+    # Only this service, like mcp: the running stack may be the demo.
+    if (-not (& docker compose ps -q api)) { Stop-WithError 'Start the stack first: .\scripts\dev.ps1 up (or demo)' }
+    Invoke-Compose @('--profile', 'notebooks', 'up', '-d', '--build', '--wait', '--no-deps', 'notebooks')
+    $port = Get-Setting 'DRIFTWISE_NOTEBOOK_PORT' '8888'
+    $bind = Get-Setting 'DRIFTWISE_NOTEBOOK_BIND_ADDRESS' '127.0.0.1'
+    if ($bind -eq '0.0.0.0') { $bind = '127.0.0.1' }
+    $address = 'http://{0}:{1}' -f $bind, $port
+    $token = Get-Setting 'DRIFTWISE_NOTEBOOK_TOKEN' ''
+    if ((Get-Setting 'DRIFTWISE_NOTEBOOK_PASSWORD' '') -and -not $token) {
+        Write-Ok "JupyterLab on $address/lab (sign in with DRIFTWISE_NOTEBOOK_PASSWORD)"
+    }
+    else {
+        if (-not $token) {
+            $found = & docker compose logs --no-log-prefix notebooks 2>$null |
+                Select-String -Pattern 'lab\?token=([A-Za-z0-9_-]+)' | Select-Object -Last 1
+            if ($found) { $token = $found.Matches[0].Groups[1].Value }
+        }
+        $suffix = if ($token) { "?token=$token" } else { '' }
+        Write-Ok "JupyterLab on $address/lab$suffix"
+    }
+    Write-Note "Examples are in the folder 'examples'. For a link in the console, set DRIFTWISE_NOTEBOOK_URL=$address in .env,"
+    Write-Note "run '.\scripts\dev.ps1 up' (or demo) again and switch on 'Notebooks' in Settings > Features."
+}
+
 function Invoke-Clean {
     Assert-Prerequisite 'docker'
     if (-not $Yes) {
@@ -255,7 +293,7 @@ function Invoke-Clean {
         $answer = Read-Host 'This deletes ALL Driftwise data (database, artifacts, datasets). Type "yes" to continue'
         if ($answer -ne 'yes') { Stop-WithError 'Aborted - nothing was deleted' }
     }
-    Invoke-Compose @('--profile', 'demo', 'down', '-v', '--remove-orphans')
+    Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', '--profile', 'notebooks', 'down', '-v', '--remove-orphans')
     Write-Ok 'Stack stopped and all volumes deleted'
 }
 
@@ -272,11 +310,11 @@ function Invoke-Setup {
         }
     }
     if ($uv) {
-        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]')
+        Invoke-Native -FilePath $uv.Source -ArgumentList @('pip', 'install', '--python', $VenvPython, '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python[mcp]')
     }
     else {
         Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '--upgrade', 'pip')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]')
+        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pip', 'install', '-c', 'backend/requirements-dev.lock', '-e', 'backend[dev]', '-e', 'clients/python[mcp]')
     }
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('ci') }
     Write-Ok 'Setup complete - next: .\scripts\dev.ps1 dev'
@@ -318,6 +356,13 @@ function Invoke-TestBackend {
     }
 }
 
+function Invoke-TestClient {
+    Assert-Prerequisite 'venv'
+    & $VenvPython -c 'import driftwise_client, mcp' 2>$null
+    if ($LASTEXITCODE -ne 0) { Stop-WithError 'The Python client is not installed in backend\.venv - run: .\scripts\dev.ps1 setup' }
+    Invoke-InDirectory 'clients/python' { Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'pytest') }
+}
+
 function Invoke-TestFrontend {
     Assert-Prerequisite 'node_modules'
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('run', 'test:coverage') }
@@ -327,6 +372,8 @@ function Invoke-TestInfra {
     Assert-Prerequisite 'docker'
     Invoke-Compose @('config', '-q')
     Invoke-Compose @('--profile', 'demo', 'config', '-q')
+    Invoke-Compose @('--profile', 'mcp', 'config', '-q')
+    Invoke-Compose @('--profile', 'notebooks', 'config', '-q')
     Invoke-Compose @('-f', 'docker-compose.yml', '-f', 'docker-compose.override.example.yml', 'config', '-q')
     Write-Ok 'compose files valid'
     $powershell = (Get-Process -Id $PID).Path
@@ -348,10 +395,12 @@ function Invoke-TestInfra {
 
 function Invoke-Lint {
     Assert-Prerequisite @('venv', 'node_modules')
-    Invoke-InDirectory 'backend' {
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '.')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '--check', '.')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'mypy')
+    foreach ($directory in @('backend', 'clients/python')) {
+        Invoke-InDirectory $directory {
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '.')
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '--check', '.')
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'mypy')
+        }
     }
     Invoke-InDirectory 'frontend' {
         Invoke-Native -FilePath 'npm' -ArgumentList @('run', 'lint')
@@ -363,9 +412,11 @@ function Invoke-Lint {
 
 function Invoke-Format {
     Assert-Prerequisite @('venv', 'node_modules')
-    Invoke-InDirectory 'backend' {
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '--fix', '.')
-        Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '.')
+    foreach ($directory in @('backend', 'clients/python')) {
+        Invoke-InDirectory $directory {
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'check', '--fix', '.')
+            Invoke-Native -FilePath $VenvPython -ArgumentList @('-m', 'ruff', 'format', '.')
+        }
     }
     Invoke-InDirectory 'frontend' { Invoke-Native -FilePath 'npm' -ArgumentList @('run', 'format') }
     Write-Ok 'Formatted'
@@ -377,7 +428,9 @@ switch ($Command) {
     'help' { Show-Help }
     'up' { Invoke-Up }
     'demo' { Invoke-Demo }
-    'down' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', 'down') }
+    'mcp' { Invoke-Mcp }
+    'notebooks' { Invoke-Notebooks }
+    'down' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', '--profile', 'notebooks', 'down') }
     'clean' { Invoke-Clean }
     'logs' {
         Assert-Prerequisite 'docker'
@@ -385,7 +438,7 @@ switch ($Command) {
         if ($Service) { $composeArgs += $Service }
         Invoke-Compose $composeArgs
     }
-    'ps' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', 'ps', '-a') }
+    'ps' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', '--profile', 'notebooks', 'ps', '-a') }
     'build' { Assert-Prerequisite 'docker'; Invoke-Compose @('build') }
     'smoke' { & (Join-Path $PSScriptRoot 'smoke.ps1'); exit $LASTEXITCODE }
     'setup' { Invoke-Setup }
@@ -396,8 +449,9 @@ switch ($Command) {
         Write-Step 'Console with the mock API on http://localhost:5173 (no backend needed)'
         Invoke-InDirectory 'frontend' { & npm run dev:mock }
     }
-    'test' { Invoke-TestBackend; Invoke-TestFrontend; Write-Ok 'All test suites passed' }
+    'test' { Invoke-TestBackend; Invoke-TestClient; Invoke-TestFrontend; Write-Ok 'All test suites passed' }
     'test-backend' { Invoke-TestBackend }
+    'test-client' { Invoke-TestClient }
     'test-frontend' { Invoke-TestFrontend }
     'test-infra' { Invoke-TestInfra }
     'lint' { Invoke-Lint }

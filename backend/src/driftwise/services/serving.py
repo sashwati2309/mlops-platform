@@ -115,12 +115,17 @@ class LoadedModel:
 
 @dataclass(frozen=True)
 class PredictionOutcome:
-    """Result of one predict call (rows are already persisted)."""
+    """Result of one predict call (rows are already persisted).
+
+    ``features`` and ``schema`` travel along so a shadow test can score the same rows later.
+    """
 
     model_name: str
     model_version: int
     rows: list[Prediction]
     latency_ms: float
+    features: pd.DataFrame | None = None
+    schema: DatasetSchema | None = None
 
 
 class PredictionService:
@@ -201,6 +206,17 @@ class PredictionService:
                 entry.version,
             )
             return entry
+
+    def load_version(self, name: str, version: int | None) -> tuple[int, Any]:
+        """Version number and model: the cached champion, or any other version, loaded each time."""
+        from driftwise.services.models import get_registry_version
+
+        if version is None or version == self.cached_version(name):
+            loaded = self.get(name)
+            if version in (None, loaded.version):
+                return loaded.version, loaded.model
+        get_registry_version(self._ctx, name, int(version))  # 404 for an unknown version
+        return int(version), self._ctx.registry.load_model(name, version)
 
     def _refresh(self, name: str) -> LoadedModel:
         """Re-resolve the champion alias (loading a new model if it moved); see :meth:`get`."""
@@ -346,7 +362,11 @@ class PredictionService:
         created_at: datetime | None = None,
         commit: bool = True,
     ) -> PredictionOutcome:
-        """Validate, run the champion, persist one ``Prediction`` per row and record metrics."""
+        """Validate, run the champion, persist one ``Prediction`` per row and record metrics.
+
+        With ``commit`` the request is then offered to a running shadow test (in memory, without
+        waiting); a caller that commits itself calls ``ctx.shadow.offer`` after its commit.
+        """
         from driftwise.services.models import schema_of
 
         if source not in PREDICTION_SOURCES:
@@ -384,4 +404,9 @@ class PredictionService:
 
         metrics.PREDICTIONS.labels(model=model.name, version=str(loaded.version)).inc(len(rows))
         metrics.PREDICTION_LATENCY.labels(model=model.name).observe(latency_s)
-        return PredictionOutcome(model.name, loaded.version, rows, round(latency_ms, 4))
+        outcome = PredictionOutcome(
+            model.name, loaded.version, rows, round(latency_ms, 4), features, schema
+        )
+        if commit:
+            self._ctx.shadow.offer(model, outcome)
+        return outcome

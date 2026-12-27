@@ -29,9 +29,9 @@ import numpy as np
 from sqlalchemy import func, select, update
 
 from driftwise.db.base import utcnow
-from driftwise.db.models import Dataset, Event, Job, MLModel, Policy, User
+from driftwise.db.models import Dataset, Event, Job, MLModel, ModelCardText, Policy, User
+from driftwise.services import accuracy, events, monitoring, policies, training, users
 from driftwise.services import datasets as dataset_service
-from driftwise.services import events, monitoring, policies, training, users
 from driftwise.services import models as model_service
 from driftwise.services import predictions as prediction_service
 
@@ -74,6 +74,7 @@ class DemoModel:
     drift_end: float = 0.0
     label_fraction: float = 0.4
     policy: dict[str, Any] = field(default_factory=dict)
+    card: dict[str, str] = field(default_factory=dict)
 
 
 DEMO_POLICY = {
@@ -101,6 +102,12 @@ DEMO_MODELS: tuple[DemoModel, ...] = (
         drift_start=0.6,
         drift_end=0.7,
         policy={**DEMO_POLICY, "drift_check_interval_minutes": 60, "min_samples": 100},
+        card={
+            "purpose": "Shows the closed loop on a small, well-known dataset.",
+            "intended_use": "Demo and training only. Not for real plant identification.",
+            "limitations": "Learned from 150 flowers of three species. A flower of any other "
+            "species still gets one of the three names.",
+        },
     ),
     DemoModel(
         name="breast-cancer-screening",
@@ -127,6 +134,13 @@ DEMO_MODELS: tuple[DemoModel, ...] = (
         drift_start=0.12,
         drift_end=0.2,
         policy={**DEMO_POLICY, "drift_check_interval_minutes": 120, "min_samples": 100},
+        card={
+            "purpose": "Shows a two-class model on measurements of breast tissue samples.",
+            "intended_use": "Demo and training only. Not a medical device: never use it for a "
+            "diagnosis or a treatment decision.",
+            "limitations": "Learned from 569 samples collected in one US hospital in the early "
+            "1990s. Not tested on data from anywhere else.",
+        },
     ),
 )
 
@@ -206,6 +220,7 @@ def _train(
     # A plausible job timeline: started at `when`, trained 30 s later, gate decision at 40 s.
     trained_at = when + timedelta(seconds=TRAINED_AFTER_S)
     decided_at = when + timedelta(seconds=DECIDED_AFTER_S)
+    data = training.load_training_data(ctx, session, model, actor=DEMO_ACTOR, event_time=when)
     result = training.run_training(
         ctx,
         session,
@@ -216,6 +231,7 @@ def _train(
         actor=DEMO_ACTOR,
         event_time=trained_at,
         decision_time=decided_at,
+        data=data,
     )
     if result["promoted"]:
         _backdate_promotion(ctx, model.name, result["version"], decided_at)
@@ -229,7 +245,7 @@ def _train(
         + f"\nRegistered v{result['version']} as challenger\n"
         f"Promotion decision: {decision['reason']} — {decision['message']}\n"
     )
-    _record_job(
+    job = _record_job(
         session,
         type=job_type,
         model_name=model.name,
@@ -240,6 +256,11 @@ def _train(
         result={**(extra_result or {}), **result},
         logs=logs,
     )
+    if data.data_checks is not None:
+        job.data_checks = {**data.data_checks, "job_id": job.id}
+        reference = session.get(Dataset, model.reference_dataset_id)
+        if reference is not None:
+            reference.checks = job.data_checks
     session.commit()
     return result
 
@@ -349,6 +370,11 @@ def _seed_model(
             dataset.created_at = created_at
         for event in session.scalars(select(Event).where(Event.model_name == spec.name)):
             event.created_at = created_at
+        session.add(
+            ModelCardText(
+                model_name=spec.name, **spec.card, updated_at=created_at, updated_by=DEMO_ACTOR
+            )
+        )
         policies.update_policy(session, spec.name, spec.policy, actor=DEMO_ACTOR)
         for row in session.scalars(
             select(Event).where(Event.model_name == spec.name, Event.type == "policy.updated")
@@ -358,8 +384,9 @@ def _seed_model(
         if policy is not None:
             policy.updated_at = created_at + timedelta(minutes=5)
             # Paused while the back-dated history is written (resumed by seed_demo): with no
-            # drift_check jobs yet, the worker's scheduler would queue a real, empty check.
+            # check jobs yet, the worker's scheduler would queue real, empty checks.
             policy.enabled = False
+            policy.accuracy_enabled = False
         session.commit()
 
         reference = dataset_service.load_reference(ctx, session, model)
@@ -432,6 +459,7 @@ def _seed_model(
             check_at = min(day_start + timedelta(hours=23, minutes=30), now - timedelta(minutes=5))
             if day_count < 2 or check_at <= day_start:
                 continue
+            _accuracy_check(ctx, session, model, at=check_at)
             outcome = monitoring.run_drift_check(
                 ctx,
                 session,
@@ -494,6 +522,25 @@ def _seed_model(
     return stats
 
 
+def _accuracy_check(ctx: AppContext, session: Session, model: MLModel, *, at: datetime) -> None:
+    """A scheduled live accuracy check at ``at``, with its job (events are history, not alerts)."""
+    outcome = accuracy.run_check(ctx, session, model, now=at, actor=DEMO_ACTOR, allow_retrain=False)
+    check = outcome.check
+    job = _record_job(
+        session,
+        type="accuracy_check",
+        model_name=model.name,
+        trigger="schedule",
+        started=at,
+        duration_s=0.3,
+        result=outcome.as_result(),
+        logs=f"Live accuracy of v{check.model_version}: {check.status} "
+        f"({check.n_labeled} labelled predictions)\n",
+    )
+    check.job_id = job.id
+    session.commit()
+
+
 def _final_scheduled_check(
     ctx: AppContext, session: Session, model: MLModel, spec: DemoModel, *, now: datetime
 ) -> bool:
@@ -515,6 +562,7 @@ def _final_scheduled_check(
     )
     if latest is not None and latest >= check_at - timedelta(minutes=10):
         return False  # today's end-of-day check is already recent
+    _accuracy_check(ctx, session, model, at=check_at)
     outcome = monitoring.run_drift_check(
         ctx, session, model, now=check_at, actor=DEMO_ACTOR, allow_auto_retrain=False
     )
@@ -593,12 +641,16 @@ def _sample_upload(ctx: AppContext, model_name: str, *, now: datetime) -> None:
 
 
 def _resume_schedule(ctx: AppContext, spec: DemoModel) -> None:
-    """Re-enable a seeded model's policy, keeping its back-dated ``updated_at``."""
+    """Re-enable a seeded model's scheduled checks, keeping its back-dated ``updated_at``."""
     with ctx.db.session() as session:
         session.execute(
             update(Policy)
             .where(Policy.model_name == spec.name)
-            .values(enabled=bool(spec.policy.get("enabled", True)), updated_at=Policy.updated_at)
+            .values(
+                enabled=bool(spec.policy.get("enabled", True)),
+                accuracy_enabled=bool(spec.policy.get("accuracy_enabled", True)),
+                updated_at=Policy.updated_at,
+            )
         )
         session.commit()
 

@@ -105,7 +105,14 @@ describe("Model detail", () => {
     const m = getDb().model("breast-cancer-screening")!;
     expect(m.versions.find((v) => v.version === 4)!.aliases).toContain("champion");
     expect(m.versions.find((v) => v.version === 3)!.aliases).toContain("previous");
-    expect(getDb().events.at(-1)!.message).toBe("Clinical sign-off");
+    expect(getDb().events.findLast((e) => e.type === "model.promoted")!.message).toBe(
+      "Clinical sign-off",
+    );
+    // Its shadow test has nothing left to compare once it is the champion.
+    expect(getDb().events.at(-1)).toMatchObject({
+      type: "shadow.stopped",
+      payload: { reason: "promoted" },
+    });
   });
 
   it("renders the versions timeline and rolls back", async () => {
@@ -285,7 +292,8 @@ describe("Versions", () => {
     await findHeading("Version 4");
     expect(screen.getByRole("table", { name: /Confusion matrix/ })).toBeInTheDocument();
     expect(screen.getByText("Feature importance")).toBeInTheDocument();
-    expect(screen.getByText("Lineage")).toBeInTheDocument();
+    expect(screen.getByText("Training data")).toBeInTheDocument();
+    expect(await screen.findByText("Lineage")).toBeInTheDocument();
     // The gate's verdict comes from the retrain job; the auto-promotion adds no separate reason.
     expect(await screen.findByText("Promotion gate · Beat the champion")).toBeInTheDocument();
     expect(screen.getByText(/beats champion 0.887/)).toBeInTheDocument();
@@ -329,8 +337,13 @@ describe("Versions", () => {
     await waitFor(() => expect(screen.getAllByText(/^v4$/).length).toBeGreaterThan(0));
   });
 
-  it("asks for two versions", async () => {
-    renderApp("/models/iris-classifier/compare");
+  it("starts with the champion and the newest other version, and asks for two", async () => {
+    const { user } = renderApp("/models/iris-classifier/compare");
+    expect(await screen.findByText("Metrics")).toBeInTheDocument();
+    const checked = screen.getAllByRole("checkbox", { checked: true });
+    expect(checked).toHaveLength(2);
+    expect(document.title).toBe("Compare · iris-classifier · Models · Driftwise");
+    await user.click(checked[0]!);
     expect(await screen.findByText("Select at least two versions")).toBeInTheDocument();
   });
 });

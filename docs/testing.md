@@ -116,6 +116,7 @@ against a Postgres 16 service with this variable set.
 |---|---|
 | `tests/integration/test_closed_loop.py` | The closed loop with the ML core alone: train → drifted traffic → drift detected → retrain on feedback → `beats_champion` → new champion is better on drifted data. |
 | `tests/integration/test_closed_loop_api.py` | The same loop through the HTTP API and the worker, including the cooldown and serving switching to the new champion. |
+| `tests/integration/test_accuracy.py` | Live accuracy alerts end to end: scheduler → accuracy check → `accuracy.dropped` → a real webhook receives it → retrain with the trigger `accuracy` → a version with that trigger. Also: events only on a change of state, too few labels, the retrain cooldown, and the feature switch. |
 | `tests/integration/test_api_rbac.py` | The 401/403 matrix for every role over every endpoint. |
 | `tests/integration/test_security_auth.py` | Every OpenAPI operation refuses anonymous requests (except the documented public routes) and enforces SPEC §7's minimum role; token revocation and login rate limiting. |
 | `tests/integration/test_registry_trust.py` | Pickle artifacts, bundled code and artifacts that whitelist extra types are refused; models trained by Driftwise still load. |
@@ -128,8 +129,17 @@ against a Postgres 16 service with this variable set.
 | `tests/integration/test_security_proxy.py` | Login rate limiting keys on the forwarded client address only when the peer is a trusted proxy; forged `X-Forwarded-For` entries do not reset the budget. |
 | `tests/integration/test_worker.py` | Three threads racing to claim one job, cancel while running, live log streaming, scheduler de-duplication. |
 | `tests/integration/test_api_serving.py` | Hot reload after a promotion made elsewhere; serving through an MLflow outage. |
+| `tests/integration/test_demo_story.py` | "Simulate drift" end to end: simulated traffic, a check over exactly that traffic, the policy's retrain and the gate's promotion; the story's own retrain when the policy declines; one at a time, the cooldown, the switch and the roles. |
+| `tests/unit/test_notebooks_profile.py` | The example notebooks are valid, carry no outputs and compile; JupyterLab never starts without a token; the `notebooks` compose profile binds to `127.0.0.1` and holds no platform secret (`docker compose config`, skipped without Docker). |
 | `tests/integration/test_openapi_snapshot.py` | `docs/api/openapi.json` matches the code (regenerate with `driftwise export-openapi docs/api/openapi.json`). |
 | `tests/unit/core/test_drift.py` | Known shifts are detected, identical data is not flagged, JSON-safe output, PSI properties. |
+| `tests/integration/test_shadow.py` | A slow (1 s) or broken shadow candidate changes neither the champion's answers nor its latency; overload is dropped and counted; seeded sampling, request budget, labels feeding both accuracies, and the gate holding a winner back, then promoting or rejecting it. |
+| `tests/unit/core/test_shadow.py` | Shadow comparison numbers and every verdict reason, with the exact messages the console mirrors. |
+
+**The Python client** (`clients/python`) has its own tests. They start the real API with a trained model
+and call it over HTTP, with the fixtures of the backend: `make test-client`, or `pytest` in
+`clients/python` with the backend's environment. The MCP server is tested with the official MCP client
+library, over HTTP and over stdin/stdout.
 
 ## 4. Frontend tests
 
@@ -204,7 +214,7 @@ recorded by `npm run demo:record` (`e2e/demo-tour.spec.ts` plus an ffmpeg conver
 
 | Check | Command | What it does |
 |---|---|---|
-| Infra lint | `make test-infra` | `docker compose config` for the default, demo and dev-override files; `bash -n` + shellcheck on `scripts/*.sh`; PowerShell parse check of every `.ps1`; tests of the bucket-init helper and of the web container's nginx configuration (routing, client addresses, body limits, headers) against the real nginx image |
+| Infra lint | `make test-infra` | `docker compose config` for the default, demo, MCP and dev-override files; `bash -n` + shellcheck on `scripts/*.sh`; PowerShell parse check of every `.ps1`; tests of the bucket-init helper and of the web container's nginx configuration (routing, client addresses, body limits, headers) against the real nginx image |
 | Stack smoke | `make demo && make smoke` (Windows: `.\scripts\dev.ps1 demo; .\scripts\smoke.ps1`) | Waits for `/healthz`, checks `/api/v1/system/info`, signs in, waits until the database and MLflow report `up` in `/api/v1/system/health`, lists models and makes a schema-driven prediction — public routes only, so it also works against a remote deployment |
 | Smoke against no-Docker mode | `scripts/smoke.sh --base-url http://localhost:8000` | Same checks against `driftwise dev` |
 | Smoke against a server | `scripts/smoke.sh --base-url https://driftwise.example.com` | Post-deploy verification |
@@ -222,17 +232,17 @@ flowchart LR
   PR --> E["e2e<br/>Playwright (mock API)<br/>static demo"]
   PR --> SEC["security<br/>pip-audit · bandit ·<br/>npm audit"]
   PR --> I["infra<br/>compose configs · shellcheck ·<br/>PowerShell parse · actionlint"]
-  PR --> D["docker<br/>build backend, frontend,<br/>frontend-demo, mlflow"]
+  PR --> D["docker<br/>build backend, frontend,<br/>frontend-demo, mlflow, mcp"]
   D --> S["compose-smoke<br/>stack + demo data<br/>smoke.sh + smoke.ps1"]
   D --> H["helm<br/>lint · schemas ·<br/>install on kind"]
 ```
 
 | Job | Fails when |
 |---|---|
-| backend | lint, formatting, a type error, a failing test (on any Python/database combination), coverage below 85 % |
+| backend | lint, formatting, a type error, a failing test (on any Python/database combination), coverage below 85 %; the same checks for `clients/python` |
 | frontend | lint warning, formatting, type error, failing test, coverage below threshold, build error, or mock/dev artefacts (MSW, the `/__ui` gallery, source maps) or a chunk over 500 kB in the production build (`scripts/check-dist.mjs`) |
 | e2e | a journey fails (report and traces uploaded as artifacts) |
-| security | `pip-audit` finds a known vulnerability in a backend dependency (accepted advisories are listed with their reason in the workflow), `bandit` reports an issue in `backend/src`, or `npm audit --omit=dev` finds a high-severity advisory |
+| security | `pip-audit` finds a known vulnerability in a backend dependency (accepted advisories are listed with their reason in the workflow), `bandit` reports an issue in `backend/src` or `clients/python/src`, or `npm audit --omit=dev` finds a high-severity advisory |
 | infra | invalid compose file, shell or PowerShell error, invalid workflow or Dependabot config |
 | docker | an image does not build |
 | compose-smoke | the stack does not become healthy with demo data, or the smoke test fails (logs uploaded) |
@@ -268,8 +278,9 @@ The owner's rule for this repository: **dry-run and test everything before every
 
 1. Run what you touched, for real: the CLI command, the script, the compose change, the page in
    the browser (`make dev-mock` is enough for UI work).
-2. Run the checks: `make lint` and the relevant suites (`make test-backend`, `make test-frontend`,
-   `npm run test:e2e`, `make test-infra`). Run everything before opening a pull request: `make test`.
+2. Run the checks: `make lint` and the relevant suites (`make test-backend`, `make test-client`,
+   `make test-frontend`, `npm run test:e2e`, `make test-infra`). Run everything before opening a
+   pull request: `make test`.
 3. Record exact commands and results (pass counts, coverage) in the commit message's `Tests:`
    section, for example:
 

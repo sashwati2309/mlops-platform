@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -283,13 +284,22 @@ class CreatedApiKey:
     plaintext: str
 
 
-def create_api_key(session: Session, user: User, name: str) -> CreatedApiKey:
+def create_api_key(
+    session: Session,
+    user: User,
+    name: str,
+    *,
+    access: str = "full",
+    expires_in_days: int | None = None,
+) -> CreatedApiKey:
     plaintext = security.generate_api_key()
     key = ApiKey(
         name=name.strip() or "API key",
         prefix=security.api_key_display_prefix(plaintext),
         hashed_key=security.hash_api_key(plaintext),
         user_id=user.id,
+        access=access,
+        expires_at=utcnow() + timedelta(days=expires_in_days) if expires_in_days else None,
     )
     session.add(key)
     session.flush()
@@ -297,8 +307,8 @@ def create_api_key(session: Session, user: User, name: str) -> CreatedApiKey:
         session,
         "api_key.created",
         f"API key '{key.name}' created",
-        message=f"Prefix {key.prefix}…",
-        payload={"api_key_id": key.id, "prefix": key.prefix},
+        message=f"Prefix {key.prefix}…, {access} access",
+        payload={"api_key_id": key.id, "prefix": key.prefix, "access": access},
         actor=user.email,
         commit=False,
     )
@@ -333,8 +343,8 @@ def revoke_api_key(session: Session, key_id: int, *, actor: User) -> ApiKey:
     return key
 
 
-def authenticate_api_key(session: Session, plaintext: str) -> User:
-    """Resolve an API key to its (active) owner and stamp ``last_used_at``."""
+def authenticate_api_key(session: Session, plaintext: str) -> ApiKey:
+    """Find a usable key (``key.user`` is its active owner) and stamp ``last_used_at``."""
     if not security.looks_like_api_key(plaintext):
         raise AuthenticationError("Invalid API key", code="invalid_api_key")
     digest = security.hash_api_key(plaintext)
@@ -345,8 +355,13 @@ def authenticate_api_key(session: Session, plaintext: str) -> User:
         raise AuthenticationError("Invalid or revoked API key", code="invalid_api_key")
     if key.revoked_at is not None:
         raise AuthenticationError("Invalid or revoked API key", code="invalid_api_key")
+    if key.expires_at is not None and key.expires_at <= utcnow():
+        raise AuthenticationError(
+            f"This API key expired on {key.expires_at:%Y-%m-%d}; create a new one",
+            code="api_key_expired",
+        )
     if not key.user.is_active:
         raise PermissionDeniedError("The key's owner is disabled", code="account_disabled")
     key.last_used_at = utcnow()
     session.commit()
-    return key.user
+    return key

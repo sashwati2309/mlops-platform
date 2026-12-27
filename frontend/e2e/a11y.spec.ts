@@ -8,10 +8,17 @@ import { settle, startSignedIn, type Theme } from "./support";
  */
 const PAGES: [string, string][] = [
   ["overview", "/"],
+  ["system map", "/map"],
+  ["live", "/live"],
   ["models", "/models"],
   ["archived models", "/models?archived=1"],
   ["model detail", "/models/iris-classifier"],
   ["versions", "/models/iris-classifier/versions"],
+  ["batch predictions", "/models/iris-classifier/batch"],
+  ["model card", "/models/iris-classifier/versions/4/card"],
+  ["version with lineage", "/models/iris-classifier/versions/4"],
+  ["system map, lineage layer", "/map?model=iris-classifier&layer=lineage"],
+  ["shadow test", "/models/breast-cancer-screening"],
   ["model monitoring", "/models/iris-classifier/monitoring"],
   ["policy", "/models/breast-cancer-screening/policy"],
   ["experiments", "/experiments"],
@@ -19,11 +26,14 @@ const PAGES: [string, string][] = [
   ["monitoring", "/monitoring"],
   ["drift report", "/monitoring/reports/49"],
   ["playground", "/playground?model=iris-classifier"],
+  ["connect", "/connect"],
   ["datasets", "/datasets"],
   ["activity", "/activity"],
   ["settings · API keys", "/settings/api-keys"],
   ["settings · users", "/settings/users"],
   ["settings · alerts", "/settings/alerts"],
+  ["settings · features", "/settings/features"],
+  ["settings · AI", "/settings/ai"],
 ];
 
 async function audit(page: Page, name: string) {

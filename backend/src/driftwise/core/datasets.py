@@ -30,6 +30,7 @@ __all__ = [
     "BuiltinDatasetInfo",
     "build_training_frame",
     "describe_builtin",
+    "feedback_cap",
     "infer_schema",
     "load_builtin",
     "profile",
@@ -332,6 +333,14 @@ def split(
 
 
 # ------------------------------------------------------------------ training frame
+def feedback_cap(n_reference: int, max_feedback_fraction: float = 0.7, *, available: int) -> int:
+    """How many of ``available`` production rows :func:`build_training_frame` keeps (the newest)."""
+    if max_feedback_fraction >= 1.0:
+        return available
+    cap = int(np.floor(max_feedback_fraction * n_reference / (1.0 - max_feedback_fraction) + 1e-9))
+    return min(cap, available)
+
+
 def build_training_frame(
     reference: pd.DataFrame,
     feedback: pd.DataFrame | None,
@@ -373,11 +382,7 @@ def build_training_frame(
         fb = fb[fb[schema.target].notna()]
         prod = schema.validate_frame(fb, require_target=True).reset_index(drop=True)
 
-    n_ref = len(ref)
-    if max_feedback_fraction >= 1.0:
-        cap = len(prod)
-    else:
-        cap = int(np.floor(max_feedback_fraction * n_ref / (1.0 - max_feedback_fraction) + 1e-9))
+    cap = feedback_cap(len(ref), max_feedback_fraction, available=len(prod))
     if len(prod) > cap:
         prod = prod.iloc[len(prod) - cap :] if cap > 0 else prod.iloc[0:0]
     prod = prod.copy()

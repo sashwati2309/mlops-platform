@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 const PAGE = 20;
 const LAUNCHABLE: LaunchableJob[] = [
   "train",
+  "tune",
   "drift_check",
   "retrain_pipeline",
   "simulate_traffic",
@@ -120,6 +121,10 @@ export default function JobsListPage() {
                     "retrain_pipeline",
                     "simulate_traffic",
                     "seed_demo",
+                    "batch_predict",
+                    "accuracy_check",
+                    "tune",
+                    "demo_story",
                   ] as const
                 ).map((t) => (
                   <SelectItem key={t} value={t}>
@@ -154,13 +159,13 @@ export default function JobsListPage() {
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
                     <TableHead>Job</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Model</TableHead>
+                    <TableHead className="max-sm:hidden">Type</TableHead>
+                    <TableHead className="max-sm:hidden">Model</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Trigger</TableHead>
-                    <TableHead>Created by</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead className="text-right">Duration</TableHead>
+                    <TableHead className="max-sm:hidden">Trigger</TableHead>
+                    <TableHead className="max-sm:hidden">Created by</TableHead>
+                    <TableHead className="max-sm:hidden">Created</TableHead>
+                    <TableHead className="text-right max-sm:hidden">Duration</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody className={cn(jobs.isPlaceholderData && "opacity-60")}>
@@ -184,17 +189,26 @@ export default function JobsListPage() {
                             >
                               #{j.id}
                             </Link>
+                            <p className="text-[13px] whitespace-nowrap sm:hidden">
+                              {humanizeJobType(j.type)}
+                            </p>
+                            <p className="font-mono text-[11px] whitespace-nowrap text-muted-foreground sm:hidden">
+                              {j.model_name}
+                            </p>
                           </TableCell>
-                          <TableCell className="whitespace-nowrap">
+                          <TableCell className="whitespace-nowrap max-sm:hidden">
                             {humanizeJobType(j.type)}
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
+                          <TableCell className="font-mono text-xs text-muted-foreground max-sm:hidden">
                             {j.model_name}
                           </TableCell>
                           <TableCell>
                             <JobStatusCell job={j} />
+                            <p className="mt-1 text-[11px] whitespace-nowrap text-muted-foreground sm:hidden">
+                              <TimeAgo value={j.created_at} />
+                            </p>
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="max-sm:hidden">
                             <Badge
                               variant={
                                 j.trigger === "drift"
@@ -207,13 +221,13 @@ export default function JobsListPage() {
                               {humanizeTrigger(j.trigger)}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-muted-foreground">
+                          <TableCell className="text-muted-foreground max-sm:hidden">
                             {formatActor(j.created_by)}
                           </TableCell>
-                          <TableCell className="whitespace-nowrap text-muted-foreground">
+                          <TableCell className="whitespace-nowrap text-muted-foreground max-sm:hidden">
                             <TimeAgo value={j.created_at} />
                           </TableCell>
-                          <TableCell className="tabular text-right text-muted-foreground">
+                          <TableCell className="tabular text-right text-muted-foreground max-sm:hidden">
                             {j.status === "running" ? "…" : formatDuration(j.duration_s)}
                           </TableCell>
                         </TableRow>

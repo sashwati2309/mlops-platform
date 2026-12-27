@@ -33,6 +33,49 @@ def test_update_policy_validates_ranges(session: Any) -> None:
     assert set(fields) == {"window_hours", "psi_threshold", "promotion_metric", "bogus"}
 
 
+def test_shadow_requirement_is_off_by_default_and_feeds_the_gate(session: Any) -> None:
+    from driftwise.core.shadow import ShadowRule
+
+    policy = policies.get_policy(session, "m")
+    assert policy.require_shadow is False
+    assert policies.promotion_policy(policy).shadow is None
+    assert policies.shadow_rule(policy) == ShadowRule(200, 0.9, 0, 0.0)
+    policy = policies.update_policy(
+        session,
+        "m",
+        {
+            "require_shadow": True,
+            "shadow_min_samples": 50,
+            "shadow_min_agreement": 0.0,
+            "shadow_min_labeled": 20,
+            "shadow_min_accuracy_delta": -0.02,
+        },
+        actor="a",
+    )
+    assert policies.promotion_policy(policy).shadow == ShadowRule(50, 0.0, 20, -0.02)
+
+
+def test_shadow_fields_are_range_checked(session: Any) -> None:
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(
+            session,
+            "m",
+            {
+                "shadow_min_samples": 5,
+                "shadow_min_agreement": 1.2,
+                "shadow_min_labeled": -1,
+                "shadow_min_accuracy_delta": 1.5,
+            },
+            actor="a",
+        )
+    assert set(info.value.details["fields"]) == {
+        "shadow_min_samples",
+        "shadow_min_agreement",
+        "shadow_min_labeled",
+        "shadow_min_accuracy_delta",
+    }
+
+
 def test_update_policy_emits_event_with_diff(session: Any) -> None:
     policy = policies.update_policy(
         session, "m", {"window_hours": 6, "auto_retrain": False, "enabled": None}, actor="dana"
@@ -45,6 +88,51 @@ def test_update_policy_emits_event_with_diff(session: Any) -> None:
     policies.update_policy(session, "m", {"window_hours": 6}, actor="dana")
     assert events.list_events(session, type="policy.updated")[1] == 1  # no-op: no new event
     assert [p.model_name for p in policies.list_enabled(session)] == ["m"]
+
+
+def test_accuracy_rule_defaults_and_validation(session: Any) -> None:
+    policy = policies.get_policy(session, "m")
+    assert policy.accuracy_enabled
+    assert (policy.accuracy_floor, policy.accuracy_drop) == (None, 0.05)
+    assert (policy.accuracy_window_hours, policy.accuracy_min_labels) == (24, 30)
+    assert policy.accuracy_action == "alert"
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(
+            session,
+            "m",
+            {"accuracy_floor": 1.5, "accuracy_drop": 0.9, "accuracy_window_hours": 0,
+             "accuracy_min_labels": 0, "accuracy_action": "page"},
+            actor="a",
+        )  # fmt: skip
+    assert set(info.value.details["fields"]) == {
+        "accuracy_floor",
+        "accuracy_drop",
+        "accuracy_window_hours",
+        "accuracy_min_labels",
+        "accuracy_action",
+    }
+
+
+def test_accuracy_floor_and_drop_can_be_cleared_but_not_both(session: Any) -> None:
+    policy = policies.update_policy(session, "m", {"accuracy_floor": 0.8}, actor="a")
+    assert policy.accuracy_floor == 0.8
+    policy = policies.update_policy(session, "m", {"accuracy_drop": None}, actor="a")
+    assert policy.accuracy_drop is None  # explicit null clears this field ...
+    policy = policies.update_policy(session, "m", {"window_hours": None}, actor="a")
+    assert policy.window_hours == 24  # ... while other fields ignore it
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(session, "m", {"accuracy_floor": None}, actor="a")
+    assert "floor" in info.value.details["fields"]["accuracy_floor"]
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(
+            session, "m", {"accuracy_floor": None, "accuracy_drop": None}, actor="a"
+        )
+    assert set(info.value.details["fields"]) == {"accuracy_floor"}
+    # Swapping in one update is fine.
+    policy = policies.update_policy(
+        session, "m", {"accuracy_floor": None, "accuracy_drop": 0.1}, actor="a"
+    )
+    assert (policy.accuracy_floor, policy.accuracy_drop) == (None, 0.1)
 
 
 def test_event_filters_and_pagination(session: Any) -> None:

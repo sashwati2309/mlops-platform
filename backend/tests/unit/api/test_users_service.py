@@ -86,7 +86,7 @@ def test_api_keys_lifecycle(session: Any) -> None:
     created = users.create_api_key(session, editor, "  ")
     assert created.api_key.name == "API key"
     assert created.plaintext.startswith(created.api_key.prefix)
-    assert users.authenticate_api_key(session, created.plaintext).id == editor.id
+    assert users.authenticate_api_key(session, created.plaintext).user.id == editor.id
     assert created.api_key.last_used_at is not None
     assert [k.id for k in users.list_api_keys(session, editor)] == [created.api_key.id]
     assert len(users.list_api_keys(session, me)) == 1

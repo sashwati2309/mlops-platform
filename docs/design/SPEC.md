@@ -117,6 +117,8 @@ flowchart LR
 | `objectstore-init` | `docker/mlflow.Dockerfile` (boto3) | — | Creates `mlflow-artifacts` bucket, then exits |
 | `seed` (profile `demo`) | backend image | — | `driftwise seed --demo` |
 | `simulator` (profile `demo`) | backend image | — | `driftwise simulate --forever` |
+| `notebooks` (profile `notebooks`) | `docker/notebooks.Dockerfile` | 8888 (on `DRIFTWISE_NOTEBOOK_BIND_ADDRESS`, `127.0.0.1`) | JupyterLab with the Python client, MLflow and scikit-learn; never without a token or password (`docker/notebooks/start.py`); no database or storage credentials, calls `api` with an API key and `mlflow` over HTTP; no capabilities |
+| `mcp` (profile `mcp`) | `docker/mcp.Dockerfile` | 8090 | `driftwise-mcp --http`: read-only MCP server, calls `api` with the caller's API key; read-only file system, no capabilities |
 
 Dev mode without Docker: `DRIFTWISE_DATABASE_URL=sqlite:///./.driftwise/app.db`,
 `DRIFTWISE_MLFLOW_TRACKING_URI=sqlite:///./.driftwise/mlflow.db`,
@@ -139,7 +141,11 @@ All env vars use prefix `DRIFTWISE_`. Defaults target local dev.
 | `MLFLOW_ARTIFACT_ROOT` | `./.driftwise/mlartifacts` | Used only when tracking URI is a local sqlite/file store |
 | `MLFLOW_UI_URL` | `http://localhost:5000` | Link shown in UI |
 | `OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | Link shown in UI (deprecated alias: `MINIO_CONSOLE_URL`) |
-| `DATA_DIR` | `./.driftwise/data` | Uploaded datasets, reference CSVs |
+| `DATA_DIR` | `./.driftwise/data` | Uploaded datasets, reference CSVs, batch files |
+| `BATCH_RETENTION_DAYS` | `7` | Days until the files of batch predictions are deleted |
+| `SHADOW_WORKERS` | `2` | Background threads per API process that score shadow tests |
+| `SHADOW_QUEUE_SIZE` | `200` | Sampled requests waiting for them; more are dropped and counted |
+| `SHADOW_REFRESH_SECONDS` | `5.0` | How often a process re-reads which shadow test runs |
 | `SECRET_KEY` | random per process in dev; **required** in production | JWT signing |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | |
 | `ADMIN_EMAIL` | `admin@driftwise.dev` | Bootstrap admin (created if no users exist) |
@@ -375,16 +381,25 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | Table | Columns |
 |---|---|
 | `users` | id PK, email unique, name, hashed_password, role (`admin`/`editor`/`viewer`), is_active, created_at, last_login_at |
-| `api_keys` | id PK, name, prefix (first 8 chars, shown in UI), hashed_key, user_id FK, created_at, last_used_at, revoked_at |
+| `api_keys` | id PK, name, prefix (first 8 chars, shown in UI), hashed_key, user_id FK, created_at, last_used_at, revoked_at, access (`read`/`predict`/`full`), expires_at nullable |
 | `ml_models` | id PK, name unique (= MLflow registered model name), display_name, description, task, dataset (builtin name or `dataset:<id>`), schema JSON, reference_dataset_id FK nullable, created_at, updated_at |
-| `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, created_by, created_at |
+| `model_card_texts` | model_name PK, purpose, intended_use, limitations, updated_at, updated_by (migration `0009`) |
+| `ai_settings` | id PK (one row), provider, base_url, model, api_key_encrypted, key_hint, service_account_encrypted, service_account_email, vertex_project, vertex_region, monthly_token_limit, allow_raw_rows, updated_at, updated_by (migration `0010`; secrets are Fernet tokens) |
+| `ai_usage` | (month `YYYY-MM`, feature `insights`/`assistant`/`test`) PK, input_tokens, output_tokens, requests, updated_at |
+| `ai_insights` | scope PK (`overview`, `model:<name>`, `drift_report:<id>`), fingerprint, notes JSON, model, created_at (cache of AI notes) |
+| `ai_conversations` | id PK, user_id FK users (cascade), title, created_at, updated_at |
+| `ai_messages` | id PK, conversation_id FK (cascade), role, content, sources JSON, tools JSON, input_tokens, output_tokens, error, created_at |
+| `accuracy_checks` | id PK, model_name, model_version nullable (the champion counted), job_id nullable, window_start, window_end, n_labeled, n_correct, accuracy nullable, baseline nullable, threshold nullable, status (`ok`/`low`/`insufficient_labels`/`no_threshold`/`no_champion`), created_at; index (model_name, created_at) (migration `0011`) |
+| `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, checks JSON nullable (newest data check, migration `0012`), created_by, created_at |
 | `predictions` | id (uuid str) PK, model_name idx, model_version, features JSON, prediction (class name), class_index, probabilities JSON, latency_ms, request_id, source (`api`/`ui`/`simulator`), created_at idx, label nullable, label_at nullable |
-| `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at |
+| `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`accuracy`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at, data_checks JSON nullable (migration `0012`) |
 | `drift_reports` | id PK, model_name idx, model_version, job_id, window_start, window_end, n_reference, n_current, dataset_drift, drift_share, n_drifted, n_features, result JSON (full DriftResult), created_at |
 | `events` | id PK, type, severity (`info`/`success`/`warning`/`error`), model_name nullable, title, message, payload JSON, actor, created_at idx |
-| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, updated_at, updated_by |
+| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor nullable, accuracy_drop nullable, accuracy_window_hours, accuracy_min_labels, accuracy_action (`alert`/`retrain`/`both`), data_check_policy (`warn`/`block`, migration `0012`), require_shadow, shadow_min_samples, shadow_min_agreement, shadow_min_labeled, shadow_min_accuracy_delta (the last five: migration `0013`), updated_at, updated_by |
+| `shadow_tests` | id PK, model_name, version, champion_version, status (`running`/`stopped`/`completed`), sample_rate, max_requests nullable, ends_at nullable, origin (`manual`/`gate`), auto_promote, requests_sampled, rows_scored, dropped, errors, last_error, started_by, started_at, finished_at, finished_by, finish_reason, result JSON; index (model_name, status) (migration `0013`) |
+| `shadow_predictions` | id PK, test_id FK → shadow_tests (cascade), prediction_id FK → predictions (cascade), champion_version, version, prediction, class_index, probabilities JSON, agrees, latency_ms, created_at (migration `0013`) |
 
-Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`.
+Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune`, `demo_story`.
 The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works on SQLite and Postgres).
 
 ---
@@ -394,6 +409,9 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 * JSON uses **snake_case**. Timestamps are ISO-8601 UTC strings.
 * Auth: `Authorization: Bearer <jwt>` (console) **or** `X-API-Key: dw_<...>` (machines).
 * Roles: `viewer` = read; `editor` = read + train/promote/predict/feedback/upload/policy; `admin` = all + users.
+* API key access: `read` = GET routes; `predict` = + predict and feedback; `full` = the owner's role. A write
+  route needs `full` unless it is marked `@predict_access` (`api/deps.py`). Codes: `insufficient_scope`
+  (403), `api_key_expired` (401).
 * Errors: `{"error": {"code": "not_found", "message": "...", "details": {...}}}` with proper status.
 * Paginated lists return `{"items": [...], "total": n}` with `limit` (default 50, max 500) and `offset`.
 * OpenAPI at `/api/v1/openapi.json`, Swagger UI at `/api/docs`, ReDoc at `/api/redoc`.
@@ -408,8 +426,11 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | PATCH | `/users/{id}` | admin | `{name?, role?, is_active?, password?}` → `User` |
 | DELETE | `/users/{id}` | admin | → 204 (cannot delete self) |
 | GET | `/api-keys` | editor | → `ApiKey[]` (own keys; admin sees all) |
-| POST | `/api-keys` | editor | `{name}` → `ApiKey & {key}` (plaintext shown once) |
+| POST | `/api-keys` | editor | `{name, access?: read\|predict\|full, expires_in_days?}` → `ApiKey & {key}` (plaintext shown once) |
 | DELETE | `/api-keys/{id}` | editor | → 204 (revoke) |
+| GET | `/system/features` | viewer | → `Feature[]`: optional parts and their state |
+| PATCH | `/system/features/{key}` | admin (session) | `{enabled}` → `Feature`; `404` unknown, `409 feature_locked` |
+| GET | `/system/notebooks` | viewer | → `{url}`: `DRIFTWISE_NOTEBOOK_URL` or null; feature `notebooks` (off by default) |
 | GET | `/alert-channels` | admin | → `AlertChannel[]` (never the URL or the secret) |
 | POST | `/alert-channels` | admin | `{name, url, kind?, secret?, min_severity?, event_types?, enabled?}` → `AlertChannel` |
 | PATCH | `/alert-channels/{id}` | admin | any of the fields above → `AlertChannel` |
@@ -439,6 +460,22 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 }
 ```
 
+`GET /live?model=` (viewer; feature `live` or `system_map`) → what happens now, polled every 2 s (ADR 0007):
+```json
+{
+  "ts": "...",
+  "traffic": {"per_second": 2.1, "count": 640, "p50_latency_ms": 4.0, "p95_latency_ms": 7.4,
+              "window_seconds": 300, "bucket_seconds": 5,
+              "series": [{"ts": "...", "per_second": 2.2, "p50_latency_ms": 4.0, "p95_latency_ms": 7.1}]},
+  "labels": {"count": 271, "correct": 254, "share": 0.937, "window_hours": 24, "limit": 1000},
+  "predictions": [{"id": "...", "model_name": "...", "model_version": 4, "prediction": "setosa", "confidence": 0.93,
+                   "latency_ms": 4.0, "source": "api", "created_at": "...", "label": null, "correct": null}],
+  "events": [Event],
+  "jobs": [{"id": 7, "type": "train", "model_name": "...", "status": "running", "trigger": "manual",
+            "progress": 0.3, "created_at": "...", "started_at": "..."}]
+}
+```
+
 ### 7.4 Models & versions
 | Method | Path | Role | Response |
 |---|---|---|---|
@@ -448,6 +485,9 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | PATCH | `/models/{name}` | editor | `{display_name?, description?}` → `ModelDetail` |
 | GET | `/models/{name}/versions` | viewer | `ModelVersion[]` newest first |
 | GET | `/models/{name}/versions/{v}` | viewer | `ModelVersionDetail` |
+| GET | `/models/{name}/versions/{v}/card?format=json\|md` | viewer | `ModelCard` or a Markdown file (feature `model_cards`) |
+| PUT | `/models/{name}/card` | editor | `{purpose?, intended_use?, limitations?}` → `ModelCardText` (feature `model_cards`) |
+| GET | `/models/{name}/lineage?version=` | viewer | `LineageGraph = {model_name, version, nodes: [{id, kind, label, timestamp, link, status, details}], edges: [{source, target, kind}], truncated, generated_at}` (feature `lineage`) |
 | POST | `/models/{name}/versions/{v}/promote` | editor | `{reason?}` → `ModelVersion` |
 | POST | `/models/{name}/rollback` | editor | `{version?, reason?}` (default: version holding alias `previous`) → `ModelVersion` |
 | POST | `/models/{name}/archive` | editor | → `ModelDetail`; `409 model_busy` with unfinished jobs |
@@ -464,6 +504,14 @@ ModelDetail = ModelSummary & {schema: {features:[{name,dtype,description,unit}],
 ModelVersion = {version, run_id, aliases, status, metrics, params, tags, algorithm, created_at,
   promoted_at, promoted_by, reason, n_train, n_production_rows, trigger}
 ModelVersionDetail = ModelVersion & {confusion_matrix, class_names, feature_importance}
+ModelCardText = {purpose, intended_use, limitations, updated_at, updated_by}
+ModelCard = {model_name, display_name, description, task, version, status, trained_at, generated_at,
+  text: ModelCardText, training: {source, reference_dataset_id, reference_dataset_name,
+  n_reference_rows, n_train, n_test, n_production_rows, target, features, class_names, trigger,
+  started_by, job_id}, algorithm, hyperparams, metrics, champion: {version, metrics, same_data}|null,
+  gate: {passed, reason, message}|null, approval: {approved_by, approved_at, automatic, reason}|null,
+  drift: {report_id, status, n_drifted, n_features, checked_at}|null,
+  live: {accuracy, n_labeled, days}|null}
 ```
 
 ### 7.5 Experiments & runs
@@ -481,13 +529,35 @@ ModelVersionDetail = ModelVersion & {confusion_matrix, class_names, feature_impo
 | GET | `/jobs/{id}` | viewer | `Job` (includes `logs`) |
 | POST | `/jobs/{id}/cancel` | editor | `Job` (only queued jobs can be cancelled; running jobs get `cancel_requested`) |
 
-`Job = {id, type, model_name, status, trigger, params, result, error, logs, progress, created_by, created_at, started_at, finished_at, duration_s}`
+`Job = {id, type, model_name, status, trigger, params, result, error, logs, progress, created_by, created_at, started_at, finished_at, duration_s, cancel_requested, data_checks: DataCheckReport | null}`
 
 Job params:
 * `train`: `{algorithm?, hyperparams?, include_feedback?: bool=true, auto_promote?: bool (default from policy)}` → result `{version, metrics, decision: PromotionDecision, promoted}`
 * `drift_check`: `{window_hours?, min_samples?}` → result `{report_id, dataset_drift, drift_share, retrain_job_id?}`
 * `retrain_pipeline`: drift check → (if drift or `force`) train on reference + feedback → decide → promote. result merges both.
 * `simulate_traffic`: `{n: 200, drift: 0.0..1.0, drift_features?: [], label_fraction: 0.5}` → result `{n, labeled}`
+* `batch_predict` (only through `POST /batch-predictions`): `{file, filename, n_rows, version}` → result `{model_version, n_rows, n_failed, expires_at}`
+* `accuracy_check` (feature `accuracy_alerts`, else `403 feature_disabled`): `{window_hours?, min_labels?}` → result `{check_id, status, model_version, accuracy, threshold, baseline, n_labeled, transition, retrain_job_id}`. A `retrain_pipeline` it queues has `params: {accuracy_check_id}`, trigger `accuracy`, and trains without a drift check.
+* `tune` (feature `tuning`): `{algorithms?: all, search?: "grid"|"random", max_trials?: 4 (1–20, per algorithm), time_budget_s?: 300 (10–3600), include_feedback?, auto_promote?, seed?: 42}` → the `train` result of the winner + `tuning: {metric, search, seed, algorithms, max_trials, time_budget_s, parent_run_id, running, n_trials, n_succeeded, n_failed, n_skipped, best_index, best_run_id, notes, n_fit_rows, n_validation_rows, search_s, budget_exhausted, trials: [{index, algorithm, hyperparams, status, metrics, fit_s, error, eligible, rank, run_id}]}`
+* `demo_story` (only through `POST /models/{name}/demo-story`): `{n, drift, drift_features, retrain, simulated: true, seed?}` → result `{simulated, n, labeled, report_id, dataset_drift, drift_share, retrain_job_id, retrain_reason}`
+
+`train`, `retrain_pipeline` (when it trains) and `tune` run the data checks first (feature
+`data_checks`): `DataCheckReport = {status: passed|warning|failed, policy, summary, n_issues, source:
+training|dataset, checked_at, job_id, model_name, dataset_id, reference_dataset_id, n_rows,
+n_reference_rows, n_production_rows, thresholds, checks: [{key: missing_values|types|ranges|new_categories,
+label, passed, n_issues, issues: [{message, feature, value, limit}], details}]}`. `failed` (policy
+`block`) fails the job before training; problems emit `data_checks.failed`.
+
+Demo story (feature `simulate_drift`): `POST /models/{name}/demo-story` (editor) `{n?: 600, drift?: 0.7,
+drift_features?: [], retrain?: true, seed?}` → 202 `DemoStory`; `GET /models/{name}/demo-story` (viewer) →
+the latest `DemoStory` or `null`; `DemoStory = {job_id, model_name, simulated: true, status: running|finished|failed|cancelled,
+params, steps: [{key: traffic|check|retrain|gate, label, state: waiting|running|done|skipped|failed,
+detail, job_id}], report_id, retrain_job_id, new_version, promoted, cooldown_s}`. The story sends
+simulated traffic (source `simulator`), checks exactly that window (`run_drift_check(window_start=…,
+simulated=True)`: report `result.simulated`, events "(simulated)") and leaves the retrain to the policy;
+with `retrain` it queues one itself when the policy declined. `409 demo_story_running`,
+`429 demo_story_cooldown` (`Retry-After`, `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`), `409 no_champion`,
+`GET` → `null` while none ran. Event `demo.started`.
 
 ### 7.7 Serving, predictions & feedback
 | POST | `/models/{name}/predict` | editor or API key | `{instances: [{feature: value}], return_probabilities?: true}` → `{model_name, model_version, predictions:[{id, prediction, class_index, probabilities}], latency_ms}` |
@@ -500,6 +570,24 @@ Job params:
 
 `Prediction = {id, model_name, model_version, features, prediction, class_index, probabilities, latency_ms, source, created_at, label, label_at, correct}`
 
+Shadow tests (feature `shadow`): `GET /models/{name}/shadow-tests?version=&status=` (viewer) →
+`Page[ShadowTest]`; `POST /models/{name}/shadow-tests` (editor) `{version, sample_rate?: 0.25,
+max_requests?, ends_at?}` → 201 `ShadowTest`, `409 shadow_running`/`shadow_is_champion`/`no_champion`;
+`GET …/{id}` (viewer); `POST …/{id}/stop` (editor, `409 shadow_not_running`); `GET …/{id}/rows?disagreements=`
+(viewer) → `Page[ShadowRow]`. `ShadowTest` carries settings, counters, `stats` (agreement, labelled
+accuracy of both, latency), `verdict {passed, reason, message, checks}` against the policy, and
+`result` frozen at the end. The candidate is scored after the response, by background threads.
+
+Batch predictions (feature `batch_scoring`, both editor): `POST /batch-predictions` (multipart: file,
+model_name, version?) → 201 `Job`; `GET /batch-predictions/{job_id}/download` → the CSV,
+`409 result_not_ready`, `404 result_expired`. The rows are not written to the prediction log.
+
+`POST /models/{name}/explain` (editor, feature `explanations`): `{instance, version?}` →
+`{model_name, model_version, prediction, base_value, value, contributions: [{feature, value,
+contribution}], n_samples}`. Sampled Shapley values (`core/explain.py`) for the probability of the
+predicted class against up to 200 reference rows: fixed seed, at most 20,000 scored rows, no new chunk
+after 10 seconds. Writes nothing.
+
 Unknown model → 404; model with no champion → 409 `no_champion`; schema violation → 422 with offending fields.
 
 ### 7.8 Monitoring
@@ -509,15 +597,19 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 | POST | `/models/{name}/drift/check` | editor | `{window_hours?, min_samples?}` → `Job` |
 | GET | `/models/{name}/drift/timeline?days=30` | viewer | `[{report_id, created_at, drift_share, dataset_drift, features: {name: psi}}]` |
 | GET | `/monitoring/summary` | viewer | `[{model_name, display_name, drift_status, drift_share, last_check_at, n_drifted, n_features}]` |
+| GET | `/models/{name}/accuracy?days=14` | viewer | `AccuracyStatus` (feature `accuracy_alerts`) |
 
 `DriftReportSummary = {id, model_name, model_version, created_at, window_start, window_end, n_reference, n_current, dataset_drift, drift_share, n_drifted, n_features}`
 `DriftReport = DriftReportSummary & {features: FeatureDrift[], prediction_drift: FeatureDrift|null, thresholds}`
+`AccuracyCheck = {id, model_name, model_version, job_id, created_at, window_start, window_end, n_labeled, n_correct, accuracy, baseline, threshold, status}`
+`AccuracyStatus = {model_name, state: ok|low|unknown, state_since, state_version, enabled, action, floor, drop, window_hours, min_labels, champion_version, baseline, threshold, latest: AccuracyCheck|null, checks: AccuracyCheck[]}`
 
 ### 7.9 Datasets
 | GET | `/datasets?model=` | viewer | `Dataset[]` |
 |---|---|---|---|
 | POST | `/datasets` (multipart: file, name, model_name?, kind?) | editor | `Dataset` (validated against model schema when model given) |
-| GET | `/datasets/{id}` | viewer | `Dataset & {profile, preview: object[]}` (first 50 rows) |
+| GET | `/datasets/{id}` | viewer | `Dataset & {profile, preview: object[], checks: DataCheckReport \| null}` (first 50 rows) |
+| POST | `/datasets/{id}/checks` | editor | `DataCheckReport` against the model's reference; `409 no_model` / `no_reference` (feature `data_checks`) |
 | POST | `/models/{name}/reference` | editor | `{dataset_id}` → `ModelDetail` |
 
 `Dataset = {id, name, model_name, kind, n_rows, n_cols, columns, created_by, created_at}`
@@ -528,16 +620,33 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 | PUT | `/models/{name}/policy` | editor | `Policy` fields → `Policy` |
 | GET | `/events?model=&severity=&type=&limit=&offset=` | viewer | `{items: Event[], total}` |
 
-`Policy = {model_name, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, updated_at, updated_by}`
+`Policy = {model_name, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor, accuracy_drop, accuracy_window_hours, accuracy_min_labels, accuracy_action, data_check_policy, require_shadow, shadow_min_samples, shadow_min_agreement, shadow_min_labeled, shadow_min_accuracy_delta, updated_at, updated_by}` (gate reason `shadow_not_passed` when `require_shadow` holds a winning candidate back)
+(`PUT`: `null` keeps a field, except `accuracy_floor` and `accuracy_drop`, which it clears; at least one of them must stay set; changing an `accuracy_*` field needs the feature `accuracy_alerts`.)
 `Event = {id, type, severity, model_name, title, message, payload, actor, created_at}`
 
 Event types: `model.created`, `model.trained`, `model.promoted`, `model.rejected`, `model.rolled_back`,
-`model.archived`, `model.restored`,
-`drift.detected`, `drift.cleared`, `retrain.triggered`, `job.failed`, `dataset.uploaded`,
-`dataset.deleted`, `reference.changed`, `policy.updated`, `api_key.created`, `api_key.revoked`,
-`user.created`, `user.password_changed` (the last four lifecycle types added in wave 4, see §11).
+`model.archived`, `model.restored`, `model.card_updated`,
+`drift.detected`, `drift.cleared`, `accuracy.dropped`, `accuracy.recovered`, `retrain.triggered`,
+`job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
+`api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed` (the last four
+lifecycle types added in wave 4, see §11), `ai.settings_changed` (payload: provider, model and the
+names of the changed fields, never values), `ai.disconnected`, `data_checks.failed`,
+`demo.started`, `shadow.started`, `shadow.stopped`, `shadow.completed`.
 `reference.changed` (severity `info`, payload `{dataset_id, previous_dataset_id}`) is emitted when
 a model's reference dataset changes; it used to be logged as `dataset.uploaded`.
+
+### 7.11 AI connection, insights and assistant (X-07, off by default)
+| GET | `/ai/status` | viewer | `{configured, provider, provider_label, model, limit_reached, allow_raw_rows}` |
+|---|---|---|---|
+| GET/PUT/DELETE | `/ai/settings` | admin, session | `AISettings` (never a key: `has_key`, `key_hint`) / partial update / disconnect |
+| POST | `/ai/settings/test` | admin, session | optional unsaved `AISettingsUpdate` → `{ok, code, message, latency_ms, tokens}` |
+| GET | `/ai/usage` | admin, session | tokens this month per part, limit, six months |
+| GET | `/insights/overview`, `/insights/models/{name}`, `/insights/drift-reports/{id}` | viewer, `ai_insights` | `{scope, source, label, notes[{text, tone}], generated_at, cached, model, fallback_reason}` |
+| GET/POST | `/assistant/conversations` | viewer, session, `ai_assistant` | own chats / create |
+| GET/PATCH/DELETE | `/assistant/conversations/{id}` | viewer, session, `ai_assistant` | with messages / rename / delete (others' chats are 404) |
+| POST | `/assistant/conversations/{id}/messages` | viewer, session, `ai_assistant` | `{content, page?}` → `text/event-stream`: `start`, `tool`, `delta`, `error`, `done` |
+
+The monthly limit answers `429 ai_limit_reached`; no connection `409 ai_not_configured`.
 
 ---
 
@@ -556,6 +665,13 @@ a model's reference dataset changes; it used to be logged as `dataset.uploaded`.
    the last `window_hours` (needs `min_samples`), stores a `drift_reports` row, emits
    `drift.detected` / `drift.cleared`, and when `auto_retrain` is on and drift is found, enqueues a
    `retrain_pipeline` job (trigger `drift`) unless one is already queued/running for that model.
+   With the feature `accuracy_alerts` and `accuracy_enabled`, the scheduler also enqueues an
+   `accuracy_check` at the same interval: the labelled predictions of the current champion in the last
+   `accuracy_window_hours` (needs `accuracy_min_labels`) against the stricter of `accuracy_floor` and
+   the champion's hold-out accuracy minus `accuracy_drop` (`core/quality.py`). It stores an
+   `accuracy_checks` row, emits `accuracy.dropped` / `accuracy.recovered` on a change of state, and
+   with `accuracy_action` `retrain` or `both` enqueues a `retrain_pipeline` (trigger `accuracy`) unless
+   a training or retrain is active or a drift/accuracy retrain succeeded within the window.
 4. **Learn**: the retrain uses labeled production data, so the new candidate learns the drifted
    distribution; the promotion gate protects production if it does not improve.
 5. **Rollback**: one call/click points `champion` back to the `previous` version.
@@ -573,9 +689,10 @@ Reference data is never silently overwritten (fixes legacy bug). A new reference
 * `src/lib/api/` — typed client mirroring §7 (types in `src/lib/api/types.ts`).
 * **Mock mode**: `VITE_API_MOCK=true` starts MSW with realistic deterministic fixtures for every
   endpoint (used for tests, Playwright, screenshots and a static demo deployment).
-* Routes: `/login`, `/` overview, `/models`, `/models/:name` (tabs: overview, versions, monitoring,
-  predictions, policy), `/models/:name/versions/:version`, `/models/:name/compare`, `/experiments`,
-  `/runs/:runId`, `/jobs`, `/jobs/:id`, `/monitoring`, `/monitoring/reports/:id`, `/playground`,
+* Routes: `/login`, `/` overview, `/map` system map, `/live`, `/models`, `/models/:name` (tabs: overview, versions, monitoring,
+  predictions, policy), `/models/:name/versions/:version`,
+  `/models/:name/versions/:version/card`, `/models/:name/compare`, `/models/:name/batch`, `/experiments`,
+  `/runs/:runId`, `/jobs`, `/jobs/:id`, `/monitoring`, `/monitoring/reports/:id`, `/playground`, `/connect`,
   `/datasets`, `/datasets/:id`, `/activity`, `/settings/*` (profile, appearance, api-keys, users,
   system), `*` 404.
 * Dev server on 5173 proxies `/api`, `/healthz`, `/metrics` to `http://localhost:8000`.

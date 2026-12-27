@@ -3,6 +3,8 @@ import { createBrowserRouter, createMemoryRouter, Navigate, type RouteObject } f
 import { AppShell } from "@/components/layout/app-shell";
 import type { RouteHandle } from "@/components/layout/topbar";
 import { FullPageLoader, RequireAuth } from "@/components/common/require-auth";
+import { FeatureGate } from "@/components/common/feature-gate";
+import type { FeatureKey } from "@/lib/api/types";
 import { RouteErrorBoundary } from "@/pages/error-boundary";
 
 type PageModule = { default: ComponentType };
@@ -10,6 +12,11 @@ const page = (load: () => Promise<PageModule>) => async () => ({
   Component: (await load()).default,
 });
 const h = (crumb: RouteHandle["crumb"]): RouteHandle => ({ crumb });
+/** Routes of an optional part: a page that says so replaces them while it is switched off. */
+const gated = (feature: FeatureKey, ...children: RouteObject[]): RouteObject => ({
+  element: <FeatureGate feature={feature} />,
+  children,
+});
 
 export { MODEL_TABS } from "@/lib/constants";
 
@@ -40,6 +47,16 @@ export const routes: RouteObject[] = [
             lazy: page(() => import("@/pages/overview")),
             handle: h(() => ({ label: "Overview" })),
           },
+          gated("system_map", {
+            path: "map",
+            lazy: page(() => import("@/pages/live/system-map")),
+            handle: h(() => ({ label: "System map" })),
+          }),
+          gated("live", {
+            path: "live",
+            lazy: page(() => import("@/pages/live/live")),
+            handle: h(() => ({ label: "Live" })),
+          }),
           {
             path: "models",
             handle: h(() => ({ label: "Models", to: "/models" })),
@@ -63,24 +80,38 @@ export const routes: RouteObject[] = [
                       { label: `v${p.version}` },
                     ]),
                   },
+                  gated("model_cards", {
+                    path: "versions/:version/card",
+                    lazy: page(() => import("@/pages/models/model-card")),
+                    handle: h((p) => [
+                      { label: "Versions", to: `/models/${p.name}/versions` },
+                      { label: `v${p.version}`, to: `/models/${p.name}/versions/${p.version}` },
+                      { label: "Model card" },
+                    ]),
+                  }),
+                  gated("batch_scoring", {
+                    path: "batch",
+                    lazy: page(() => import("@/pages/models/batch")),
+                    handle: h(() => ({ label: "Batch predictions" })),
+                  }),
                   { path: ":tab", lazy: page(() => import("@/pages/models/model-detail")) },
                 ],
               },
             ],
           },
-          {
+          gated("experiments", {
             path: "experiments",
             lazy: page(() => import("@/pages/experiments/experiments")),
             handle: h(() => ({ label: "Experiments" })),
-          },
-          {
+          }),
+          gated("experiments", {
             path: "runs/:runId",
             lazy: page(() => import("@/pages/experiments/run-detail")),
             handle: h((p) => [
               { label: "Experiments", to: "/experiments" },
               { label: `Run ${p.runId?.slice(0, 8)}` },
             ]),
-          },
+          }),
           {
             path: "jobs",
             handle: h(() => ({ label: "Jobs", to: "/jobs" })),
@@ -105,11 +136,16 @@ export const routes: RouteObject[] = [
               },
             ],
           },
-          {
+          gated("playground", {
             path: "playground",
             lazy: page(() => import("@/pages/playground/playground")),
             handle: h(() => ({ label: "Playground" })),
-          },
+          }),
+          gated("connect", {
+            path: "connect",
+            lazy: page(() => import("@/pages/connect")),
+            handle: h(() => ({ label: "Connect" })),
+          }),
           {
             path: "datasets",
             handle: h(() => ({ label: "Datasets", to: "/datasets" })),
@@ -157,6 +193,16 @@ export const routes: RouteObject[] = [
                 path: "alerts",
                 lazy: page(() => import("@/pages/settings/alerts")),
                 handle: h(() => ({ label: "Alerts" })),
+              },
+              {
+                path: "features",
+                lazy: page(() => import("@/pages/settings/features")),
+                handle: h(() => ({ label: "Features" })),
+              },
+              {
+                path: "ai",
+                lazy: page(() => import("@/pages/settings/ai")),
+                handle: h(() => ({ label: "AI" })),
               },
               {
                 path: "system",

@@ -38,6 +38,40 @@ class PredictResponse(Schema):
     latency_ms: float = Field(description="Inference time for the whole batch.")
 
 
+class ExplainRequest(Schema):
+    instance: dict[str, Any] = Field(
+        description="One feature row keyed by feature name.",
+        examples=[
+            {"sepal_length": 5.1, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2}
+        ],
+    )
+    version: int | None = Field(
+        default=None, ge=1, description="Version to explain; default: the champion."
+    )
+
+
+class Contribution(Schema):
+    feature: str = Field(examples=["petal_length"])
+    value: float = Field(description="The input's value in this row.", examples=[1.4])
+    contribution: float = Field(
+        description="How far this input moved the output, up or down.", examples=[0.31]
+    )
+
+
+class Explanation(Schema):
+    """`base_value` plus all contributions equals `value`."""
+
+    model_name: str
+    model_version: int
+    prediction: str = Field(description="The predicted class.", examples=["setosa"])
+    base_value: float = Field(
+        description="Average probability of this class for typical (reference) rows."
+    )
+    value: float = Field(description="Probability of this class for this row.")
+    contributions: list[Contribution] = Field(description="Largest effect first.")
+    n_samples: int = Field(description="Random samples behind the estimate.")
+
+
 class Prediction(Schema):
     id: str
     model_name: str

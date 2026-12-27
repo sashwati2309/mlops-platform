@@ -10,6 +10,7 @@ from pydantic import EmailStr, Field
 from driftwise.api.schemas.common import Schema
 
 Role = Literal["viewer", "editor", "admin"]
+Access = Literal["read", "predict", "full"]
 
 
 class LoginRequest(Schema):
@@ -70,11 +71,20 @@ class ApiKey(Schema):
     created_at: datetime
     last_used_at: datetime | None = None
     revoked_at: datetime | None = None
+    access: Access = Field(
+        description="`read`: look only. `predict`: also predict and send feedback. `full`: "
+        "everything the owner's role allows. Never more than the owner's role."
+    )
+    expires_at: datetime | None = Field(default=None, description="Null: the key never expires.")
     user_email: str
 
 
 class ApiKeyCreate(Schema):
     name: str = Field(min_length=1, max_length=200, examples=["ci-pipeline"])
+    access: Access = "full"
+    expires_in_days: int | None = Field(
+        default=None, ge=1, le=3650, description="Omit for a key that never expires."
+    )
 
 
 class ApiKeyCreated(ApiKey):

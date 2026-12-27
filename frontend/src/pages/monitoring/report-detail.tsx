@@ -1,6 +1,7 @@
-import { ArrowRight, Info } from "lucide-react";
+import { ArrowRight, FlaskConical, Info } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { InsightNotes } from "@/components/ai/insight-notes";
 import { HistogramOverlay } from "@/components/charts/histogram-overlay";
 import { Legend } from "@/components/charts/chart-kit";
 import { ErrorState } from "@/components/common/states";
@@ -196,6 +197,19 @@ export default function ReportDetailPage() {
         }
       />
 
+      {r.simulated && (
+        <Card className="mb-4 flex items-start gap-2 border-warning/30 bg-warning-soft/30 p-4">
+          <FlaskConical className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+          <p className="text-[13px]">
+            <span className="font-medium">Simulated traffic.</span>{" "}
+            <span className="text-muted-foreground">
+              This check covered made-up requests from a demo story (Simulate drift), not real
+              users.
+            </span>
+          </p>
+        </Card>
+      )}
+
       <Card className="mb-4">
         <div className="grid gap-px overflow-hidden rounded-xl bg-border sm:grid-cols-2 lg:grid-cols-5">
           <div className="bg-card p-4">
@@ -239,6 +253,8 @@ export default function ReportDetailPage() {
           </div>
         </div>
       </Card>
+
+      <InsightNotes target={{ kind: "drift_report", id: r.id }} className="mb-4" />
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Segmented

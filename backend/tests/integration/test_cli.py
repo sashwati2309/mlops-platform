@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import create_engine, inspect
 from typer.testing import CliRunner
 
 from driftwise.cli import app
+from driftwise.config import get_settings
 
 runner = CliRunner()
 COMMANDS = [
@@ -151,6 +153,26 @@ def test_operational_commands(cli_env: Path, model_name: str) -> None:
     failing = invoke("train", model_name, "--algorithm", "svm")
     assert failing.exit_code == 1
     assert invoke("train", "no-such-model").exit_code == 1
+
+
+def test_migrate_to_an_older_version_and_back(cli_env: Path) -> None:
+    def tables() -> set[str]:
+        engine = create_engine(get_settings().database_url)
+        try:
+            return set(inspect(engine).get_table_names())
+        finally:
+            engine.dispose()
+
+    assert invoke("migrate").exit_code == 0
+    assert "feature_switches" in tables()
+    # Going backwards needs a yes, and an unknown version changes nothing.
+    assert invoke("migrate", "--to", "0006").exit_code == 1
+    assert invoke("migrate", "--to", "9999").exit_code == 2
+    assert "feature_switches" in tables()
+    assert invoke("migrate", "--to", "0006", "--yes").exit_code == 0
+    assert "feature_switches" not in tables()
+    assert invoke("migrate", "--to", "0007").exit_code == 0
+    assert "feature_switches" in tables()
 
 
 def test_api_and_dev_launch_uvicorn(cli_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:

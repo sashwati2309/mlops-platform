@@ -201,14 +201,70 @@ def dev(
 
 # ----------------------------------------------------------------------------- operations
 @app.command()
-def migrate() -> None:
-    """Apply database migrations (also done automatically on start-up when AUTO_MIGRATE=true)."""
+def migrate(
+    to: Annotated[
+        str | None,
+        typer.Option(help="Go to this database version instead, also backwards, e.g. 0006."),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask before going backwards.")] = False,
+) -> None:
+    """Apply database migrations (also done automatically on start-up when AUTO_MIGRATE=true).
+
+    Before you return to an older Driftwise version, stop the API and the worker and use --to with
+    this newer version: older code cannot open a newer database.
+    """
     from driftwise.config import get_settings
+    from driftwise.db import migrate as migrations
     from driftwise.services.context import AppContext
 
     ctx = AppContext(get_settings())
+    if to is not None:
+        try:
+            backwards = migrations.is_backwards(ctx.db.engine, to)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--to") from exc
+        if backwards:
+            if not yes:
+                typer.confirm(
+                    f"Going back to {to} deletes data that only newer versions know. Continue?",
+                    abort=True,
+                )
+            migrations.downgrade(ctx.db.engine, to)
+        else:
+            migrations.upgrade(ctx.db.engine, to)
+        typer.echo(f"Database is at version {to}")
+        return
     ctx.migrate()
     typer.echo("Database is up to date")
+
+
+@app.command("rotate-secrets")
+def rotate_secrets() -> None:
+    """Re-encrypt stored secrets (AI provider keys) with the current encryption key.
+
+    Set the new key in DRIFTWISE_ENCRYPTION_KEY and the old one in DRIFTWISE_ENCRYPTION_OLD_KEYS
+    first; afterwards the old key can be removed.
+    """
+    from driftwise.services.ai import connection, crypto
+
+    ctx = _context()
+    with ctx.db.session() as session:
+        row = connection.get_row(session)
+        count = 0
+        for name in ("api_key_encrypted", "service_account_encrypted"):
+            token = getattr(row, name, None) if row is not None else None
+            if not token:
+                continue
+            try:
+                setattr(row, name, crypto.rotate(ctx.settings, token))
+            except crypto.SecretUnreadableError:
+                _fail(
+                    "a stored secret cannot be decrypted with DRIFTWISE_ENCRYPTION_KEY or "
+                    "DRIFTWISE_ENCRYPTION_OLD_KEYS; add the old key and run this again"
+                )
+            count += 1
+        session.commit()
+    typer.echo(f"Re-encrypted {count} secret(s) with the current key")
 
 
 @app.command()

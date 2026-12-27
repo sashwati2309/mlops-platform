@@ -61,7 +61,7 @@ export function TableHead({ className, ...props }: React.ThHTMLAttributes<HTMLTa
   return (
     <th
       className={cn(
-        "h-9 px-4 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground first:pl-5 last:pr-5",
+        "h-9 px-4 text-left align-middle text-xs font-medium whitespace-nowrap text-muted-foreground first:pl-5 last:pr-5 max-sm:px-2.5 max-sm:first:pl-4 max-sm:last:pr-4",
         className,
       )}
       {...props}
@@ -72,7 +72,10 @@ export function TableHead({ className, ...props }: React.ThHTMLAttributes<HTMLTa
 export function TableCell({ className, ...props }: React.TdHTMLAttributes<HTMLTableCellElement>) {
   return (
     <td
-      className={cn("h-[var(--row-height)] px-4 align-middle first:pl-5 last:pr-5", className)}
+      className={cn(
+        "h-[var(--row-height)] px-4 align-middle first:pl-5 last:pr-5 max-sm:px-2.5 max-sm:first:pl-4 max-sm:last:pr-4",
+        className,
+      )}
       {...props}
     />
   );

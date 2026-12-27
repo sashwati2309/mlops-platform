@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
-from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer
+from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer, require_feature
 from driftwise.api.schemas.common import error_responses
 from driftwise.api.schemas.datasets import SetReferenceRequest
+from driftwise.api.schemas.lineage import LineageGraph
 from driftwise.api.schemas.models import (
     CompareResponse,
+    ModelCard,
+    ModelCardText,
+    ModelCardTextUpdate,
     ModelCreate,
     ModelDetail,
     ModelSummary,
@@ -24,8 +28,8 @@ from driftwise.api.schemas.models import (
 )
 from driftwise.errors import ValidationFailedError
 from driftwise.services import datasets as dataset_service
+from driftwise.services import features, lineage, model_cards, policies
 from driftwise.services import models as model_service
-from driftwise.services import policies
 
 router = APIRouter(prefix="/models", tags=["models"])
 
@@ -159,6 +163,86 @@ def get_version(
     return ModelVersionDetail.model_validate(model_service.version_detail(ctx, model, version))
 
 
+@router.get(
+    "/{name}/lineage",
+    response_model=LineageGraph,
+    summary="Lineage of a model or a version",
+    responses=error_responses(401, 403, 404, 503),
+    dependencies=[require_feature("lineage")],
+)
+def get_lineage(
+    name: str,
+    _: Viewer,
+    ctx: CtxDep,
+    session: SessionDep,
+    version: Annotated[
+        int | None, Query(ge=1, description="One version; omit for the newest 20 versions.")
+    ] = None,
+) -> LineageGraph:
+    """Dataset → training job → MLflow run → version → predictions → drift reports.
+
+    A graph of nodes (`id`, `kind`, `label`, `timestamp`, `link`, `status`) and edges. A drift
+    report that started a retrain links to that job. Facts that were not recorded are left out.
+    """
+    model = model_service.get_model(session, name)
+    return LineageGraph.model_validate(lineage.build(ctx, session, model, version))
+
+
+@router.get(
+    "/{name}/versions/{version}/card",
+    response_model=ModelCard,
+    summary="Model card of a version",
+    responses={
+        200: {"content": {"text/markdown": {"schema": {"type": "string"}}}},
+        **error_responses(401, 403, 404, 422),
+    },
+    dependencies=[require_feature("model_cards")],
+)
+def get_card(
+    name: str,
+    version: int,
+    _: Viewer,
+    ctx: CtxDep,
+    session: SessionDep,
+    format: Annotated[
+        Literal["json", "md"], Query(description="`md` returns a Markdown document.")
+    ] = "json",
+) -> ModelCard | Response:
+    """One page: purpose, data, scores, gate decision, approval, drift and live accuracy.
+
+    A fact that was not recorded is `null` (in Markdown: "not recorded").
+    """
+    model = model_service.get_model(session, name)
+    card = model_cards.build(ctx, session, model, version)
+    if format == "json":
+        return ModelCard.model_validate(card)
+    return Response(
+        model_cards.to_markdown(card),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{model.name}-v{version}-card.md"'},
+    )
+
+
+@router.put(
+    "/{name}/card",
+    response_model=ModelCardText,
+    summary="Write the model card texts",
+    responses=error_responses(401, 403, 404, 422),
+    dependencies=[require_feature("model_cards")],
+)
+def update_card(
+    name: str, body: ModelCardTextUpdate, principal: Editor, session: SessionDep
+) -> ModelCardText:
+    """Purpose, intended use and known limits. They belong to the model and show on the card of
+    every version."""
+    model = model_service.get_model(session, name)
+    return ModelCardText.model_validate(
+        model_cards.set_text(
+            session, model, body.model_dump(exclude_none=True), actor=principal.email
+        )
+    )
+
+
 @router.post(
     "/{name}/versions/{version}/promote",
     response_model=ModelVersion,
@@ -258,12 +342,22 @@ def get_policy(name: str, _: Viewer, session: SessionDep) -> Policy:
     summary="Update the automation policy",
     responses=error_responses(401, 403, 404, 422),
 )
-def update_policy(name: str, body: PolicyUpdate, principal: Editor, session: SessionDep) -> Policy:
-    """Change drift-check cadence, thresholds, auto-retrain and the promotion gate."""
+def update_policy(
+    name: str, body: PolicyUpdate, principal: Editor, ctx: CtxDep, session: SessionDep
+) -> Policy:
+    """Change drift-check cadence, thresholds, auto-retrain, the promotion gate and the live
+    accuracy rule."""
     model = model_service.get_model(session, name)
-    policy = policies.update_policy(
-        session, model.name, body.model_dump(exclude_none=True), actor=principal.email
-    )
+    changes = body.model_dump(exclude_unset=True)
+    current = policies.get_policy(session, model.name)
+    if any(
+        key in policies.ACCURACY_FIELDS
+        and (value is not None or key in policies.NULLABLE_FIELDS)
+        and getattr(current, key) != value
+        for key, value in changes.items()
+    ):
+        features.ensure_enabled(session, ctx.settings, "accuracy_alerts")
+    policy = policies.update_policy(session, model.name, changes, actor=principal.email)
     return Policy.model_validate(model_service.policy_dict(policy))
 
 

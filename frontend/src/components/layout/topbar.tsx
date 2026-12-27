@@ -1,9 +1,12 @@
 import { Menu, Search } from "lucide-react";
+import { useEffect } from "react";
 import { Link, useMatches, type UIMatch } from "react-router";
+import { AssistantButton } from "@/components/ai/assistant-panel";
 import { Logo } from "@/components/common/logo";
 import { Breadcrumbs, type Crumb } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { pageTitle } from "@/lib/page-title";
 import { isMac, useCommandPalette } from "./command-palette";
 import { HealthIndicator } from "./health-indicator";
 import { ThemeToggle } from "./theme-toggle";
@@ -25,8 +28,12 @@ export function useBreadcrumbs(): Crumb[] {
 export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
   const crumbs = useBreadcrumbs();
   const { setOpen } = useCommandPalette();
+  const title = pageTitle(crumbs.map((c) => c.label));
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-md supports-[backdrop-filter]:bg-background/70 md:px-6">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-md supports-[backdrop-filter]:bg-background/70 md:px-6 print:hidden">
       <Button
         variant="ghost"
         size="icon-sm"
@@ -68,6 +75,7 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
         <Search />
       </Button>
       <div className="flex items-center gap-1">
+        <AssistantButton />
         <HealthIndicator />
         <ThemeToggle />
         <div className="ml-1">

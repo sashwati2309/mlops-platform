@@ -12,6 +12,8 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, text
 
 logger = logging.getLogger(__name__)
@@ -40,6 +42,18 @@ def upgrade(engine: Engine, revision: str = "head") -> None:
         cfg.attributes["connection"] = connection
         command.upgrade(cfg, revision)
     logger.info("Database schema is at %s", revision)
+
+
+def is_backwards(engine: Engine, revision: str) -> bool:
+    """Whether ``revision`` is older than the database. ``ValueError`` when it does not exist."""
+    script = ScriptDirectory(str(ALEMBIC_DIR))
+    # Migrations form one line, oldest last in walk_revisions().
+    order = [r.revision for r in script.walk_revisions()][::-1]
+    if revision not in order:
+        raise ValueError(f"unknown version {revision!r}; choose from {', '.join(order)}")
+    with engine.connect() as connection:
+        current = MigrationContext.configure(connection).get_current_revision()
+    return current is not None and order.index(revision) < order.index(current)
 
 
 def downgrade(engine: Engine, revision: str) -> None:

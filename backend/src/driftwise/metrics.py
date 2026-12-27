@@ -48,6 +48,12 @@ DATASET_DRIFT = Gauge(
     ["model"],
 )
 JOBS = Gauge("driftwise_jobs", "Jobs in the queue by status.", ["status"])
+SHADOW_REQUESTS = Counter(
+    "driftwise_shadow_requests_total",
+    "Live requests offered to a shadow test, by outcome: queued, dropped (queue full), scored "
+    "or failed.",
+    ["model", "outcome"],
+)
 
 
 def refresh_from_db(session: Session) -> None:

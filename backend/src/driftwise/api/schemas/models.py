@@ -92,12 +92,62 @@ class Policy(Schema):
         examples=[0.05],
     )
     include_feedback: bool = Field(description="Train on labelled production data too.")
+    accuracy_enabled: bool = Field(
+        description="Run scheduled live accuracy checks (part `accuracy_alerts`)."
+    )
+    accuracy_floor: float | None = Field(
+        description="Lowest acceptable live accuracy, 0 to 1; null for no absolute floor.",
+        examples=[0.8],
+    )
+    accuracy_drop: float | None = Field(
+        description="Largest allowed fall below the champion's hold-out accuracy, in accuracy "
+        "points (0.05 = 5 points); null to use only the floor. With both, the higher "
+        "threshold wins.",
+        examples=[0.05],
+    )
+    accuracy_window_hours: int = Field(description="Labelled predictions of this many hours.")
+    accuracy_min_labels: int = Field(description="Fewer labels than this decide nothing.")
+    accuracy_action: Literal["alert", "retrain", "both"] = Field(
+        description="When accuracy falls: `alert` (warning event for alert channels), "
+        "`retrain` (queue a retrain, event as info) or `both`."
+    )
+    data_check_policy: Literal["warn", "block"] = Field(
+        default="warn",
+        description="What problems found by the data checks before training do: `warn` lets "
+        "the training go on, `block` fails the job (feature `data_checks`).",
+    )
+    require_shadow: bool = Field(
+        default=False,
+        description="The gate also wants a passed shadow test against the champion (decision "
+        "`shadow_not_passed` otherwise). A candidate that waits for one stays the challenger.",
+    )
+    shadow_min_samples: int = Field(
+        default=200, description="Rows a shadow test must score with both versions."
+    )
+    shadow_min_agreement: float = Field(
+        default=0.9,
+        description="Lowest share of rows where both versions predict the same class; 0 does "
+        "not check it.",
+    )
+    shadow_min_labeled: int = Field(
+        default=0,
+        description="Labelled rows needed to compare accuracy; 0 does not check accuracy.",
+    )
+    shadow_min_accuracy_delta: float = Field(
+        default=0.0,
+        description="Shadow accuracy minus champion accuracy on labelled rows must be at least "
+        "this (0: at least as accurate; -0.01: at most one point worse).",
+    )
     updated_at: datetime
     updated_by: str | None = None
 
 
 class PolicyUpdate(Schema):
-    """Policy fields to change; omitted fields keep their current value."""
+    """Policy fields to change; omitted or `null` fields keep their current value, except
+    `accuracy_floor` and `accuracy_drop`, which `null` clears.
+
+    Changing an `accuracy_*` field answers `403 feature_disabled` while the part
+    `accuracy_alerts` is off."""
 
     enabled: bool | None = None
     drift_check_interval_minutes: int | None = Field(default=None, ge=1, le=10080)
@@ -115,6 +165,22 @@ class PolicyUpdate(Schema):
     )
     guardrail_tolerance: float | None = Field(default=None, ge=0.0, le=1.0)
     include_feedback: bool | None = None
+    accuracy_enabled: bool | None = None
+    accuracy_floor: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="`null` removes the floor."
+    )
+    accuracy_drop: float | None = Field(
+        default=None, ge=0.0, le=0.5, description="`null` removes the relative rule."
+    )
+    accuracy_window_hours: int | None = Field(default=None, ge=1, le=2160)
+    accuracy_min_labels: int | None = Field(default=None, ge=1, le=1_000_000)
+    accuracy_action: Literal["alert", "retrain", "both"] | None = None
+    data_check_policy: Literal["warn", "block"] | None = None
+    require_shadow: bool | None = None
+    shadow_min_samples: int | None = Field(default=None, ge=10, le=1_000_000)
+    shadow_min_agreement: float | None = Field(default=None, ge=0.0, le=1.0)
+    shadow_min_labeled: int | None = Field(default=None, ge=0, le=1_000_000)
+    shadow_min_accuracy_delta: float | None = Field(default=None, ge=-1.0, le=1.0)
 
 
 class ModelDetail(ModelSummary):
@@ -208,3 +274,93 @@ class Event(Schema):
     payload: dict[str, Any]
     actor: str | None = None
     created_at: datetime
+
+
+class ModelCardTextUpdate(Schema):
+    """What editors write on a card. Fields that are left out keep their text."""
+
+    purpose: str | None = Field(default=None, max_length=5000)
+    intended_use: str | None = Field(default=None, max_length=5000)
+    limitations: str | None = Field(default=None, max_length=5000)
+
+
+class ModelCardText(Schema):
+    purpose: str
+    intended_use: str
+    limitations: str
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+
+class CardTraining(Schema):
+    source: str | None = Field(description="Built-in dataset name or `dataset:<id>`.")
+    reference_dataset_id: int | None
+    reference_dataset_name: str | None = Field(description="Null once the dataset is deleted.")
+    n_reference_rows: int | None
+    n_train: int | None
+    n_test: int | None
+    n_production_rows: int | None
+    target: str | None
+    features: list[str]
+    class_names: list[str]
+    trigger: str | None
+    started_by: str | None
+    job_id: int | None
+
+
+class CardChampion(Schema):
+    """The champion this version was compared with when it was trained."""
+
+    version: int
+    metrics: dict[str, float]
+    same_data: bool = Field(description="Scored on the same held-back rows as this version.")
+
+
+class CardGate(Schema):
+    passed: bool
+    reason: str | None = Field(examples=["beats_champion"])
+    message: str | None
+
+
+class CardApproval(Schema):
+    approved_by: str | None
+    approved_at: datetime
+    automatic: bool = Field(description="Promoted by the gate, not by a person.")
+    reason: str | None
+
+
+class CardDrift(Schema):
+    report_id: int
+    status: DriftStatus
+    n_drifted: int
+    n_features: int
+    checked_at: datetime
+
+
+class CardLive(Schema):
+    accuracy: float
+    n_labeled: int
+    days: int
+
+
+class ModelCard(Schema):
+    """One page about a version. Null means that the fact was not recorded."""
+
+    model_name: str
+    display_name: str
+    description: str
+    task: str
+    version: int
+    status: str = Field(description="candidate | champion | archived | rejected")
+    trained_at: datetime | None
+    generated_at: datetime
+    text: ModelCardText
+    training: CardTraining
+    algorithm: str | None
+    hyperparams: dict[str, str]
+    metrics: dict[str, float]
+    champion: CardChampion | None
+    gate: CardGate | None
+    approval: CardApproval | None = Field(description="Null when it never became champion.")
+    drift: CardDrift | None = Field(description="Latest drift report of this version.")
+    live: CardLive | None = Field(description="Labelled predictions of this version.")

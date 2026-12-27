@@ -195,6 +195,17 @@ def set_progress(session: Session, job_id: int, progress: float) -> bool:
     return bool(job.cancel_requested)
 
 
+def set_partial_result(session: Session, job_id: int, result: dict[str, Any]) -> None:
+    """Show what a running job has found so far; :func:`finish` replaces it."""
+    session.execute(
+        update(Job)
+        .where(Job.id == job_id, Job.status == "running")
+        .values(result=result)
+        .execution_options(synchronize_session=False)
+    )
+    session.commit()
+
+
 def is_cancel_requested(session: Session, job_id: int) -> bool:
     return bool(session.scalar(select(Job.cancel_requested).where(Job.id == job_id)))
 

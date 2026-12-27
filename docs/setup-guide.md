@@ -367,6 +367,7 @@ with their latencies. The health dot in the top bar turns amber or red when a co
 | Prometheus metrics | <http://localhost:8000/metrics> (API port only; `404` on :3000) | none (keep private) |
 | MLflow UI | <http://localhost:5000> | none (keep private) |
 | RustFS console (object store) | <http://localhost:9001/rustfs/console/> | access key `driftwise` / secret `driftwise-dev-password` |
+| JupyterLab (optional, `make notebooks`) | <http://127.0.0.1:8888/lab> | the token `make notebooks` prints, or `DRIFTWISE_NOTEBOOK_PASSWORD` |
 | Console in no-Docker mode | <http://localhost:5173> | same as the web console |
 | API in no-Docker mode | <http://localhost:8000> | same |
 
@@ -375,6 +376,8 @@ With demo data, `editor@driftwise.dev` and `viewer@driftwise.dev` exist too (pas
 `docker-compose.override.example.yml` exposes it on `127.0.0.1:5432`.
 
 All published ports bind to `127.0.0.1`, so nothing is reachable from other machines by default.
+The JupyterLab workspace has its own `DRIFTWISE_NOTEBOOK_BIND_ADDRESS`, so publishing the console
+with `DRIFTWISE_BIND_ADDRESS` never publishes it.
 
 **Changing ports and credentials.** Copy the example environment file and edit it **before the
 first start** (Postgres and the object store read their credentials only when their volumes are
@@ -494,6 +497,9 @@ Still stuck? Open an issue with the output of `make doctor`, `make ps` and the r
 | List commands | `make help` | `.\scripts\dev.ps1 help` |
 | Check prerequisites | `make doctor` | `.\scripts\dev.ps1 doctor` |
 | Start (empty) / with demo | `make up` / `make demo` | `.\scripts\dev.ps1 up` / `demo` |
+| Add the [MCP server](user-guide.md#asking-an-ai-tool) for AI tools | `make mcp` | `.\scripts\dev.ps1 mcp` |
+| Add the optional [JupyterLab workspace](user-guide.md#notebooks) | `make notebooks` | `.\scripts\dev.ps1 notebooks` |
+| Show the loop to an audience ([simulated drift](user-guide.md#simulate-drift)) | `scripts/demo-story.sh` | `.\scripts\demo-story.ps1` |
 | Smoke test | `make smoke` | `.\scripts\smoke.ps1` |
 | Stop / delete all data | `make down` / `make clean` | `.\scripts\dev.ps1 down` / `clean` |
 | Logs of one service | `make logs SERVICE=worker` | `.\scripts\dev.ps1 logs worker` |

@@ -135,4 +135,18 @@ test.describe("settings", () => {
     await expect(page.getByText("Application database")).toBeVisible();
     await expect(page.getByRole("main").getByText("All systems operational")).toBeVisible();
   });
+
+  test("an admin switches a part off and on again", async ({ page }) => {
+    await startSignedIn(page, "admin");
+    await page.goto("/settings/features");
+    const toggle = page.getByRole("switch", { name: "Playground" });
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(page.getByText("Playground switched off")).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByRole("link", { name: "Playground", exact: true })).toHaveCount(0);
+    await toggle.click();
+    await expect(page.getByText("Playground switched on")).toBeVisible();
+    await expect(toggle).toBeChecked();
+  });
 });

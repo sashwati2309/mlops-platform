@@ -57,6 +57,10 @@ def test_seed_demo_is_rich_and_idempotent(client: Any, auth: Any, ctx: Any, run_
         f"{API}/models/iris-classifier/drift/timeline?days=30", headers=viewer
     ).json()
     assert len(timeline) >= 14
+    quality = client.get(f"{API}/models/iris-classifier/accuracy?days=30", headers=viewer).json()
+    assert len(quality["checks"]) >= 13
+    assert {"low", "ok"} <= {c["status"] for c in quality["checks"]}  # the dip, then recovery
+    assert all(c["job_id"] for c in quality["checks"])
     events = client.get(f"{API}/events?limit=500", headers=viewer).json()
     types = {e["type"] for e in events["items"]}
     assert {
@@ -70,7 +74,12 @@ def test_seed_demo_is_rich_and_idempotent(client: Any, auth: Any, ctx: Any, run_
         "dataset.uploaded",
     } <= types
     jobs = client.get(f"{API}/jobs?limit=500", headers=viewer).json()
-    assert {j["type"] for j in jobs["items"]} == {"train", "drift_check", "retrain_pipeline"}
+    assert {j["type"] for j in jobs["items"]} == {
+        "train",
+        "drift_check",
+        "retrain_pipeline",
+        "accuracy_check",
+    }
     datasets = client.get(f"{API}/datasets", headers=viewer).json()
     assert {d["kind"] for d in datasets} == {"reference", "training"}
     overview = client.get(f"{API}/overview", headers=viewer).json()
@@ -81,7 +90,7 @@ def test_seed_demo_is_rich_and_idempotent(client: Any, auth: Any, ctx: Any, run_
         seeded_policies = db.scalars(select(Policy)).all()
         assert {pol.model_name for pol in seeded_policies} == set(stats)
         # Scheduling resumes after seeding, with the back-dated "last updated" time kept.
-        assert all(pol.enabled for pol in seeded_policies)
+        assert all(pol.enabled and pol.accuracy_enabled for pol in seeded_policies)
         assert all(pol.updated_at < utcnow() - timedelta(days=10) for pol in seeded_policies)
 
     _assert_timeline_is_consistent(client, viewer)
@@ -96,7 +105,10 @@ def test_seed_demo_is_rich_and_idempotent(client: Any, auth: Any, ctx: Any, run_
         assert scheduler.tick(db, now=utcnow() + timedelta(minutes=5)) == []
         # ... and the first scheduled check comes one interval later (iris: every 60 min)
         due = scheduler.tick(db, now=utcnow() + timedelta(minutes=61))
-        assert [db.get(Job, i).model_name for i in due] == ["iris-classifier"]
+        assert sorted((db.get(Job, i).model_name, db.get(Job, i).type) for i in due) == [
+            ("iris-classifier", "accuracy_check"),
+            ("iris-classifier", "drift_check"),
+        ]
         for job_id in due:  # keep the tutorial step below about the manual check
             db.get(Job, job_id).status = "cancelled"
         db.commit()
@@ -256,4 +268,5 @@ def test_seeding_early_in_the_day_does_not_trigger_an_immediate_check(ctx: Any) 
         assert now - timedelta(minutes=5) < latest.created_at < now
         assert latest.result["skipped"] is False  # a real 24 h window check, not a stub
         assert scheduler.tick(db, now=now + timedelta(minutes=30)) == []
-        assert len(scheduler.tick(db, now=now + timedelta(minutes=61))) == 1
+        due = scheduler.tick(db, now=now + timedelta(minutes=61))
+        assert sorted(db.get(Job, i).type for i in due) == ["accuracy_check", "drift_check"]

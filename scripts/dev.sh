@@ -6,6 +6,8 @@
 # Docker stack
 #   up              Build and start the full stack, wait until healthy
 #   demo            Same as up, plus demo data and live simulated traffic
+#   mcp             Add the MCP server for AI tools to the running stack
+#   notebooks       Add the JupyterLab workspace to the running stack
 #   down            Stop the stack (data is kept)
 #   clean [--yes]   Stop the stack and DELETE all data volumes
 #   logs [service]  Follow logs (all services, or one)
@@ -20,8 +22,9 @@
 #   dev-mock        Frontend only, with the mock API (no backend needed)
 #
 # Quality
-#   test            Backend and frontend test suites with coverage
+#   test            Backend, client and frontend test suites
 #   test-backend    pytest with coverage
+#   test-client     pytest of the Python client against the real API
 #   test-frontend   vitest with coverage
 #   test-infra      Validate compose files, lint scripts, test the bucket init
 #   lint            ruff, ruff format --check, mypy, eslint, tsc, prettier --check
@@ -134,7 +137,41 @@ cmd_demo() {
   print_urls
 }
 
-cmd_down() { need docker; compose --profile demo down "$@"; }
+cmd_mcp() {
+  need docker
+  # Only this service: the running stack may be the demo, which other settings would restart.
+  [[ -n "$(docker compose ps -q api 2>/dev/null)" ]] || die "Start the stack first: scripts/dev.sh up (or demo)"
+  compose --profile mcp up -d --build --wait --no-deps mcp
+  ok "MCP server on http://localhost:$(env_value DRIFTWISE_MCP_PORT 8090)/mcp"
+  info "Switch on 'MCP server' in Settings → Features, then see docs/user-guide.md, 'Asking an AI tool'"
+}
+
+cmd_notebooks() {
+  need docker
+  # Only this service, like mcp: the running stack may be the demo.
+  [[ -n "$(docker compose ps -q api 2>/dev/null)" ]] || die "Start the stack first: scripts/dev.sh up (or demo)"
+  compose --profile notebooks up -d --build --wait --no-deps notebooks
+  local port bind token address
+  port="$(env_value DRIFTWISE_NOTEBOOK_PORT 8888)"
+  bind="$(env_value DRIFTWISE_NOTEBOOK_BIND_ADDRESS 127.0.0.1)"
+  [[ "$bind" == "0.0.0.0" ]] && bind="127.0.0.1"
+  address="http://${bind}:${port}"
+  token="$(env_value DRIFTWISE_NOTEBOOK_TOKEN "")"
+  if [[ -n "$(env_value DRIFTWISE_NOTEBOOK_PASSWORD "")" && -z "$token" ]]; then
+    ok "JupyterLab on ${address}/lab (sign in with DRIFTWISE_NOTEBOOK_PASSWORD)"
+  else
+    if [[ -z "$token" ]]; then
+      # start.py prints the random token; JupyterLab's own lines show it as "token=...", which
+      # must not match (one or more token characters, like dev.ps1).
+      token="$(docker compose logs --no-log-prefix notebooks 2>/dev/null | grep -oE 'lab\?token=[A-Za-z0-9_-]+' | tail -n 1 | cut -d= -f2 || true)"
+    fi
+    ok "JupyterLab on ${address}/lab${token:+?token=${token}}"
+  fi
+  info "Examples are in the folder 'examples'. For a link in the console, set DRIFTWISE_NOTEBOOK_URL=${address} in .env,"
+  info "run 'scripts/dev.sh up' (or demo) again and switch on 'Notebooks' in Settings → Features."
+}
+
+cmd_down() { need docker; compose --profile demo --profile mcp --profile notebooks down "$@"; }
 
 cmd_clean() {
   need docker
@@ -148,12 +185,12 @@ cmd_clean() {
       die "Refusing to delete volumes without confirmation: run 'scripts/dev.sh clean --yes'"
     fi
   fi
-  compose --profile demo down -v --remove-orphans
+  compose --profile demo --profile mcp --profile notebooks down -v --remove-orphans
   ok "Stack stopped and all volumes deleted"
 }
 
 cmd_logs()  { need docker; compose logs -f --tail=200 "$@"; }
-cmd_ps()    { need docker; compose --profile demo ps -a "$@"; }
+cmd_ps()    { need docker; compose --profile demo --profile mcp --profile notebooks ps -a "$@"; }
 cmd_build() { need docker; compose build "$@"; }
 cmd_smoke() { "$ROOT/scripts/smoke.sh" "$@"; }
 
@@ -163,10 +200,10 @@ cmd_setup() {
     if command -v uv >/dev/null; then run uv venv "$VENV"; else run "$PYTHON" -m venv "$VENV"; fi
   fi
   if command -v uv >/dev/null; then
-    run uv pip install --python "$VENV_PY" -c backend/requirements-dev.lock -e "backend[dev]"
+    run uv pip install --python "$VENV_PY" -c backend/requirements-dev.lock -e "backend[dev]" -e "clients/python[mcp]"
   else
     run "$VENV_PY" -m pip install --upgrade pip
-    run "$VENV_PY" -m pip install -c backend/requirements-dev.lock -e "backend[dev]"
+    run "$VENV_PY" -m pip install -c backend/requirements-dev.lock -e "backend[dev]" -e "clients/python[mcp]"
   fi
   (cd frontend && run npm ci)
   ok "Setup complete — next: scripts/dev.sh dev"
@@ -201,17 +238,26 @@ cmd_test_backend() {
   (cd backend && run "$VENV_PY" -m pytest --cov --cov-report=term-missing --cov-report=xml "$@")
 }
 
+cmd_test_client() {
+  need venv
+  "$VENV_PY" -c 'import driftwise_client, mcp' 2>/dev/null \
+    || die "The Python client is not installed in backend/.venv — run: scripts/dev.sh setup"
+  (cd clients/python && run "$VENV_PY" -m pytest "$@")
+}
+
 cmd_test_frontend() {
   need node_modules
   (cd frontend && run npm run test:coverage -- "$@")
 }
 
-cmd_test() { cmd_test_backend; cmd_test_frontend; ok "All test suites passed"; }
+cmd_test() { cmd_test_backend; cmd_test_client; cmd_test_frontend; ok "All test suites passed"; }
 
 cmd_test_infra() {
   need docker
   run docker compose config -q
   run docker compose --profile demo config -q
+  run docker compose --profile mcp config -q
+  run docker compose --profile notebooks config -q
   run docker compose -f docker-compose.yml -f docker-compose.override.example.yml config -q
   ok "compose files valid"
   local f
@@ -237,14 +283,20 @@ cmd_test_infra() {
 
 cmd_lint() {
   need venv; need node_modules
-  (cd backend && run "$VENV_PY" -m ruff check . && run "$VENV_PY" -m ruff format --check . && run "$VENV_PY" -m mypy)
+  local dir
+  for dir in backend clients/python; do
+    (cd "$dir" && run "$VENV_PY" -m ruff check . && run "$VENV_PY" -m ruff format --check . && run "$VENV_PY" -m mypy)
+  done
   (cd frontend && run npm run lint && run npm run typecheck && run npm run format:check)
   ok "Lint passed"
 }
 
 cmd_format() {
   need venv; need node_modules
-  (cd backend && run "$VENV_PY" -m ruff check --fix . && run "$VENV_PY" -m ruff format .)
+  local dir
+  for dir in backend clients/python; do
+    (cd "$dir" && run "$VENV_PY" -m ruff check --fix . && run "$VENV_PY" -m ruff format .)
+  done
   (cd frontend && run npm run format)
   ok "Formatted"
 }
@@ -256,6 +308,8 @@ command="${1:-help}"
 case "$command" in
   up) cmd_up "$@" ;;
   demo) cmd_demo "$@" ;;
+  mcp) cmd_mcp ;;
+  notebooks) cmd_notebooks ;;
   down) cmd_down "$@" ;;
   clean) cmd_clean "$@" ;;
   logs) cmd_logs "$@" ;;
@@ -268,6 +322,7 @@ case "$command" in
   dev-mock) cmd_dev_mock ;;
   test) cmd_test ;;
   test-backend) cmd_test_backend "$@" ;;
+  test-client) cmd_test_client "$@" ;;
   test-frontend) cmd_test_frontend "$@" ;;
   test-infra) cmd_test_infra ;;
   lint) cmd_lint ;;

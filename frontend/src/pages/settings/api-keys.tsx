@@ -29,6 +29,13 @@ import {
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -42,13 +49,47 @@ import {
 import { errorMessage } from "@/lib/api/errors";
 import { toastError } from "@/lib/notify";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/lib/api/hooks";
-import type { ApiKey, ApiKeyCreated } from "@/lib/api/types";
+import type { ApiKey, ApiKeyAccess, ApiKeyCreated } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
 import { formatDate } from "@/lib/format";
+
+const ACCESS: Record<ApiKeyAccess, { label: string; hint: string }> = {
+  read: { label: "Read", hint: "Look at everything, change nothing." },
+  predict: { label: "Predict", hint: "Read, make predictions and send feedback." },
+  full: { label: "Full", hint: "Everything your role allows, such as training and promoting." },
+};
+const EXPIRY: Record<string, string> = {
+  "7": "In 7 days",
+  "30": "In 30 days",
+  "90": "In 90 days",
+  "365": "In 1 year",
+  never: "Never",
+};
+
+const isExpired = (k: ApiKey) => !!k.expires_at && new Date(k.expires_at) <= new Date();
+
+function KeyStatus({ apiKey: k }: { apiKey: ApiKey }) {
+  if (k.revoked_at) return <Badge variant="neutral">Revoked</Badge>;
+  if (isExpired(k)) return <Badge variant="warning">Expired</Badge>;
+  return (
+    <>
+      <Badge variant="success" dot>
+        Active
+      </Badge>
+      {k.expires_at && (
+        <p className="mt-1 text-[11px] whitespace-nowrap text-muted-foreground">
+          until {formatDate(k.expires_at)}
+        </p>
+      )}
+    </>
+  );
+}
 
 function CreateKeyBody({ onDone }: { onDone: () => void }) {
   const create = useCreateApiKey();
   const [name, setName] = useState("");
+  const [access, setAccess] = useState<ApiKeyAccess>("predict");
+  const [expiry, setExpiry] = useState("90");
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<ApiKeyCreated | null>(null);
 
@@ -98,7 +139,13 @@ function CreateKeyBody({ onDone }: { onDone: () => void }) {
       return;
     }
     try {
-      setCreated(await create.mutateAsync(name.trim()));
+      setCreated(
+        await create.mutateAsync({
+          name: name.trim(),
+          access,
+          expires_in_days: expiry === "never" ? null : Number(expiry),
+        }),
+      );
       toast.success("API key created");
     } catch (err) {
       setError(errorMessage(err));
@@ -110,11 +157,11 @@ function CreateKeyBody({ onDone }: { onDone: () => void }) {
       <DialogHeader>
         <DialogTitle>Create API key</DialogTitle>
         <DialogDescription>
-          Keys authenticate machines (CI, services, notebooks) with the X-API-Key header and act
-          with your role.
+          Keys let programs (CI, services, notebooks) call the API with the X-API-Key header. A key
+          never allows more than your own role.
         </DialogDescription>
       </DialogHeader>
-      <DialogBody>
+      <DialogBody className="space-y-4">
         <Field
           label="Name"
           htmlFor="key-name"
@@ -129,6 +176,40 @@ function CreateKeyBody({ onDone }: { onDone: () => void }) {
             aria-invalid={!!error}
           />
         </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Access" htmlFor="key-access" hint={ACCESS[access].hint}>
+            <Select value={access} onValueChange={(v) => setAccess(v as ApiKeyAccess)}>
+              <SelectTrigger id="key-access">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(ACCESS).map(([value, { label }]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field
+            label="Expires"
+            htmlFor="key-expiry"
+            hint="Programs using the key stop working after this."
+          >
+            <Select value={expiry} onValueChange={setExpiry}>
+              <SelectTrigger id="key-expiry">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {["7", "30", "90", "365", "never"].map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {EXPIRY[value]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
       </DialogBody>
       <DialogFooter>
         <Button type="button" variant="secondary" size="sm" onClick={onDone}>
@@ -187,9 +268,10 @@ export default function ApiKeysSettings() {
               <TableRow className="hover:bg-transparent">
                 <TableHead>Name</TableHead>
                 <TableHead>Key</TableHead>
-                <TableHead>Owner</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead>Last used</TableHead>
+                <TableHead className="max-sm:hidden">Access</TableHead>
+                <TableHead className="max-md:hidden">Owner</TableHead>
+                <TableHead className="max-md:hidden">Created</TableHead>
+                <TableHead className="max-sm:hidden">Last used</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>
                   <span className="sr-only">Actions</span>
@@ -200,7 +282,7 @@ export default function ApiKeysSettings() {
               {keys.isPending
                 ? Array.from({ length: 3 }).map((_, i) => (
                     <TableRow key={i}>
-                      {Array.from({ length: 7 }).map((__, j) => (
+                      {Array.from({ length: 8 }).map((__, j) => (
                         <TableCell key={j}>
                           <Skeleton className="h-4 w-20" />
                         </TableCell>
@@ -212,27 +294,29 @@ export default function ApiKeysSettings() {
                       key={k.id}
                       className={k.revoked_at ? "text-muted-foreground" : undefined}
                     >
-                      <TableCell className="font-medium">{k.name}</TableCell>
+                      <TableCell className="font-medium">
+                        {k.name}
+                        <p className="text-xs font-normal text-muted-foreground sm:hidden">
+                          {ACCESS[k.access].label} access
+                        </p>
+                      </TableCell>
                       <TableCell>
                         <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                           {k.prefix}…
                         </code>
                       </TableCell>
-                      <TableCell className="text-muted-foreground">{k.user_email}</TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="max-sm:hidden">{ACCESS[k.access].label}</TableCell>
+                      <TableCell className="text-muted-foreground max-md:hidden">
+                        {k.user_email}
+                      </TableCell>
+                      <TableCell className="text-muted-foreground max-md:hidden">
                         {formatDate(k.created_at)}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="text-muted-foreground max-sm:hidden">
                         {k.last_used_at ? <TimeAgo value={k.last_used_at} /> : "Never"}
                       </TableCell>
                       <TableCell>
-                        {k.revoked_at ? (
-                          <Badge variant="neutral">Revoked</Badge>
-                        ) : (
-                          <Badge variant="success" dot>
-                            Active
-                          </Badge>
-                        )}
+                        <KeyStatus apiKey={k} />
                       </TableCell>
                       <TableCell className="text-right">
                         {!k.revoked_at && (
@@ -242,7 +326,7 @@ export default function ApiKeysSettings() {
                             onClick={() => setToRevoke(k)}
                             aria-label={`Revoke ${k.name}`}
                           >
-                            <Trash2 /> Revoke
+                            <Trash2 /> <span className="max-sm:hidden">Revoke</span>
                           </Button>
                         )}
                       </TableCell>

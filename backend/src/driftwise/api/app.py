@@ -25,16 +25,24 @@ from driftwise.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from driftwise.api.routers import (
+    accuracy,
+    ai,
     alerts,
+    assistant,
     auth,
+    batch,
     datasets,
+    demo,
     events,
     experiments,
+    insights,
     jobs,
+    live,
     models,
     monitoring,
     overview,
     predictions,
+    shadow,
     system,
 )
 from driftwise.config import Settings, get_settings
@@ -53,7 +61,8 @@ predictions, collect ground truth, detect data drift and retrain on production d
 ### Authentication
 * **Console users** log in with `POST /api/v1/auth/login` and send `Authorization: Bearer <token>`.
 * **Machines** send `X-API-Key: dw_...` (create keys under *Settings → API keys*). A key acts with
-  the role of the user who created it.
+  the role of the user who created it, narrowed by its access level: `read` (look only), `predict`
+  (also predict and send feedback) or `full`. It can have an expiry.
 
 ### Roles
 `viewer` can read everything · `editor` can also train, promote, predict, send feedback, upload
@@ -72,14 +81,25 @@ TAGS = [
     {"name": "system", "description": "Health, readiness, metrics and product info."},
     {"name": "overview", "description": "Fleet-level KPIs and activity."},
     {"name": "models", "description": "Models, versions, promotion and rollback."},
-    {"name": "predictions", "description": "Online serving, prediction log and feedback."},
+    {
+        "name": "predictions",
+        "description": "Online and batch serving, prediction log and feedback.",
+    },
     {"name": "monitoring", "description": "Drift reports, timelines and checks."},
     {"name": "jobs", "description": "Background jobs: training, drift checks, retraining."},
     {"name": "experiments", "description": "MLflow experiments and runs."},
     {"name": "datasets", "description": "CSV uploads, profiles and reference data."},
     {"name": "policies", "description": "Per-model automation policies."},
+    {
+        "name": "shadow",
+        "description": "Shadow tests: a challenger scores live requests before it is approved.",
+    },
     {"name": "events", "description": "Audit and activity log."},
     {"name": "alerts", "description": "Outgoing webhooks for events (admin only)."},
+    {
+        "name": "ai",
+        "description": "AI connection (admins), insights and the assistant. Off by default.",
+    },
 ]
 
 
@@ -136,7 +156,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         default_limit=settings.max_request_mb * mib,
         # Multipart framing adds a little on top of the file itself.
         upload_limit=settings.max_upload_mb * mib + mib,
-        upload_paths=(f"{API_PREFIX}/datasets",),
+        upload_paths=(f"{API_PREFIX}/datasets", f"{API_PREFIX}/batch-predictions"),
     )
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
@@ -159,12 +179,20 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         system,
         events,
         overview,
+        live,
         models,
         predictions,
+        batch,
+        shadow,
         monitoring,
+        accuracy,
+        demo,
         jobs,
         experiments,
         datasets,
+        ai,
+        insights,
+        assistant,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     return app

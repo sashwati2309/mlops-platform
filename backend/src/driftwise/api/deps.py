@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, TypeVar
 
 import jwt
 from fastapi import Depends, Request, Security
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from driftwise.db.models import User
 from driftwise.errors import AuthenticationError, PermissionDeniedError
-from driftwise.services import security, users
+from driftwise.services import features, security, users
 from driftwise.services.context import AppContext
 
 bearer_scheme = HTTPBearer(
@@ -29,6 +29,16 @@ api_key_scheme = APIKeyHeader(
 )
 
 Role = Literal["viewer", "editor", "admin"]
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def predict_access(endpoint: F) -> F:
+    """Open a write route to API keys with ``predict`` access. Put it directly above ``def``.
+
+    Without it a write route needs a ``full`` key, so a new route is closed until somebody decides.
+    """
+    endpoint.__dict__["api_key_access"] = "predict"
+    return endpoint
 
 
 def get_ctx(request: Request) -> AppContext:
@@ -51,6 +61,8 @@ class Principal:
 
     user: User
     via: Literal["jwt", "api_key"]
+    #: Access level of the API key; a console session is never narrowed.
+    access: str = "full"
 
     @property
     def email(self) -> str:
@@ -61,7 +73,7 @@ class Principal:
         return self.user.role
 
 
-def get_principal(
+def authenticate(
     ctx: CtxDep,
     session: SessionDep,
     bearer: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
@@ -69,7 +81,8 @@ def get_principal(
 ) -> Principal:
     """Resolve a bearer token or an ``X-API-Key`` header to an active user."""
     if api_key:
-        return Principal(users.authenticate_api_key(session, api_key), "api_key")
+        key = users.authenticate_api_key(session, api_key)
+        return Principal(key.user, "api_key", key.access)
     if bearer is None or not bearer.credentials:
         raise AuthenticationError("Authentication required", code="not_authenticated")
     try:
@@ -91,6 +104,27 @@ def get_principal(
         )
     # The role always comes from the database (``Principal.role``), never from the token.
     return Principal(user, "jwt")
+
+
+def get_principal(
+    request: Request, principal: Annotated[Principal, Depends(authenticate)]
+) -> Principal:
+    """The caller, after checking that its API key may use this route.
+
+    Reading (GET) needs ``read``, a route marked with :func:`predict_access` needs ``predict``,
+    everything else ``full``. Every role check depends on this, so no route can forget it.
+    """
+    if request.method in ("GET", "HEAD"):
+        needed = "read"
+    else:
+        needed = getattr(request.scope.get("endpoint"), "api_key_access", "full")
+    if not security.access_at_least(principal.access, needed):
+        raise PermissionDeniedError(
+            f"This action needs an API key with {needed} access; this key has {principal.access}",
+            code="insufficient_scope",
+            details={"required_access": needed, "key_access": principal.access},
+        )
+    return principal
 
 
 def require_role(minimum: Role) -> Callable[..., Principal]:
@@ -115,11 +149,11 @@ def require_session(minimum: Role) -> Callable[..., Principal]:
     API keys are machine credentials: they may predict, send feedback and automate the model
     lifecycle, but never mint more keys, manage users or change a password — otherwise a leaked
     key could create its own successor before it is revoked. The session check comes first, so
-    an API key always gets ``403 session_required`` here, whatever its owner's role.
+    an API key always gets ``403 session_required`` here, whatever its owner's role or access.
     """
     check_role = require_role(minimum)
 
-    def dependency(principal: Annotated[Principal, Depends(get_principal)]) -> Principal:
+    def dependency(principal: Annotated[Principal, Depends(authenticate)]) -> Principal:
         if principal.via != "jwt":
             raise PermissionDeniedError(
                 "This action needs a signed-in console session; API keys cannot manage API "
@@ -140,3 +174,23 @@ Admin = Annotated[Principal, Depends(require_role("admin"))]
 ViewerSession = Annotated[Principal, Depends(require_session("viewer"))]
 EditorSession = Annotated[Principal, Depends(require_session("editor"))]
 AdminSession = Annotated[Principal, Depends(require_session("admin"))]
+
+
+def require_feature(key: str, *others: str) -> Any:
+    """Route dependency: ``403 feature_disabled`` while an optional part is switched off.
+
+    A route that serves several parts names them all and works while any of them is on.
+
+    Put it on the router or in ``dependencies=[...]`` of a route. The caller is authenticated
+    first, so an anonymous request still gets a 401. Role, key access and the session-only rule
+    stay the route's own checks, so their answers do not depend on the switch.
+    """
+
+    def dependency(
+        _: Annotated[Principal, Depends(authenticate)], ctx: CtxDep, session: SessionDep
+    ) -> None:
+        if not any(features.is_enabled(session, ctx.settings, k) for k in others):
+            features.ensure_enabled(session, ctx.settings, key)
+
+    dependency.__name__ = f"require_feature_{key}"
+    return Depends(dependency)

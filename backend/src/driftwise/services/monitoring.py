@@ -81,8 +81,13 @@ def run_drift_check(
     allow_auto_retrain: bool = True,
     now: datetime | None = None,
     window_start: datetime | None = None,
+    simulated: bool = False,
 ) -> DriftCheckOutcome:
-    """Run one drift check for ``model`` and persist the outcome."""
+    """Run one drift check for ``model`` and persist the outcome.
+
+    ``simulated`` marks a check over made-up traffic (the demo story): the report and its events
+    say so, so nobody takes them for real drift.
+    """
     from driftwise.core.drift import DriftThresholds, compute_drift
 
     policy = policies.get_policy(session, model.name)
@@ -140,6 +145,8 @@ def run_drift_check(
         "psi_min_for_ks": thresholds.psi_min_for_ks,
         "drift_share": thresholds.drift_share,
     }
+    if simulated:
+        payload["simulated"] = True
     champion_version = ctx.serving.cached_version(model.name)
     if champion_version is None:
         try:
@@ -166,7 +173,7 @@ def run_drift_check(
     )
     session.add(report)
     session.flush()
-    _emit_state_change(session, model, report, actor=actor)
+    _emit_state_change(session, model, report, actor=actor, replay=now, simulated=simulated)
     session.commit()
     logger.info(
         "Drift check for %s: dataset_drift=%s drift_share=%.2f (%d/%d features)",
@@ -179,7 +186,15 @@ def run_drift_check(
 
     retrain_job_id = None
     if report.dataset_drift and policy.auto_retrain and allow_auto_retrain:
-        retrain_job_id = queue_retrain(session, model, report, actor=actor, created_at=end)
+        retrain_job_id = queue_retrain(
+            session,
+            model,
+            report,
+            actor=actor,
+            created_at=end,
+            replay=now is not None,
+            simulated=simulated,
+        )
     return DriftCheckOutcome(report, len(current), retrain_job_id=retrain_job_id)
 
 
@@ -188,16 +203,29 @@ def _drifted_features(report: DriftReport) -> list[str]:
 
 
 def _emit_state_change(
-    session: Session, model: MLModel, report: DriftReport, *, actor: str | None
+    session: Session,
+    model: MLModel,
+    report: DriftReport,
+    *,
+    actor: str | None,
+    replay: datetime | None = None,
+    simulated: bool = False,
 ) -> None:
+    """``drift.detected`` / ``drift.cleared`` when the state changes.
+
+    Only a replayed check (``replay``, the demo history) passes its time on: an event with an
+    explicit time is not sent to alert channels.
+    """
     previous = previous_report(session, model.name, before_id=report.id)
     was_drifting = bool(previous and previous.dataset_drift)
+    mark = " (simulated)" if simulated else ""
+    extra = {"simulated": True} if simulated else {}
     if report.dataset_drift and not was_drifting:
         features = _drifted_features(report)
         events.emit(
             session,
             "drift.detected",
-            f"Data drift detected on {model.display_name}",
+            f"Data drift detected on {model.display_name}{mark}",
             message=f"{report.n_drifted} of {report.n_features} features drifted "
             f"({report.drift_share:.0%}): {', '.join(features[:5])}",
             severity="warning",
@@ -206,22 +234,23 @@ def _emit_state_change(
                 "report_id": report.id,
                 "drift_share": report.drift_share,
                 "features": features,
+                **extra,
             },
             actor=actor or "system",
-            created_at=report.created_at,
+            created_at=replay,
             commit=False,
         )
     elif was_drifting and not report.dataset_drift:
         events.emit(
             session,
             "drift.cleared",
-            f"Drift cleared on {model.display_name}",
+            f"Drift cleared on {model.display_name}{mark}",
             message=f"Drift share back to {report.drift_share:.0%}",
             severity="success",
             model_name=model.name,
-            payload={"report_id": report.id, "drift_share": report.drift_share},
+            payload={"report_id": report.id, "drift_share": report.drift_share, **extra},
             actor=actor or "system",
-            created_at=report.created_at,
+            created_at=replay,
             commit=False,
         )
 
@@ -233,6 +262,8 @@ def queue_retrain(
     *,
     actor: str | None,
     created_at: datetime | None = None,
+    replay: bool = False,
+    simulated: bool = False,
 ) -> int | None:
     """Queue a drift-triggered ``retrain_pipeline`` unless one is queued, running or recent.
 
@@ -276,13 +307,15 @@ def queue_retrain(
     events.emit(
         session,
         "retrain.triggered",
-        f"Retraining triggered for {model.display_name}",
+        f"Retraining triggered for {model.display_name}"
+        + (" (simulated drift)" if simulated else ""),
         message=f"Drift share {report.drift_share:.0%} crossed the policy threshold",
         severity="info",
         model_name=model.name,
-        payload={"job_id": job.id, "report_id": report.id},
+        payload={"job_id": job.id, "report_id": report.id}
+        | ({"simulated": True} if simulated else {}),
         actor=actor or "system",
-        created_at=created_at,
+        created_at=created_at if replay else None,
         commit=False,
     )
     session.commit()
@@ -332,6 +365,7 @@ def report_detail(report: DriftReport) -> dict[str, Any]:
         "features": result.get("features", []),
         "prediction_drift": result.get("prediction_drift"),
         "thresholds": result.get("thresholds", {}),
+        "simulated": bool(result.get("simulated", False)),
     }
 
 

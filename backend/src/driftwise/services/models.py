@@ -487,6 +487,12 @@ def set_archived(
                     details={"model": model.name, "job_id": busy.id},
                 )
         model.archived_at = utcnow() if archived else None
+        if archived:
+            from driftwise.services import shadow
+
+            running = shadow.running_test(session, model.name)
+            if running is not None:
+                shadow.finish(ctx, session, running, "archived", actor=actor)
         events.emit(
             session,
             "model.archived" if archived else "model.restored",
@@ -542,6 +548,9 @@ def promote(
             actor=actor,
             created_at=created_at,
         )
+        from driftwise.services import shadow
+
+        shadow.on_promoted(ctx, session, model.name, version)
     return version_dict(info)
 
 

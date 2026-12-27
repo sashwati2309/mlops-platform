@@ -76,7 +76,8 @@ kubectl -n driftwise create secret generic driftwise-credentials \
   --from-literal=database-url='postgresql+psycopg://user:password@db.example.com:5432/driftwise?sslmode=require' \
   --from-literal=mlflow-database-url='postgresql+psycopg://user:password@db.example.com:5432/mlflow?sslmode=require' \
   --from-literal=s3-access-key='<key>' \
-  --from-literal=s3-secret-key='<secret>'
+  --from-literal=s3-secret-key='<secret>' \
+  --from-literal=encryption-key="$(openssl rand -hex 32)"   # optional, see below
 ```
 
 `values-production.yaml`:
@@ -120,6 +121,31 @@ Secret you manage: run `kubectl -n driftwise rollout restart deployment` after a
 (`web.maxUploadMb`) may also have to be raised on the ingress controller. Every value is explained
 in [`values.yaml`](../deploy/helm/driftwise/values.yaml); application settings go into `config`
 (see [configuration.md](configuration.md)).
+
+### Encryption key
+
+Secrets that Driftwise stores, such as the AI provider's key, are encrypted with
+`DRIFTWISE_ENCRYPTION_KEY`. It is optional: without it the key is derived from `secrets.secretKey`,
+which then can't be changed without entering those secrets again. A dedicated key keeps the two
+apart, so set one when you install:
+
+* with the chart's Secret: `--set secrets.encryptionKey="$(openssl rand -hex 32)"` (at least 32
+  characters; the schema refuses shorter ones);
+* with `existingSecret`: the optional key `encryption-key` in your Secret.
+
+Left empty, neither the Secret nor the pods get the variable. Keep both keys out of `config`: it
+becomes a ConfigMap, and the schema refuses secret settings there.
+
+To rotate (or to add a dedicated key later), follow
+[the rotation steps](configuration.md#rotating-the-encryption-key) with these values:
+
+1. Set the new key in `secrets.encryptionKey` and the old one in `secrets.encryptionOldKeys`
+   (comma-separated; keys `encryption-key` and `encryption-old-keys` with `existingSecret`). The
+   first time, leave `encryptionOldKeys` empty: the key derived from `secretKey` is always tried.
+2. `helm upgrade` (pods restart by themselves when the chart's Secret changes; after changing your
+   own Secret run `kubectl -n driftwise rollout restart deployment`), then
+   `kubectl -n driftwise exec deploy/driftwise-api -- driftwise rotate-secrets`.
+3. Empty `secrets.encryptionOldKeys` and upgrade again.
 
 ## Scaling
 

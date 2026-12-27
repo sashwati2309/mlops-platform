@@ -1,7 +1,10 @@
 import {
   Archive,
   ArchiveRestore,
+  BookOpenCheck,
   ChevronDown,
+  FileSpreadsheet,
+  Ghost,
   GitCompareArrows,
   Play,
   Radar,
@@ -14,7 +17,12 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { LaunchJobDialog } from "@/components/jobs/launch-job-dialog";
 import { ArchiveDialog } from "@/components/models/archive-dialog";
+import { DemoStoryPanel, SimulateDriftButton } from "@/components/models/demo-story";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
+import { StartShadowDialog } from "@/components/models/shadow-panel";
+import { IfFeature } from "@/components/common/feature-gate";
+import { ModelAccuracyBadge } from "@/components/models/accuracy-card";
+import { modelSnippet, NotebookDialog } from "@/components/common/notebook-link";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -34,9 +42,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toastError } from "@/lib/notify";
 import {
   useDatasets,
+  useFeature,
   useModel,
+  useNotebookLink,
   useRunDriftCheck,
   useSetArchived,
+  useShadowTests,
   useVersions,
 } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
@@ -70,6 +81,12 @@ export default function ModelDetailPage() {
   const [launchOpen, setLaunchOpen] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [notebookOpen, setNotebookOpen] = useState(false);
+  const notebookUrl = useNotebookLink();
+  const [shadowOpen, setShadowOpen] = useState(false);
+  const shadowOn = useFeature("shadow") === true;
+  const shadowTests = useShadowTests(name, { limit: 5 }, { enabled: shadowOn });
+  const runningShadow = shadowTests.data?.items.find((t) => t.status === "running");
   const tab: Tab = (MODEL_TABS as readonly string[]).includes(tabParam ?? "")
     ? (tabParam as Tab)
     : "overview";
@@ -126,12 +143,17 @@ export default function ModelDetailPage() {
                 {archived ? (
                   <Badge variant="neutral">Archived</Badge>
                 ) : (
-                  <StatusBadge status={m.drift_status} />
+                  <>
+                    <StatusBadge status={m.drift_status} />
+                    <ModelAccuracyBadge name={m.name} />
+                  </>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
                 <code className="font-mono text-xs text-foreground/80">{m.name}</code>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="max-sm:hidden">
+                  ·
+                </span>
                 {m.reference_dataset_id != null ? (
                   <span title={`Created from ${m.dataset}`}>
                     reference{" "}
@@ -145,11 +167,15 @@ export default function ModelDetailPage() {
                 ) : (
                   <span>dataset {m.dataset}</span>
                 )}
-                <span aria-hidden>·</span>
+                <span aria-hidden className="max-sm:hidden">
+                  ·
+                </span>
                 <span>
                   {m.n_features} features → {m.class_names.length} classes
                 </span>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="max-sm:hidden">
+                  ·
+                </span>
                 <span>
                   {m.policy.enabled && !archived
                     ? `drift checks every ${formatInterval(m.policy.drift_check_interval_minutes)}`
@@ -171,11 +197,16 @@ export default function ModelDetailPage() {
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {!archived && (
                 <>
-                  <Button variant="secondary" size="sm" asChild>
-                    <Link to={`/playground?model=${m.name}`}>
-                      <SquareTerminal /> Try it
-                    </Link>
-                  </Button>
+                  <IfFeature feature="playground">
+                    <Button variant="secondary" size="sm" asChild>
+                      <Link to={`/playground?model=${m.name}`}>
+                        <SquareTerminal className="max-sm:hidden" /> Try it
+                      </Link>
+                    </Button>
+                  </IfFeature>
+                  {m.champion && (
+                    <SimulateDriftButton modelName={m.name} displayName={m.display_name} />
+                  )}
                   <PermissionGate capability="train">
                     <Button
                       variant="secondary"
@@ -183,7 +214,7 @@ export default function ModelDetailPage() {
                       onClick={runCheck}
                       loading={driftCheck.isPending}
                     >
-                      <Radar /> Run drift check
+                      <Radar className="max-sm:hidden" /> Run drift check
                     </Button>
                   </PermissionGate>
                   <PermissionGate capability="train">
@@ -227,6 +258,33 @@ export default function ModelDetailPage() {
                   >
                     <GitCompareArrows /> Compare latest versions
                   </DropdownMenuItem>
+                  {notebookUrl && (
+                    <DropdownMenuItem onSelect={() => setNotebookOpen(true)}>
+                      <BookOpenCheck /> Open in notebook
+                    </DropdownMenuItem>
+                  )}
+                  {!archived && (
+                    <IfFeature feature="shadow">
+                      <DropdownMenuItem
+                        disabled={
+                          !can("shadow") ||
+                          !champion ||
+                          !!runningShadow ||
+                          list.every((v) => v.aliases.includes("champion"))
+                        }
+                        onSelect={() => setShadowOpen(true)}
+                      >
+                        <Ghost /> Start shadow test…
+                      </DropdownMenuItem>
+                    </IfFeature>
+                  )}
+                  {!archived && (
+                    <IfFeature feature="batch_scoring">
+                      <DropdownMenuItem onSelect={() => navigate(`/models/${m.name}/batch`)}>
+                        <FileSpreadsheet /> Batch predictions
+                      </DropdownMenuItem>
+                    </IfFeature>
+                  )}
                   {!archived && (
                     <>
                       <DropdownMenuSeparator />
@@ -269,6 +327,12 @@ export default function ModelDetailPage() {
         </Card>
       )}
 
+      {m && (
+        <IfFeature feature="simulate_drift">
+          <DemoStoryPanel modelName={m.name} className="mb-6" />
+        </IfFeature>
+      )}
+
       {m && !archived && challenger && challenger.status === "candidate" && (
         <Card className="mb-6 flex flex-col gap-3 border-info/30 bg-info-soft/40 p-4 sm:flex-row sm:items-center">
           <div className="flex-1">
@@ -276,8 +340,12 @@ export default function ModelDetailPage() {
               Challenger v{challenger.version} is waiting for review
             </p>
             <p className="text-[13px] text-muted-foreground">
-              {displayReason(challenger.reason) ??
-                "It passed the promotion gate but auto-promote is off for this model."}
+              {runningShadow?.version === challenger.version
+                ? runningShadow.origin === "gate"
+                  ? `It beat the champion and now answers live requests in a shadow test (#${runningShadow.id}) before the gate lets it through.`
+                  : `It answers live requests in a shadow test (#${runningShadow.id}); see the numbers below.`
+                : (displayReason(challenger.reason) ??
+                  "It passed the promotion gate but auto-promote is off for this model.")}
             </p>
           </div>
           <div className="flex gap-2">
@@ -346,12 +414,30 @@ export default function ModelDetailPage() {
           onOpenChange={setPromoteOpen}
         />
       )}
+      {m && shadowOpen && (
+        <StartShadowDialog
+          model={m}
+          versions={list}
+          open={shadowOpen}
+          onOpenChange={setShadowOpen}
+        />
+      )}
       {m && (
         <ArchiveDialog
           model={m}
           open={archiveOpen}
           onOpenChange={setArchiveOpen}
           onConfirm={() => setArchived.mutateAsync(true)}
+        />
+      )}
+      {m && notebookUrl && (
+        <NotebookDialog
+          title={m.display_name}
+          code={modelSnippet(m.name)}
+          file="01-explore-a-drift-report.ipynb"
+          url={notebookUrl}
+          open={notebookOpen}
+          onOpenChange={setNotebookOpen}
         />
       )}
       {m && (

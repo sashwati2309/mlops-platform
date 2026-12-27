@@ -1,0 +1,10 @@
+# JupyterLab workspace (compose profile `notebooks`, docker/notebooks.Dockerfile).
+#
+# Installed together with the Python client from clients/python, with backend/requirements.lock as
+# constraints: MLflow, scikit-learn, pandas, NumPy and matplotlib get exactly the versions the
+# platform runs, so a model trained here behaves the same when Driftwise loads it.
+jupyterlab>=4.4,<5
+mlflow
+scikit-learn
+pandas
+matplotlib

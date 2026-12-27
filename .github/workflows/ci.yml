@@ -65,6 +65,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: |
             backend/pyproject.toml
+            clients/python/pyproject.toml
             backend/requirements-dev.lock
 
       # requirements-dev.lock pins the whole tree (refresh it as backend/README.md describes).
@@ -83,6 +84,17 @@ jobs:
       - name: Pytest
         # Floor from CONTRIBUTING.md; enforced here so local subset runs with --cov still work.
         run: pytest --cov --cov-fail-under=85 --cov-report=xml --cov-report=term-missing --junitxml=junit.xml
+
+      # Its tests run the real API, so they need the environment above. Installed after the backend's
+      # own tests, which must pass without it.
+      - name: Python client
+        working-directory: clients/python
+        run: |
+          uv pip install --system --constraint ../../backend/requirements-dev.lock -e ".[mcp]"
+          ruff check --output-format=github .
+          ruff format --check .
+          mypy
+          pytest
 
       # Not in the lock files: the extra needs an older pandas than the rest.
       - name: Optional Evidently report
@@ -183,7 +195,7 @@ jobs:
 
       - name: Install the backend environment
         working-directory: backend
-        run: uv pip install --system -e ".[dev,postgres]"
+        run: uv pip install --system -e ".[dev,postgres]" -e "../clients/python[mcp]"
 
       # Audits the environment installed above (everything the backend and its
       # tooling resolve to). The tools run from their own uvx environments so
@@ -200,7 +212,7 @@ jobs:
             --ignore-vuln CVE-2026-137940
 
       - name: bandit (Python static analysis)
-        run: uvx --from "bandit>=1.9" bandit -r backend/src -q
+        run: uvx --from "bandit>=1.9" bandit -r backend/src clients/python/src -q
 
       # Production dependencies only: dev tooling never ships in the image.
       - name: npm audit (frontend dependencies)
@@ -274,11 +286,12 @@ jobs:
         run: |
           docker compose config -q
           docker compose --profile demo config -q
+          docker compose --profile mcp config -q
           docker compose -f docker-compose.yml -f docker-compose.override.example.yml config -q
           cp .env.example .env
-          docker compose config > /tmp/with-env.yml
+          docker compose --profile '*' config > /tmp/with-env.yml
           rm .env
-          docker compose config > /tmp/without-env.yml
+          docker compose --profile '*' config > /tmp/without-env.yml
           diff -u /tmp/without-env.yml /tmp/with-env.yml
           DRIFTWISE_DOMAIN=example.com DRIFTWISE_ACME_EMAIL=ops@example.com \
             docker compose -f docker-compose.yml -f docker/caddy/compose.caddy.yml config -q
@@ -327,6 +340,9 @@ jobs:
             build-args: BUILD_MODE=demo
           - name: mlflow
             dockerfile: docker/mlflow.Dockerfile
+            build-args: ""
+          - name: mcp
+            dockerfile: docker/mcp.Dockerfile
             build-args: ""
     steps:
       - uses: actions/checkout@v5

@@ -33,9 +33,11 @@ docker-compose.override.yml
 **/.mypy_cache
 **/.ruff_cache
 **/.coverage
+**/.ipynb_checkpoints
 **/coverage.xml
 **/htmlcov
 backend/tests
+clients/python/tests
 backend/build
 backend/dist
 

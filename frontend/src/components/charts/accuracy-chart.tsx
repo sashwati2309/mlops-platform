@@ -12,18 +12,23 @@ import type { PerformancePoint } from "@/lib/api/types";
 import { formatDate, formatNumber, formatPercent } from "@/lib/format";
 import { axisProps, ChartFrame, gridProps, Legend, TooltipCard } from "./chart-kit";
 
-/** Daily live accuracy (from ground-truth feedback) with the champion's offline accuracy as a reference line. */
+/**
+ * Daily live accuracy (from ground-truth feedback) with the champion's offline accuracy as a
+ * reference line and, when accuracy alerts are on, the threshold below which they react.
+ */
 export function AccuracyChart({
   data,
   offline,
+  threshold,
   height = 220,
 }: {
   data: PerformancePoint[];
   offline?: number | null;
+  threshold?: number | null;
   height?: number;
 }) {
   const values = data.map((d) => d.accuracy).filter((v): v is number => v !== null);
-  const min = Math.min(...values, offline ?? 1);
+  const min = Math.min(...values, offline ?? 1, threshold ?? 1);
   // Round the lower bound down to a 5 % (or 10 %) step so ticks land on whole numbers.
   const step = 1 - min > 0.3 ? 0.1 : 0.05;
   const domainMin = Math.max(0, Math.floor((min - 0.01) / step) * step);
@@ -66,6 +71,9 @@ export function AccuracyChart({
                       ...(offline
                         ? [{ label: "Offline (champion)", value: formatPercent(offline) }]
                         : []),
+                      ...(threshold
+                        ? [{ label: "Alert threshold", value: formatPercent(threshold) }]
+                        : []),
                     ]}
                   />
                 );
@@ -77,6 +85,14 @@ export function AccuracyChart({
                 stroke="var(--muted-foreground)"
                 strokeDasharray="4 4"
                 strokeOpacity={0.7}
+              />
+            ) : null}
+            {threshold ? (
+              <ReferenceLine
+                y={threshold}
+                stroke="var(--danger)"
+                strokeDasharray="4 4"
+                strokeOpacity={0.8}
               />
             ) : null}
             <Line
@@ -104,6 +120,9 @@ export function AccuracyChart({
                   dashed: true,
                 },
               ]
+            : []),
+          ...(threshold
+            ? [{ label: "Accuracy alert threshold", color: "var(--danger)", dashed: true }]
             : []),
         ]}
       />

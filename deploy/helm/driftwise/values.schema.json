@@ -12,13 +12,26 @@
     },
     "config": {
       "type": "object",
-      "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]*$" },
+      "propertyNames": {
+        "pattern": "^[A-Z][A-Z0-9_]*$",
+        "not": {
+          "enum": [
+            "DRIFTWISE_SECRET_KEY",
+            "DRIFTWISE_ADMIN_PASSWORD",
+            "DRIFTWISE_DATABASE_URL",
+            "DRIFTWISE_ENCRYPTION_KEY",
+            "DRIFTWISE_ENCRYPTION_OLD_KEYS"
+          ]
+        }
+      },
       "additionalProperties": { "type": ["string", "number", "boolean"] }
     },
     "secrets": {
       "type": "object",
       "properties": {
         "secretKey": { "type": "string", "anyOf": [{ "maxLength": 0 }, { "minLength": 32 }] },
+        "encryptionKey": { "type": "string", "anyOf": [{ "maxLength": 0 }, { "minLength": 32 }] },
+        "encryptionOldKeys": { "type": "string" },
         "existingSecret": { "type": "string" }
       }
     },

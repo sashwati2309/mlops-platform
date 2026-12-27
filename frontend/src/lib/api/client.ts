@@ -96,6 +96,8 @@ export interface RequestOptions {
   prefix?: string;
   /** Skip the global 401 handler (used by the login call itself). */
   skipAuthRedirect?: boolean;
+  /** `Accept` header; JSON unless a stream is expected. */
+  accept?: string;
 }
 
 /**
@@ -144,9 +146,10 @@ async function parseError(res: Response): Promise<ApiError> {
   );
 }
 
-export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+/** Sends an authenticated request and returns the successful response; throws `ApiError` otherwise. */
+export async function send(path: string, options: RequestOptions): Promise<Response> {
   const { method = "GET", body, params, signal, prefix, skipAuthRedirect } = options;
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: options.accept ?? "application/json" };
   const token = tokenStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -178,11 +181,28 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       onUnauthorized?.(error);
     throw error;
   }
+  return res;
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const res = await send(path, options);
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   if (!text) return undefined as T;
   const contentType = res.headers.get("content-type") ?? "";
   return (contentType.includes("json") ? JSON.parse(text) : text) as T;
+}
+
+/** Fetches a file with the session's token (a plain link can't send it) and saves it. */
+export async function downloadFile(path: string, filename: string, params?: QueryParams) {
+  const blob = await (await send(path, { params })).blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  // Not at once: some browsers read the address only after the click handler has returned.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export const http = {

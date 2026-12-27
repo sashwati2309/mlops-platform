@@ -85,6 +85,19 @@ class Settings(BaseSettings):
         description="Address of the web console, used for links in alerts (empty = no links).",
     )
 
+    features: str = Field(
+        default="",
+        description="Fixes optional parts on or off, e.g. ``mcp=off,live=on``. The rest is "
+        "chosen by an admin in the console.",
+    )
+
+    notebook_url: str = Field(
+        default="",
+        description="Address of the optional JupyterLab workspace (compose profile "
+        "``notebooks``). The console links to it while the feature ``notebooks`` is on; empty = "
+        "no link. Without a token: everyone who can sign in would see it.",
+    )
+
     data_dir: Path = Path("./.driftwise/data")
 
     secret_key: str | None = None
@@ -115,6 +128,48 @@ class Settings(BaseSettings):
         default=10, ge=1, description="Largest accepted request body (uploads use MAX_UPLOAD_MB)."
     )
 
+    shadow_workers: int = Field(
+        default=2,
+        ge=1,
+        le=16,
+        description="Background threads per API process that score shadow tests.",
+    )
+    shadow_queue_size: int = Field(
+        default=200,
+        ge=1,
+        description="Sampled requests waiting for a shadow scorer; more are dropped and counted.",
+    )
+    shadow_refresh_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        description="How often a process re-reads which shadow tests run (started elsewhere).",
+    )
+
+    batch_retention_days: int = Field(
+        default=7, ge=1, description="Days until the files of batch predictions are deleted."
+    )
+
+    encryption_key: str | None = Field(
+        default=None,
+        description="Key that encrypts stored secrets such as AI provider keys (any long random "
+        "string). Without it they are encrypted with a key derived from SECRET_KEY.",
+    )
+    encryption_old_keys: str = Field(
+        default="",
+        description="Comma-separated earlier encryption keys, still accepted for reading while "
+        "`driftwise rotate-secrets` re-encrypts with the current one.",
+    )
+    ai_timeout_seconds: float = Field(
+        default=60.0, gt=0, le=600, description="Longest wait for one answer of the AI provider."
+    )
+
+    demo_story_cooldown_seconds: int = Field(
+        default=300,
+        ge=0,
+        description="Seconds between two demo stories (Simulate drift) for the same model. "
+        "0 disables the wait.",
+    )
+
     login_max_attempts: int = Field(
         default=5,
         ge=0,
@@ -125,12 +180,40 @@ class Settings(BaseSettings):
         default=300, ge=1, description="Sliding window (and lock-out length) for failed logins."
     )
 
+    @field_validator("features")
+    @classmethod
+    def _known_features(cls, value: str) -> str:
+        from driftwise.services.features import parse_overrides  # avoids an import cycle
+
+        parse_overrides(value)
+        return value
+
+    @field_validator("notebook_url")
+    @classmethod
+    def _plain_notebook_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("DRIFTWISE_NOTEBOOK_URL must be an http:// or https:// address")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError(
+                "DRIFTWISE_NOTEBOOK_URL must not contain a token, password, query or fragment: "
+                "everyone who can sign in to the console would see it"
+            )
+        return value.rstrip("/")
+
     @field_validator("log_level")
     @classmethod
     def _upper_log_level(cls, value: str) -> str:
         return value.upper()
 
-    @field_validator("mlflow_registry_uri", "secret_key", "admin_password", mode="before")
+    @field_validator(
+        "mlflow_registry_uri", "secret_key", "admin_password", "encryption_key", mode="before"
+    )
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
         return None if value == "" else value
@@ -164,6 +247,8 @@ class Settings(BaseSettings):
                     f"DRIFTWISE_SECRET_KEY {problem}. Generate one with: "
                     'python -c "import secrets; print(secrets.token_urlsafe(48))"'
                 )
+            if self.encryption_key and (problem := secret_key_problem(self.encryption_key)):
+                raise ConfigurationError(f"DRIFTWISE_ENCRYPTION_KEY {problem}")
             if "*" in self.cors_origin_list:
                 raise ConfigurationError(
                     "DRIFTWISE_CORS_ORIGINS must list explicit origins in production, not '*'"

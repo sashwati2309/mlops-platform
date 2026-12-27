@@ -268,18 +268,23 @@ def test_scheduler_enqueues_due_checks_without_duplicates(
     policies.get_policy(session, "sched")
     policies.update_policy(session, "off", {"enabled": False}, actor="t")
     policies.get_policy(session, "ghost")  # policy for a model that no longer exists
+    # Drift checks only: accuracy checks have their own test (test_accuracy.py).
+    drift_only = ctx.settings.model_copy(update={"features": "accuracy_alerts=off"})
 
-    first = scheduler.tick(session)
+    def tick(**kw: Any) -> list[int]:
+        return scheduler.tick(session, settings=drift_only, **kw)
+
+    first = tick()
     assert len(first) == 1
-    assert scheduler.tick(session) == []  # queued check blocks a duplicate
+    assert tick() == []  # queued check blocks a duplicate
     jobs.finish(session, first[0], status="succeeded")
-    assert scheduler.tick(session) == []  # not due yet (interval 60 min)
+    assert tick() == []  # not due yet (interval 60 min)
     later = utcnow() + timedelta(minutes=61)
-    second = scheduler.tick(session, now=later)
+    second = tick(now=later)
     assert len(second) == 1
     retrain = jobs.enqueue(session, "retrain_pipeline", model_name="sched")
     jobs.cancel(session, second[0])
-    assert scheduler.tick(session, now=later + timedelta(minutes=61)) == []  # retrain active
+    assert tick(now=later + timedelta(minutes=61)) == []  # retrain active
     jobs.cancel(session, retrain.id)
     created = jobs.get_job(session, first[0])
     assert created.trigger == "schedule"

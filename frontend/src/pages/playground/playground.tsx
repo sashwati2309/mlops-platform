@@ -1,9 +1,22 @@
-import { Check, Dices, Loader2, RotateCcw, Sparkles, Waves, X, Zap } from "lucide-react";
+import {
+  Check,
+  CircleQuestionMark,
+  Dices,
+  FileSpreadsheet,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+  Waves,
+  X,
+  Zap,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { SERIES } from "@/components/charts/chart-kit";
+import { Explanation } from "@/components/common/explanation";
+import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
@@ -201,11 +214,15 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
   const { can } = useAuth();
   const recent = usePredictions(model.name, { limit: 8 }, { refetchInterval: 5000 });
   const [result, setResult] = useState<PredictResponse | null>(null);
+  /** The inputs behind `result`; the form may have changed since. */
+  const [scored, setScored] = useState<Values>({});
+  const [explaining, setExplaining] = useState(false);
   const [lang, setLang] = useState("curl");
 
   const run = async (v: Values = values) => {
     try {
       setResult(await predict.mutateAsync({ instances: [v], return_probabilities: true }));
+      setScored(v);
     } catch (err) {
       toastError(err, { title: "Prediction failed" });
     }
@@ -442,6 +459,25 @@ function PlaygroundForm({ model }: { model: ModelDetail }) {
             {result ? (
               <>
                 <ProbabilityBars result={result} classes={model.class_names} />
+                <IfFeature feature="explanations">
+                  <div className="space-y-3">
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      aria-expanded={explaining}
+                      onClick={() => setExplaining(!explaining)}
+                    >
+                      <CircleQuestionMark /> Why this prediction?
+                    </Button>
+                    {explaining && (
+                      <Explanation
+                        model={model.name}
+                        version={result.model_version}
+                        instance={scored}
+                      />
+                    )}
+                  </div>
+                </IfFeature>
                 <FeedbackControls key={result.predictions[0]!.id} model={model} result={result} />
                 <p className="font-mono text-[11px] text-muted-foreground">
                   id {result.predictions[0]!.id}
@@ -512,18 +548,29 @@ export default function PlaygroundPage() {
         title="Playground"
         description="Send a request to any champion model, see class probabilities, and label the result — exactly what your services do through the API."
         actions={
-          <Select value={name} onValueChange={(v) => setParams({ model: v }, { replace: true })}>
-            <SelectTrigger className="w-full sm:w-72" aria-label="Model">
-              <SelectValue placeholder="Choose a model" />
-            </SelectTrigger>
-            <SelectContent>
-              {(models.data ?? []).map((m) => (
-                <SelectItem key={m.name} value={m.name}>
-                  {m.display_name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <IfFeature feature="batch_scoring">
+              {name && (
+                <Button variant="secondary" asChild>
+                  <Link to={`/models/${name}/batch`}>
+                    <FileSpreadsheet /> Score a file
+                  </Link>
+                </Button>
+              )}
+            </IfFeature>
+            <Select value={name} onValueChange={(v) => setParams({ model: v }, { replace: true })}>
+              <SelectTrigger className="w-full sm:w-72" aria-label="Model">
+                <SelectValue placeholder="Choose a model" />
+              </SelectTrigger>
+              <SelectContent>
+                {(models.data ?? []).map((m) => (
+                  <SelectItem key={m.name} value={m.name}>
+                    {m.display_name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         }
       />
       {model.isError ? (

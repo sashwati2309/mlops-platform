@@ -10,7 +10,8 @@ is deployed, and where to extend it. Design decisions are recorded as
 1. [System context](#1-system-context)
 2. [Components](#2-components)
 3. [Backend layering](#3-backend-layering)
-4. [Request flow: a prediction](#4-request-flow-a-prediction)
+4. [Request flow: a prediction](#4-request-flow-a-prediction) ·
+   [Shadow tests: scoring in the background](#shadow-tests-scoring-in-the-background)
 5. [The closed loop](#5-the-closed-loop)
 6. [Job lifecycle](#6-job-lifecycle)
 7. [Data model](#7-data-model)
@@ -78,6 +79,8 @@ flowchart TB
 | **Postgres** | `postgres:16-alpine` | Application database (`driftwise`) and MLflow's backend store (`mlflow`). |
 | **MLflow server** | MLflow 3 | Experiments, runs, metrics, the model registry (aliases, tags), artifact proxy. |
 | **Object store** | RustFS (S3-compatible; MinIO or AWS S3 also work) | Model artifacts and run JSON artifacts, bucket created by the one-shot `objectstore-init`. |
+| **JupyterLab** (`notebooks` container, optional) | `docker/notebooks.Dockerfile`, profile `notebooks` | Notebooks for exploring data and trying models. Calls the REST API with a user's API key and MLflow over HTTP; no database or storage credentials. The console only links to it. |
+| **MCP server** (`driftwise-mcp`, optional) | Python process on a user's computer, or the `mcp` container | Read-only tools for AI programs. A client of the REST API: it uses the caller's API key and has no access to the database, MLflow or secrets. |
 | **Dev mode** (`driftwise dev`) | one process | API + in-process worker thread, SQLite for both the app DB and MLflow, local artifact folder. Same code paths. |
 
 ## 3. Backend layering
@@ -141,6 +144,60 @@ Key properties:
 * **Cheap logging.** One database insert per request (not an MLflow run per prediction), with
   the request id, latency and source (`api`, `ui`, `simulator`) — the raw material for drift
   checks, live accuracy and retraining.
+
+### Shadow tests: scoring in the background
+
+A [shadow test](user-guide.md#shadow-tests) lets a candidate answer a sample of live requests next
+to the champion. The rule is that the champion's caller must not notice: not in the answer, not in
+the latency, not in an error. So the candidate never runs inside the request.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client
+  participant A as API request thread
+  participant Q as Shadow queue (bounded)
+  participant W as Shadow scorer threads
+  participant D as Database
+  C->>A: POST /models/m/predict
+  A->>A: champion predicts, rows written, commit
+  A->>A: offer(): which test runs? (cached per process) · sampled? (random < rate)
+  alt sampled and the queue has room
+    A->>Q: put_nowait(copy of the feature matrix, prediction ids, champion classes)
+  else queue full
+    A->>A: count a drop (in memory)
+  end
+  A-->>C: the champion's answer, unchanged
+  W->>Q: take the next request
+  W->>W: load the candidate (small LRU cache), predict_proba, time it
+  W->>D: one shadow_predictions row per row (linked to predictions.id), counters += n
+  W->>W: budget reached, or a gate test has enough evidence? finish the test
+```
+
+* **Nothing waits for the candidate.** `offer()` is in-memory work (a cached lookup, a random
+  number and `put_nowait`) done after the response's rows are committed. The cache of which test
+  runs is re-read at most every `DRIFTWISE_SHADOW_REFRESH_SECONDS` (one indexed query, by one
+  request at a time; the others use the cached value), and right away in the process that starts or
+  stops a test or switches the feature.
+* **Overload sheds work, never latency.** The queue holds `DRIFTWISE_SHADOW_QUEUE_SIZE` requests for
+  `DRIFTWISE_SHADOW_WORKERS` daemon threads. A sampled request that finds it full is dropped and
+  counted (`dropped`, `driftwise_shadow_requests_total{outcome="dropped"}`); drops are written by the
+  scorers, never by the request. A slow candidate therefore means fewer shadow rows, not slower
+  answers.
+* **Failures stay in the shadow.** An exception while loading or scoring the candidate increments
+  `errors` and stores `last_error`; the request already has its answer.
+* **Comparisons come from the database.** Agreement, labelled accuracy (joining
+  `shadow_predictions` to `predictions.label`) and latency percentiles are computed when the test is
+  read, by the pure functions in `core/shadow.py`, and judged with the model's policy. Labels that
+  arrive later through `/feedback` are counted without any extra bookkeeping.
+* **Closing.** The scorer finishes a test when its request budget is used, and, for a test the gate
+  started, when it has enough rows (and labels). The worker's scheduler tick closes tests whose end
+  time passed and those of archived models. A gate test that passes promotes its candidate (with
+  auto-promote) under the model lock, only if the champion is still the one it was compared with;
+  one that fails on agreement or accuracy rejects it.
+* **Several API processes** each run their own queue and scorers; counters are updated with
+  `UPDATE … SET n = n + k`, so they add up. A request budget may be overshot by at most the
+  requests already queued in other processes.
 
 ## 5. The closed loop
 
@@ -227,7 +284,8 @@ stateDiagram-v2
   `cancel_requested` and checks it between steps.
 * **Heartbeats.** Workers write `worker_heartbeats`; running jobs of a worker silent for two
   minutes are marked failed. `/system/health` reports the worker as down without heartbeats.
-* **Job types:** `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`.
+* **Job types:** `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`,
+  `batch_predict`.
   **Triggers:** `manual`, `api`, `schedule`, `drift`, `seed`.
 
 ### Alert delivery
@@ -275,6 +333,9 @@ erDiagram
   ml_models ||--o{ events : "audited in"
   ml_models ||--o{ datasets : "owns"
   jobs |o--o{ drift_reports : produces
+  ml_models ||--o{ shadow_tests : "tries candidates in"
+  shadow_tests ||--o{ shadow_predictions : records
+  predictions ||--o{ shadow_predictions : "answered again in"
 
   users {
     int id PK
@@ -373,6 +434,29 @@ erDiagram
     bool auto_promote
     string promotion_metric
     float promotion_min_delta
+  }
+  shadow_tests {
+    int id PK
+    string model_name
+    int version "the candidate"
+    int champion_version "when it started"
+    string status "running, stopped or completed"
+    float sample_rate
+    int max_requests "nullable"
+    datetime ends_at "nullable"
+    string origin "manual or gate"
+    int requests_sampled
+    int dropped
+    int errors
+    json result "frozen at the end"
+  }
+  shadow_predictions {
+    int id PK
+    int test_id FK
+    string prediction_id FK
+    string prediction "the candidate's class"
+    bool agrees
+    float latency_ms
   }
   alert_channels {
     int id PK
@@ -483,8 +567,17 @@ flowchart TB
     seed["seed (one-shot)"]
     sim["simulator"]
   end
+  subgraph ai["--profile mcp"]
+    mcp["mcp :8090"]
+  end
+  subgraph nb["--profile notebooks"]
+    notebooks["notebooks :8888<br/>JupyterLab"]
+  end
   seed --> api
   sim --> api
+  mcp --> api
+  notebooks --> api
+  notebooks --> mlflow
 ```
 
 * **Start-up order** is enforced with health checks: `postgres` healthy → object store healthy →
@@ -523,6 +616,7 @@ Sizing, TLS, backups, upgrades and the production checklist: [deployment guide](
 | [0004](adr/0004-react-console.md) | **React + TypeScript console** replaces Streamlit | Product-grade UX, routing, auth, accessibility, testability, a mock mode. |
 | [0005](adr/0005-postgres-and-minio.md) | **Postgres** for state, **S3-compatible** storage for artifacts, SQLite for dev | Production-grade defaults with a zero-dependency dev mode. The bundled S3 server is now RustFS; MinIO remains a drop-in. |
 | [0006](adr/0006-monorepo-layout.md) | **Monorepo** with `backend/` and `frontend/` | One version, one CI, contract changes land atomically. |
+| [0007](adr/0007-polling-over-websockets.md) | **Polling** for live data, not WebSockets | No broker or open connections; two or three seconds of delay are fine. |
 
 Further deliberate trade-offs, documented in the handoff logs:
 

@@ -403,6 +403,27 @@ def test_crud_never_returns_the_url_or_the_secret(
     assert client.delete(url, headers=auth.admin).status_code == 404
 
 
+def test_every_emitted_event_type_can_be_chosen_for_a_channel(client: Any, auth: Any) -> None:
+    """Each ``events.emit`` call names a type that a channel's filter accepts."""
+    import re
+    from pathlib import Path
+
+    import driftwise
+    from driftwise.services import events
+
+    root = Path(driftwise.__file__).parent
+    emitted = {
+        m.group(1)
+        for path in root.rglob("*.py")
+        for m in re.finditer(r'\bemit\(\s*\w+,\s*"([a-z_]+\.[a-z_]+)"', path.read_text("utf-8"))
+    }
+    assert {"ai.settings_changed", "shadow.started", "demo.started"} <= emitted
+    assert emitted <= set(events.EVENT_TYPES)
+    body = {"name": "ai", "url": "http://127.0.0.1/hook", "event_types": ["ai."]}
+    response = client.post(API, json=body, headers=auth.admin)
+    assert response.status_code == 201, response.text
+
+
 @pytest.mark.parametrize(
     ("change", "field"),
     [
@@ -475,3 +496,46 @@ def test_drift_and_failures_reach_a_channel_end_to_end(
     alerts.Dispatcher(ctx).run_once()
     types = [b["event"]["type"] for b in receiver.bodies()]
     assert types == ["model.created", "model.trained", "model.promoted"]
+
+
+def test_a_live_drift_check_alerts_but_replayed_history_does_not(
+    client: Any, auth: Any, ctx: Any, run_jobs: Any, model_name: str, receiver: Receiver
+) -> None:
+    """Drift events used to carry the report's time, which marked them as replayed history."""
+    from driftwise.services import models as model_service
+    from driftwise.services import monitoring, policies, simulation
+    from tests.conftest import create_trained_model
+
+    create_trained_model(client, auth.editor, run_jobs, model_name)
+    _channel(ctx, receiver.url, event_types=["drift.", "retrain."])
+    t0 = utcnow() - timedelta(hours=5)
+    with ctx.db.session() as s:
+        model = model_service.get_model(s, model_name)
+        simulation.simulate(ctx, s, model, n=200, drift=0.9, seed=1, created_at=t0,
+                            drift_features=["petal_length", "petal_width"])  # fmt: skip
+        replayed = monitoring.run_drift_check(
+            ctx, s, model, window_start=t0, now=t0 + timedelta(hours=1), min_samples=50,
+            allow_auto_retrain=False,
+        )  # fmt: skip
+        assert replayed.report is not None
+        assert replayed.report.dataset_drift
+        assert _deliveries(ctx) == []
+        # The same drift, checked live: back to "no drift" first, so the state changes again.
+        simulation.simulate(ctx, s, model, n=200, drift=0.0, seed=2,
+                            created_at=t0 + timedelta(hours=2))  # fmt: skip
+        monitoring.run_drift_check(
+            ctx, s, model, window_start=t0 + timedelta(hours=1), now=t0 + timedelta(hours=3),
+            min_samples=50,
+        )  # fmt: skip
+        simulation.simulate(ctx, s, model, n=200, drift=0.9, seed=3,
+                            drift_features=["petal_length", "petal_width"])  # fmt: skip
+        policies.update_policy(s, model_name, {"window_hours": 1}, actor="t")
+        live = monitoring.run_drift_check(ctx, s, model, min_samples=50)
+    assert live.report is not None
+    assert live.report.dataset_drift
+    assert live.retrain_job_id is not None
+    alerts.Dispatcher(ctx).run_once()
+    assert [b["event"]["type"] for b in receiver.bodies()] == [
+        "drift.detected",
+        "retrain.triggered",
+    ]

@@ -9,6 +9,42 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Feature switches:** admins turn optional parts on and off under Settings → Features. Operators can
+  fix a part with `DRIFTWISE_FEATURES`. The Experiments page and the Playground are the first two.
+- **System map and Live page:** the map shows the whole loop, from data to retraining, with the state of
+  each step. The Live page shows predictions per second, latency, right answers, jobs and events, updated
+  every two seconds (`GET /api/v1/live`). Both cover all models or one, and each has a feature switch.
+- **Model cards:** a one-page summary per version (purpose, limits, data, scores, approval, live
+  health) to read, print or download as Markdown.
+- **"Why this prediction?"** in the Playground and the prediction log: how far each input pushed the
+  result (`POST /models/{name}/explain`).
+- **Batch predictions:** upload a CSV and download it with predictions (console and
+  `POST /batch-predictions`). Files are deleted after `DRIFTWISE_BATCH_RETENTION_DAYS`.
+- **Accuracy alerts:** a scheduled check of the champion's live accuracy on labelled predictions,
+  next to the drift check. Below an absolute floor or a set distance under the champion's hold-out
+  accuracy, Driftwise records `accuracy.dropped` for the alert channels, queues a retrain with the
+  trigger `accuracy`, or both; `accuracy.recovered` follows when it is back. Too few labels decide
+  nothing. Policy fields `accuracy_*`, `GET /models/{name}/accuracy`, job type `accuracy_check`, a
+  status badge, a card on the Monitoring tab and a threshold line on the accuracy chart. Feature
+  switch `accuracy_alerts`. Database version 0011.
+- **Lineage:** each version traced from its dataset and training job through its MLflow run to the
+  predictions it served and the drift reports about them, on the version page and as a layer on the
+  system map, with a list view for phones and screen readers (`GET /models/{name}/lineage`).
+- **Data checks before training:** missing values, types, ranges and new classes, compared with the
+  reference's profile. Results show on the job and dataset pages; the policy field
+  `data_check_policy` decides whether problems warn or block the training. Datasets can be checked by
+  hand (`POST /datasets/{id}/checks`). Migration `0012`.
+- **Try all algorithms:** a `tune` job trains every algorithm over a small grid or random search
+  (bounded, seeded, with a time budget), logs each trial as a nested MLflow run, registers the best
+  as a candidate and runs the normal promotion gate. The job page shows a leaderboard.
+- **Shadow tests:** a challenger answers a share of live requests in the background, next to the
+  champion, and the console compares agreement, accuracy on labelled rows and latency as they come in
+  (`/models/{name}/shadow-tests`). Callers only get the champion's answer and never wait for the
+  shadow; a slow or failing shadow is dropped or counted. The promotion gate can require a passed
+  shadow test (`require_shadow` in the policy, decision `shadow_not_passed`): the winning candidate
+  then waits as the challenger, is tested and promoted or rejected by the result. Feature switch
+  `shadow`; settings `DRIFTWISE_SHADOW_WORKERS`, `DRIFTWISE_SHADOW_QUEUE_SIZE`,
+  `DRIFTWISE_SHADOW_REFRESH_SECONDS`; migration `0013`.
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for
@@ -20,9 +56,63 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Helm chart** for Kubernetes in `deploy/helm/driftwise`, with bundled or external Postgres and
   object storage, network policies and the `restricted` pod security standard. See
   [the Kubernetes guide](docs/kubernetes.md).
+- **Limited API keys:** a key gets an access level (`read`, `predict` or `full`) and an optional expiry.
+  Existing keys keep full access. The new **Connect** page shows the address, the way to a key and
+  code for curl, Python and JavaScript with a real example.
+- **Python client** in `clients/python`: predict, send feedback, follow jobs and read drift reports.
+- **MCP server:** Claude and other AI tools can read the workspace and answer questions about it, with an
+  API key and without changing anything. `driftwise-mcp` runs on a user's computer, or for a team with
+  `make mcp`. Off by default (Settings → Features).
+- **AI connection** under Settings → AI (admins): Claude, OpenAI, Gemini, Vertex AI (service account
+  `service.json`) or any OpenAI-compatible server (vLLM, Ollama, LM Studio, gateways), with a connection
+  test, a monthly token limit and usage per part. Keys are encrypted at rest (`DRIFTWISE_ENCRYPTION_KEY`,
+  `driftwise rotate-secrets`; in the Helm chart `secrets.encryptionKey` and `secrets.encryptionOldKeys`)
+  and never returned or logged. Single predictions are only sent when an
+  admin allows it.
+- **Insights:** short notes next to the overview, a model and a drift report, rule-based without an AI
+  and written by the AI from the same numbers with one (notes with other numbers are dropped). Feature
+  `ai_insights`, off by default.
+- **Assistant:** a side panel that answers questions about the workspace with streamed answers, read-only
+  tools that run with the asker's rights, links to the data it used, and a chat history per user. Feature
+  `ai_assistant`, off by default. New settings `DRIFTWISE_ENCRYPTION_KEY`,
+  `DRIFTWISE_ENCRYPTION_OLD_KEYS` and `DRIFTWISE_AI_TIMEOUT_SECONDS`; database version `0010`.
+- **Simulate drift:** a button for editors on the model page and the system map sends made-up drifted
+  traffic, checks it and lets the normal loop retrain and decide, so an audience can watch the loop at
+  work. Clearly marked as simulated; one story per model at a time, with a cooldown
+  (`DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`). `POST /models/{name}/demo-story`, and
+  `scripts/demo-story.sh` / `.ps1` for presenters.
+- **JupyterLab workspace (optional):** `make notebooks` starts JupyterLab with the Python client,
+  MLflow and scikit-learn, and three example notebooks. It binds to `127.0.0.1`, always needs a token
+  or password and gets no platform secrets. With `DRIFTWISE_NOTEBOOK_URL` and the switch *Notebooks*
+  on, the console links to it and offers "Open in notebook" code for models and datasets.
+  The image installs from its own lock (`docker/notebooks/requirements.lock`), compiled against the
+  backend's lock so shared libraries have the platform's versions.
+
+### Changed
+
+- **User guide rewritten for 1.1:** a [tour in 10 minutes](docs/user-guide.md#tour-in-10-minutes)
+  with the demo and **Simulate drift**, every screen and feature grouped by task, a *Needs* line per
+  feature (role and feature switch), the Python client, what the AI parts share and their limits,
+  screenshots of the 1.1 screens in both themes, and
+  [troubleshooting per feature](docs/user-guide.md#troubleshooting). The old tutorial is kept as
+  [The closed loop by hand](docs/user-guide.md#the-closed-loop-by-hand); its old link still works.
+- `require_feature` checks only that the caller is signed in; role, key access and the session-only rule
+  stay with each route, so a switch never changes which error a key gets.
+- **Console on phones:** tables keep their most important columns in view, the version timeline and
+  long button rows wrap properly, and the active settings tab is scrolled into view.
+- Comparing versions starts with the champion and the newest other version already selected.
+- Every page has its own browser-tab title. Experiment charts show times when runs are close together.
 
 ### Fixed
 
+- **Alerts:** drift events of live drift checks (`drift.detected`, `drift.cleared` and the
+  `retrain.triggered` they cause) never reached alert channels, because they were stored like the
+  demo's back-dated history.
+- **Alerts:** the "Only about" choices of an alert channel now cover every kind of event, including
+  the new ones: data checks, shadow tests, the AI connection, feature switches, the demo story,
+  reference data and alert channels. Before, a channel could only be narrowed to them through the API.
+- The content security policy blocked the script that applies the saved theme, so every page logged
+  an error and could flash in the wrong theme. The script is now a file of its own.
 - **Promotion gate:** two trainings of one model on different workers, or a promotion or rollback
   during a training, could let a candidate replace a champion it was never compared with.
 - **Last admin:** two concurrent requests could remove the last two admins.
@@ -40,6 +130,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `backups/`, which the backup guide creates in the repository folder, is now ignored by git, so a
   database dump cannot be committed by accident.
 - The optional `[evidently]` extra installed a pandas version that Evidently cannot use.
+- **Drift alerts:** drift checks never sent `drift.detected`, `drift.cleared` and `retrain.triggered`
+  to alert channels, because these events were stored like replayed history. Only the demo seed's
+  history is skipped now.
 
 ## [1.0.0] - Unreleased
 

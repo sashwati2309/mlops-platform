@@ -6,7 +6,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useJobs, useSystemInfo } from "@/lib/api/hooks";
 import { IS_MOCK } from "@/lib/env";
 import { cn } from "@/lib/utils";
-import { NAV, type NavItem } from "./nav";
+import { useNav, type NavItem } from "./nav";
 
 function NavEntry({
   item,
@@ -88,9 +88,10 @@ export function SidebarNav({
 }) {
   const jobs = useJobs({ status: "running", limit: 5 });
   const running = jobs.data?.total ?? 0;
+  const nav = useNav();
   return (
     <nav aria-label="Main" className="flex flex-col gap-5">
-      {NAV.map((group, gi) => (
+      {nav.map((group, gi) => (
         <div key={gi} className="flex flex-col gap-0.5">
           {group.label && !collapsed && (
             <p className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
@@ -153,7 +154,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   return (
     <aside
       className={cn(
-        "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out lg:flex",
+        "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out lg:flex print:hidden",
         collapsed ? "w-[60px]" : "w-60",
       )}
     >

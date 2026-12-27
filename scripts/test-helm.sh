@@ -42,6 +42,12 @@ helm install dw "$chart" -n "$ns" "${values[@]}" --wait --timeout 10m >/dev/null
 step "helm test: console, sign-in and health through the web pod"
 helm test dw -n "$ns" --timeout 2m | grep Phase
 
+step "The api and the worker get the dedicated encryption key from the Secret"
+for deploy in api worker; do
+  kubectl -n "$ns" exec "deploy/$name-$deploy" -- python -c \
+    "from driftwise.config import get_settings as s; assert s().encryption_key, 'no key'; print('ok')"
+done
+
 step "A model trains: worker, MLflow and object store work together"
 # shellcheck disable=SC2016 # the variables are Python's
 kubectl -n "$ns" exec -i "deploy/$name-api" -- python - <<'PY'

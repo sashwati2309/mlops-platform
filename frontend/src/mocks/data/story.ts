@@ -9,10 +9,11 @@
  *    log-loss guardrail rejected it.
  *  - breast-cancer-screening: stable. A better challenger (v4) is waiting for human review
  *    because auto-promote is off for this clinical model.
- *  - wine-cultivar-classifier: mild ongoing drift on colour intensity and hue (warning), and a
- *    training job is running right now.
+ *  - wine-cultivar-classifier: mild ongoing drift on colour intensity and hue (warning). Live
+ *    accuracy has been below its threshold for about a day (an accuracy alert), and a training
+ *    job is running right now.
  */
-import type { Algorithm, Policy } from "@/lib/api/types";
+import type { Algorithm, ModelCardTexts, Policy } from "@/lib/api/types";
 import { clamp } from "@/lib/utils";
 import { BREAST_CANCER, IRIS, WINE, type DatasetDef } from "./datasets";
 
@@ -54,6 +55,8 @@ export interface ModelStory {
   latencyMs: number;
   labelFraction: number;
   policy: Partial<Policy>;
+  /** What editors wrote on the model card. */
+  card?: ModelCardTexts;
   importance: Record<string, number>;
   versions: VersionSpec[];
   /** Production drift in "drift units" for a feature at a time. */
@@ -101,6 +104,13 @@ export const STORIES: ModelStory[] = [
       promotion_metric: "accuracy",
       promotion_min_delta: 0.005,
       include_feedback: true,
+    },
+    card: {
+      purpose: "Tells the grading line which iris species is on the belt.",
+      intended_use:
+        "Sorting on the grading line, with a person checking a sample every hour. Not for plants outside the three species.",
+      limitations:
+        "Learned from 150 flowers of three species. A flower of any other species still gets one of the three names.",
     },
     importance: { petal_width: 0.44, petal_length: 0.41, sepal_length: 0.11, sepal_width: 0.04 },
     versions: [
@@ -322,6 +332,8 @@ export const STORIES: ModelStory[] = [
       promotion_metric: "accuracy",
       promotion_min_delta: 0.005,
       include_feedback: true,
+      // Few labels a day: two days of them give a steadier accuracy reading.
+      accuracy_window_hours: 48,
     },
     importance: {
       proline: 0.19,

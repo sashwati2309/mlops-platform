@@ -14,6 +14,7 @@ from typing import Any
 import jwt
 import pytest
 
+from driftwise.api.deps import Viewer
 from driftwise.db.models import User
 from driftwise.services import security
 from tests.conftest import PASSWORD
@@ -316,9 +317,13 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("DELETE", f"{API}/alert-channels/{{channel_id}}"): "admin",
     ("POST", f"{API}/alert-channels/{{channel_id}}/test"): "admin",
     ("GET", f"{API}/system/health"): "viewer",
+    ("GET", f"{API}/system/features"): "viewer",
+    ("GET", f"{API}/system/notebooks"): "viewer",
+    ("PATCH", f"{API}/system/features/{{key}}"): "admin",
     ("POST", f"{API}/auth/password"): "viewer",
     ("GET", f"{API}/events"): "viewer",
     ("GET", f"{API}/overview"): "viewer",
+    ("GET", f"{API}/live"): "viewer",
     ("GET", f"{API}/models"): "viewer",
     ("POST", f"{API}/models"): "editor",
     ("GET", f"{API}/models/{{name}}"): "viewer",
@@ -327,6 +332,14 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("GET", f"{API}/models/{{name}}/compare"): "viewer",
     ("GET", f"{API}/models/{{name}}/versions/{{version}}"): "viewer",
     ("POST", f"{API}/models/{{name}}/versions/{{version}}/promote"): "editor",
+    ("GET", f"{API}/models/{{name}}/versions/{{version}}/card"): "viewer",
+    ("PUT", f"{API}/models/{{name}}/card"): "editor",
+    ("GET", f"{API}/models/{{name}}/lineage"): "viewer",
+    ("GET", f"{API}/models/{{name}}/shadow-tests"): "viewer",
+    ("POST", f"{API}/models/{{name}}/shadow-tests"): "editor",
+    ("GET", f"{API}/models/{{name}}/shadow-tests/{{test_id}}"): "viewer",
+    ("POST", f"{API}/models/{{name}}/shadow-tests/{{test_id}}/stop"): "editor",
+    ("GET", f"{API}/models/{{name}}/shadow-tests/{{test_id}}/rows"): "viewer",
     ("POST", f"{API}/models/{{name}}/rollback"): "editor",
     ("POST", f"{API}/models/{{name}}/archive"): "editor",
     ("POST", f"{API}/models/{{name}}/restore"): "editor",
@@ -334,6 +347,9 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("PUT", f"{API}/models/{{name}}/policy"): "editor",
     ("POST", f"{API}/models/{{name}}/reference"): "editor",
     ("POST", f"{API}/models/{{name}}/predict"): "editor",
+    ("POST", f"{API}/models/{{name}}/explain"): "editor",
+    ("POST", f"{API}/batch-predictions"): "editor",
+    ("GET", f"{API}/batch-predictions/{{job_id}}/download"): "editor",
     ("GET", f"{API}/models/{{name}}/predictions"): "viewer",
     ("POST", f"{API}/predictions/{{prediction_id}}/feedback"): "editor",
     ("POST", f"{API}/models/{{name}}/feedback"): "editor",
@@ -342,7 +358,10 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("GET", f"{API}/models/{{name}}/drift/reports"): "viewer",
     ("GET", f"{API}/drift/reports/{{report_id}}"): "viewer",
     ("POST", f"{API}/models/{{name}}/drift/check"): "editor",
+    ("POST", f"{API}/models/{{name}}/demo-story"): "editor",
+    ("GET", f"{API}/models/{{name}}/demo-story"): "viewer",
     ("GET", f"{API}/models/{{name}}/drift/timeline"): "viewer",
+    ("GET", f"{API}/models/{{name}}/accuracy"): "viewer",
     ("GET", f"{API}/monitoring/summary"): "viewer",
     ("GET", f"{API}/jobs"): "viewer",
     ("POST", f"{API}/jobs"): "editor",
@@ -355,11 +374,74 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("POST", f"{API}/datasets"): "editor",
     ("GET", f"{API}/datasets/{{dataset_id}}"): "viewer",
     ("DELETE", f"{API}/datasets/{{dataset_id}}"): "admin",
+    ("GET", f"{API}/ai/status"): "viewer",
+    ("GET", f"{API}/ai/settings"): "admin",
+    ("PUT", f"{API}/ai/settings"): "admin",
+    ("DELETE", f"{API}/ai/settings"): "admin",
+    ("POST", f"{API}/ai/settings/test"): "admin",
+    ("GET", f"{API}/ai/usage"): "admin",
+    ("GET", f"{API}/insights/overview"): "viewer",
+    ("GET", f"{API}/insights/models/{{name}}"): "viewer",
+    ("GET", f"{API}/insights/drift-reports/{{report_id}}"): "viewer",
+    ("GET", f"{API}/assistant/conversations"): "viewer",
+    ("POST", f"{API}/assistant/conversations"): "viewer",
+    ("GET", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
+    ("PATCH", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
+    ("DELETE", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
+    ("POST", f"{API}/assistant/conversations/{{conversation_id}}/messages"): "viewer",
+    ("POST", f"{API}/datasets/{{dataset_id}}/checks"): "editor",
 }
 ROLE_LEVELS = ["viewer", "editor", "admin"]
 
+#: Operations no API key may use, whatever its level.
+SESSION_ONLY = {
+    op
+    for op in SPEC_ROLES
+    if op[1].startswith(
+        (
+            f"{API}/users",
+            f"{API}/api-keys",
+            f"{API}/alert-channels",
+            f"{API}/ai/settings",
+            f"{API}/ai/usage",
+            f"{API}/assistant",
+        )
+    )
+} | {("POST", f"{API}/auth/password"), ("PATCH", f"{API}/system/features/{{key}}")}
+#: Parts that start switched off; the route checks below switch them on first.
+OFF_BY_DEFAULT = ("ai_insights", "ai_assistant")
+
+
+def _switch_on_optional_parts(client: Any, auth: Any) -> None:
+    for key in OFF_BY_DEFAULT:
+        r = client.patch(f"{API}/system/features/{key}", json={"enabled": True}, headers=auth.admin)
+        assert r.status_code == 200, r.text
+
+
+#: Write operations a `predict` key may use. Every other write needs `full`: a new entry here is a
+#: conscious decision (``@predict_access`` on the route).
+PREDICT_ACCESS = {
+    ("POST", f"{API}/models/{{name}}/predict"),
+    ("POST", f"{API}/models/{{name}}/explain"),
+    ("POST", f"{API}/batch-predictions"),
+    ("POST", f"{API}/predictions/{{prediction_id}}/feedback"),
+    ("POST", f"{API}/models/{{name}}/feedback"),
+}
+ACCESS_LEVELS = ["read", "predict", "full"]
+
+
+def _switch_everything_on(client: Any, auth: Any) -> None:
+    """Parts that start off (notebooks) would answer 403 feature_disabled to every role."""
+    for f in client.get(f"{API}/system/features", headers=auth.admin).json():
+        if not f["enabled"]:
+            r = client.patch(
+                f"{API}/system/features/{f['key']}", json={"enabled": True}, headers=auth.admin
+            )
+            assert r.status_code == 200, r.text
+
 
 def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) -> None:
+    _switch_everything_on(client, auth)
     operations = {
         (method.upper(), path)
         for path, ops in app.openapi()["paths"].items()
@@ -367,6 +449,7 @@ def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) ->
         if method in HTTP_METHODS
     } - PUBLIC_ROUTES
     assert operations == set(SPEC_ROLES), operations ^ set(SPEC_ROLES)
+    _switch_on_optional_parts(client, auth)
     for (method, path), minimum in sorted(SPEC_ROLES.items()):
         for role in ROLE_LEVELS:
             r = client.request(method, _concrete(path), headers=auth.headers(role), json={})
@@ -376,3 +459,83 @@ def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) ->
                 assert r.json()["error"]["details"]["required_role"] == minimum
             else:
                 assert r.status_code != 403, (role, method, path, r.text)
+
+
+def _key(client: Any, headers: dict[str, str], **body: Any) -> dict[str, str]:
+    r = client.post(f"{API}/api-keys", json={"name": "k", **body}, headers=headers)
+    assert r.status_code == 201, r.text
+    return {"X-API-Key": r.json()["key"]}
+
+
+@pytest.mark.parametrize("access", ACCESS_LEVELS)
+def test_every_route_enforces_the_access_level_of_a_key(
+    client: Any, auth: Any, access: str
+) -> None:
+    _switch_everything_on(client, auth)
+    key = _key(client, auth.admin, access=access)  # an admin's key: the role never interferes
+    _switch_on_optional_parts(client, auth)
+    for method, path in sorted(SPEC_ROLES):
+        r = client.request(method, _concrete(path), headers=key, json={})
+        where = (access, method, path, r.status_code, r.text)
+        if (method, path) in SESSION_ONLY:
+            assert (r.status_code, r.json()["error"]["code"]) == (403, "session_required"), where
+            continue
+        op = (method, path)
+        needed = "read" if method == "GET" else "predict" if op in PREDICT_ACCESS else "full"
+        if ACCESS_LEVELS.index(access) < ACCESS_LEVELS.index(needed):
+            assert r.status_code == 403, where
+            error = r.json()["error"]
+            assert error["code"] == "insufficient_scope", where
+            assert error["details"] == {"required_access": needed, "key_access": access}
+        else:
+            assert r.status_code not in (401, 403), where
+
+
+def test_a_level_never_widens_the_owners_role(client: Any, auth: Any) -> None:
+    keys = [_key(client, auth.editor, access=a) for a in ("predict", "full")]
+    path = f"{API}/users/{_user_id(client, auth, 'editor')}"
+    client.patch(path, json={"role": "viewer"}, headers=auth.admin)
+    for key in keys:
+        r = client.post(f"{API}/models/x/predict", json={"instances": [{}]}, headers=key)
+        assert (r.status_code, r.json()["error"]["code"]) == (403, "forbidden")
+
+
+def test_a_new_write_route_needs_a_full_key(client: Any, auth: Any) -> None:
+    app = client.app
+
+    @app.post("/new-route")
+    def new_route(_: Viewer) -> str:
+        return "ok"
+
+    app.router.routes.insert(0, app.router.routes.pop())  # before a possible catch-all route
+    for access, status in (("read", 403), ("predict", 403), ("full", 200)):
+        key = _key(client, auth.admin, access=access)
+        assert client.post("/new-route", headers=key).status_code == status, access
+
+
+def test_an_expired_key_says_so(client: Any, auth: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from driftwise.services import users
+
+    created = client.post(
+        f"{API}/api-keys", json={"name": "k", "expires_in_days": 7}, headers=auth.editor
+    ).json()
+    assert created["access"] == "full"
+    expires = datetime.fromisoformat(created["expires_at"])
+    assert timedelta(days=6, hours=23) < expires - datetime.now(UTC) <= timedelta(days=7)
+    key = {"X-API-Key": created["key"]}
+    monkeypatch.setattr(users, "utcnow", lambda: expires - timedelta(seconds=1))
+    assert client.get(f"{API}/auth/me", headers=key).status_code == 200
+    monkeypatch.setattr(users, "utcnow", lambda: expires)
+    r = client.get(f"{API}/auth/me", headers=key)
+    assert (r.status_code, r.json()["error"]["code"]) == (401, "api_key_expired")
+    # Only the holder of the key learns that it expired.
+    unknown = client.get(f"{API}/auth/me", headers={"X-API-Key": "dw_" + "x" * 32})
+    assert unknown.json()["error"]["code"] == "invalid_api_key"
+
+
+@pytest.mark.parametrize(
+    "body", [{"access": "admin"}, {"access": ""}, {"expires_in_days": 0}, {"expires_in_days": 9999}]
+)
+def test_wrong_key_limits_are_refused(client: Any, auth: Any, body: dict[str, Any]) -> None:
+    r = client.post(f"{API}/api-keys", json={"name": "k", **body}, headers=auth.editor)
+    assert r.status_code == 422

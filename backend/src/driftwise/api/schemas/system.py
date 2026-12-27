@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import Field
@@ -19,6 +20,32 @@ class SystemInfo(Schema):
     max_upload_mb: float = Field(
         description="Largest dataset upload accepted (`MAX_UPLOAD_MB`), for client-side checks.",
         examples=[50],
+    )
+
+
+class Feature(Schema):
+    """An optional part of Driftwise."""
+
+    key: str = Field(examples=["live"])
+    label: str = Field(examples=["Live page"])
+    description: str
+    enabled: bool
+    default: bool
+    locked: bool = Field(description="Fixed by the server setting `DRIFTWISE_FEATURES`.")
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+
+class FeatureUpdate(Schema):
+    enabled: bool
+
+
+class NotebookLink(Schema):
+    """Where the optional JupyterLab workspace is (``DRIFTWISE_NOTEBOOK_URL``)."""
+
+    url: str | None = Field(
+        description="Opens in a new tab and needs its own token or password; null when not set.",
+        examples=["http://127.0.0.1:8888"],
     )
 
 

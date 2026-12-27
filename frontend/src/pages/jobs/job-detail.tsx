@@ -7,7 +7,11 @@ import { formatActor } from "@/components/common/event-item";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
+import { DataChecksCard } from "@/components/data-checks/data-checks-card";
+import { IfFeature } from "@/components/common/feature-gate";
+import { BatchDownloadButton } from "@/components/jobs/batch-download";
 import { JobStatusCell } from "@/components/jobs/job-status";
+import { TuningLeaderboard } from "@/components/jobs/tuning-leaderboard";
 import { GateDecisionCard } from "@/components/models/gate-decision";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -80,7 +84,20 @@ function ResultSummary({ job }: { job: Job }) {
     ]);
   if (r.n !== undefined) items.push(["Requests sent", r.n.toLocaleString()]);
   if (r.labeled !== undefined) items.push(["Labelled", r.labeled.toLocaleString()]);
+  if (r.n_rows !== undefined) {
+    items.push(["Rows", r.n_rows.toLocaleString()]);
+    items.push(["Rows without a prediction", (r.n_failed ?? 0).toLocaleString()]);
+    items.push(["Model version", `v${r.model_version}`]);
+    items.push(["Download", <BatchDownloadButton key="d" job={job} />]);
+  }
   if (r.skipped) items.push(["Outcome", "Skipped"]);
+  if (r.simulated)
+    items.push([
+      "Traffic",
+      <Badge key="s" variant="warning">
+        Simulated
+      </Badge>,
+    ]);
   if (!items.length) return null;
   return (
     <Card>
@@ -373,7 +390,19 @@ export default function JobDetailPage() {
       )}
 
       <div className="space-y-4">
+        {j.data_checks && (
+          <IfFeature feature="data_checks">
+            <DataChecksCard report={j.data_checks} context="job" />
+          </IfFeature>
+        )}
         <DecisionCard job={j} />
+        {j.result?.tuning && (
+          <TuningLeaderboard
+            tuning={j.result.tuning}
+            modelName={j.model_name}
+            version={j.result.version}
+          />
+        )}
         <ResultSummary job={j} />
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
           <LogViewer job={j} />
@@ -381,7 +410,14 @@ export default function JobDetailPage() {
             <CardHeader>
               <div>
                 <CardTitle>Parameters</CardTitle>
-                <CardDescription>As submitted to POST /jobs</CardDescription>
+                <CardDescription>
+                  As submitted to POST{" "}
+                  {j.type === "batch_predict"
+                    ? "/batch-predictions"
+                    : j.type === "demo_story"
+                      ? `/models/${j.model_name}/demo-story`
+                      : "/jobs"}
+                </CardDescription>
               </div>
               <CopyButton
                 value={JSON.stringify(j.params, null, 2)}

@@ -22,13 +22,14 @@ export B=http://localhost:8000/api/v1
 2. [Conventions and errors](#2-conventions-and-errors)
 3. [System and operations](#3-system-and-operations)
 4. [Models and versions](#4-models-and-versions)
-5. [Predictions and feedback](#5-predictions-and-feedback)
+5. [Predictions and feedback](#5-predictions-and-feedback) · [Shadow tests](#shadow-tests)
 6. [Monitoring and drift](#6-monitoring-and-drift)
 7. [Jobs](#7-jobs)
 8. [Datasets](#8-datasets)
 9. [Policies](#9-policies)
 10. [Overview, events, experiments](#10-overview-events-experiments)
 11. [Users, API keys and alert channels](#11-users-api-keys-and-alert-channels)
+12. [AI connection, insights and assistant](#12-ai-connection-insights-and-assistant)
 
 ---
 
@@ -49,9 +50,21 @@ Roles are ordered **viewer < editor < admin**:
 * `admin` — also manage users and alert channels, and see every API key
 
 An API key acts with the role of the user who created it, with one exception: keys are machine
-credentials, so the **session-only** routes — `/api-keys`, `/users` and `/alert-channels`
-(all methods) and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
+credentials, so the **session-only** routes — `/api-keys`, `/users`, `/alert-channels`,
+`/ai/settings`, `/ai/usage` and `/assistant` (all methods), `PATCH /system/features/{key}` and
+`POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
 A leaked key can therefore never mint its own successor or touch accounts.
+
+A key also has an **access level**, which only ever narrows that role, and an optional expiry:
+
+| `access` | Allows |
+|---|---|
+| `read` | Every `GET` route the role allows |
+| `predict` | Also `POST …/predict`, `POST …/explain`, `POST /batch-predictions`, `POST /predictions/{id}/feedback` and `POST /models/{name}/feedback` |
+| `full` | Everything the role allows. The default, and what keys from before version 1.1 have |
+
+A call above the level answers `403 insufficient_scope` with `required_access` and `key_access` in
+its details. After its expiry a key answers `401 api_key_expired`.
 
 ```bash
 curl -s -X POST $B/auth/login -H 'Content-Type: application/json' \
@@ -124,14 +137,14 @@ change is still accepted.
 
 | Status | Typical codes |
 |---|---|
-| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key` |
+| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key`, `api_key_expired` |
 | 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
-| 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
+| 403 | `forbidden` (role too low), `insufficient_scope` (access level of the API key too low), `session_required` (API key on a session-only route), `feature_disabled` (an optional part is switched off), `account_disabled` |
 | 404 | `not_found` |
-| 409 | `no_champion`, `model_exists`, `model_archived`, `model_busy`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
-| 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
+| 409 | `no_champion`, `model_exists`, `model_archived`, `model_busy`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use`, `ai_not_configured`, `ai_secret_unreadable` |
+| 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns`, `invalid_ai_settings`, `ai_key_required`, `empty_question`, `question_too_long` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
-| 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
+| 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds), `ai_limit_reached` (the monthly AI token limit is used up; `Retry-After` counts to the next month, UTC) |
 | 500 | `internal_error`, `untrusted_model` (a model artifact failed the skops-only integrity check) |
 | 503 | `registry_unavailable` (MLflow down) |
 
@@ -161,6 +174,7 @@ A request-validation error lists the offending fields:
 | GET | `/metrics` | public | Prometheus metrics |
 | GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links, upload limit (`max_upload_mb`) |
 | GET | `/api/v1/system/health` | viewer | Database, MLflow and worker status |
+| GET | `/api/v1/system/notebooks` | viewer | Address of the optional JupyterLab workspace (`DRIFTWISE_NOTEBOOK_URL`) as `{"url": ...}`, `null` when not set; `403 feature_disabled` while the feature `notebooks` is off |
 
 `/readyz` and `/metrics` need no credentials on the API port, but the bundled web container
 (port 3000) answers `404` for both: readiness would tell outsiders which dependency is down, and
@@ -229,12 +243,61 @@ histograms.
 | PATCH | `/models/{name}` | editor | Change display name / description |
 | GET | `/models/{name}/versions` | viewer | Versions, newest first |
 | GET | `/models/{name}/versions/{v}` | viewer | Version + confusion matrix + feature importance |
+| GET | `/models/{name}/versions/{v}/card?format=json` | viewer | Model card of a version; `format=md` downloads it as Markdown |
+| PUT | `/models/{name}/card` | editor | Change the card's texts: `purpose`, `intended_use`, `limitations` (5,000 characters each; send only what changes) |
+| GET | `/models/{name}/lineage?version=` | viewer | Lineage graph of one version, or of the newest 20 versions without `version` |
 | POST | `/models/{name}/versions/{v}/promote` | editor | Make a version the champion |
 | POST | `/models/{name}/rollback` | editor | Return to the `previous` champion (or a given version) |
 | POST | `/models/{name}/archive` | editor | Put the model away; predictions, jobs and promotions then answer `409 model_archived` |
 | POST | `/models/{name}/restore` | editor | Bring an archived model back |
 | GET | `/models/{name}/compare?versions=2,3` | viewer | Side-by-side version details |
 | POST | `/models/{name}/reference` | editor | Switch the reference dataset (see §8) |
+
+In a model card, `null` means that the fact was not recorded (Markdown says "not recorded"). Both card
+routes answer `403 feature_disabled` when the `model_cards` part is off.
+
+### Lineage
+
+`GET /models/{name}/lineage?version=3` traces a version: dataset → training job → MLflow run →
+version → predictions → drift reports, and a drift report that started a retrain → that job. Without
+`version` the graph holds the newest 20 versions (`truncated: true` when there are more), with at
+most 3 drift reports per version instead of 10; older ones are summed up in one node. The route
+answers `403 feature_disabled` while the `lineage` part is off, and `404` for an unknown version.
+
+```json
+{"model_name": "iris-classifier", "version": 4, "truncated": false, "generated_at": "2026-12-27T15:02:11Z",
+ "nodes": [
+  {"id": "dataset:1", "kind": "dataset", "label": "iris-reference", "timestamp": "2026-12-13T09:00:00Z",
+   "link": "/datasets/1", "status": "warning", "details": {"rows": 120, "role": "reference"}},
+  {"id": "feedback:4", "kind": "feedback", "label": "Labelled predictions", "timestamp": null,
+   "link": "/models/iris-classifier/predictions", "status": null, "details": {"rows": 219}},
+  {"id": "job:38", "kind": "job", "label": "Retrain pipeline job #38", "timestamp": "2026-12-17T23:31:20Z",
+   "link": "/jobs/38", "status": "succeeded", "details": {"type": "retrain_pipeline", "trigger": "drift", "data_checks": "warning"}},
+  {"id": "run:f671b547…", "kind": "run", "label": "MLflow run f671b547", "link": "/runs/f671b547…", "…": "…"},
+  {"id": "version:4", "kind": "version", "label": "v4", "link": "/models/iris-classifier/versions/4",
+   "status": "champion", "details": {"algorithm": "random_forest", "trigger": "drift", "metrics": {"accuracy": 0.9}}},
+  {"id": "predictions:4", "kind": "predictions", "label": "1,208 predictions",
+   "details": {"count": 1208, "labelled": 604, "first": "…", "last": "…"}, "…": "…"},
+  {"id": "drift_report:30", "kind": "drift_report", "label": "Drift report #30", "status": "drift", "…": "…"}
+ ],
+ "edges": [
+  {"source": "dataset:1", "target": "job:38", "kind": "trained"},
+  {"source": "feedback:4", "target": "job:38", "kind": "trained"},
+  {"source": "drift_report:30", "target": "job:38", "kind": "triggered"},
+  {"source": "job:38", "target": "run:f671b547…", "kind": "logged"},
+  {"source": "run:f671b547…", "target": "version:4", "kind": "registered"},
+  {"source": "version:4", "target": "predictions:4", "kind": "served"},
+  {"source": "predictions:4", "target": "drift_report:31", "kind": "checked"}
+ ]}
+```
+
+Node kinds: `dataset`, `feedback` (labelled predictions a version learned from), `job`, `run`,
+`version`, `predictions` (what the version served), `drift_report`. Edge kinds: `trained`,
+`logged`, `produced` (a job straight to a version, when no run is known), `registered`, `served`,
+`checked`, `triggered`. `link` is the node's page in the console. Ids are stable between calls.
+Facts that were not recorded are left out: a version that never served has no `predictions` node.
+Versions trained from 1.1 on carry the tag `driftwise.job_id`; older ones are matched with the job
+whose result names them.
 
 ```bash
 curl -s $B/models -H "$H"          # first item shown
@@ -362,6 +425,9 @@ last, so a rollback from v3 to v2 makes v3 the new `previous`, and a second roll
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | POST | `/models/{name}/predict` | editor / API key | Score up to 1000 rows with the champion |
+| POST | `/models/{name}/explain` | editor / API key | How far each input moved one prediction |
+| POST | `/batch-predictions` (multipart: `file`, `model_name`, `version?`) | editor / API key | Score a CSV in a background job → 201 `Job` |
+| GET | `/batch-predictions/{job_id}/download` | editor / API key | The scored CSV |
 | GET | `/models/{name}/predictions?labeled=&limit=&offset=` | viewer | Prediction log |
 | POST | `/predictions/{id}/feedback` | editor / API key | Attach the true label to one prediction |
 | POST | `/models/{name}/feedback` | editor / API key | Label many predictions |
@@ -490,6 +556,110 @@ the first bucket is the one containing `now - hours` and counts only predictions
 on, the last one is the current, still-filling bucket. A 24 h series therefore usually has 25
 hourly buckets, and its counts add up to the model's `predictions_24h`.
 
+### Explain a prediction
+
+```bash
+curl -s -X POST $B/models/iris-classifier/explain -H "$H" -H "Content-Type: application/json" \
+  -d '{"instance": {"sepal_length": 5.1, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2}}'
+```
+
+The answer has `prediction`, `value` (the probability of the predicted class), `base_value` (the
+average probability of that class for rows of the reference dataset), `n_samples` and `contributions`:
+`[{feature, value, contribution}]`, largest effect first. `base_value` plus all contributions equals
+`value`. Add `"version": 2` to ask another version than the champion; loading it takes a moment longer.
+
+The contributions are sampled Shapley values with a fixed seed, so the same request always gets the
+same answer. Nothing is written to the prediction log. Input errors are the same as for `predict`;
+`403 feature_disabled` when the `explanations` part is off.
+
+### Batch predictions
+
+```bash
+curl -s -X POST $B/batch-predictions -H "$H" -F file=@flowers.csv -F model_name=iris-classifier
+curl -s $B/jobs/42 -H "$H"                      # until "status" is "succeeded"
+curl -s $B/batch-predictions/42/download -H "$H" -o flowers-predictions.csv
+```
+
+The CSV needs a header with every input of the model; other columns are kept. The limits of dataset
+uploads apply (`MAX_UPLOAD_MB`, 1,000,000 rows, 500 columns). A wrong file is refused at once:
+`422 schema_mismatch`, `invalid_csv`, `duplicate_columns`, `empty_file`, `too_many_rows`,
+`unsupported_file_type` or `file_too_large`. The version is fixed at upload: the champion of that
+moment, or `version`.
+
+The result has the uploaded columns plus `prediction`, `probability_<class>` for each class,
+`model_version` and `error`. If the file already has such a column, the new one gets `_2`. A row with
+an empty or invalid input stays in its place with the reason in `error`; the job fails only when no row
+can be scored. Text that a spreadsheet could run as a formula gets a leading apostrophe; numbers stay
+as they are.
+
+The job's `result` is `{model_version, n_rows, n_failed, expires_at}`. The download answers
+`409 result_not_ready` before the job has succeeded and `404 result_expired` after
+`DRIFTWISE_BATCH_RETENTION_DAYS` (7). The upload is deleted when its job ends. The rows are not added to
+the prediction log.
+
+### Shadow tests
+
+A version scores a sample of live requests in the background, next to the champion, and the two are
+compared (feature switch `shadow`; off → `403 feature_disabled`). The champion's answer and latency
+never wait for it: see [architecture](architecture.md#shadow-tests-scoring-in-the-background).
+
+| Method and path | Role | |
+|---|---|---|
+| `GET /models/{name}/shadow-tests?version=&status=&limit=&offset=` | viewer | Newest first, each with its live numbers and verdict (`limit` ≤ 100, default 20) |
+| `POST /models/{name}/shadow-tests` | editor | Start one: `{"version": 4, "sample_rate": 0.25, "max_requests": 5000, "ends_at": "2026-12-30T12:00:00Z"}`; only `version` is required |
+| `GET /models/{name}/shadow-tests/{id}` | viewer | One test |
+| `POST /models/{name}/shadow-tests/{id}/stop` | editor | Stop it; the numbers and verdict are frozen in `result` |
+| `GET /models/{name}/shadow-tests/{id}/rows?disagreements=&limit=&offset=` | viewer | Both answers per row, newest first, linked by `prediction_id` |
+
+Start and stop need a `full` API key (a `predict` key cannot). `sample_rate` is in (0, 1] and is drawn
+per request; `ends_at` needs a time zone and must lie in the future. Refusals: `409 shadow_running`
+(another test of the model runs; stop it first), `shadow_is_champion`, `no_champion`,
+`model_archived`, `shadow_not_running` (stop on an ended test), `404` for an unknown version and
+`422 invalid_shadow_test`.
+
+```bash
+curl -s -X POST $B/models/iris-classifier/shadow-tests -H "$H" -H 'Content-Type: application/json' \
+  -d '{"version":5,"sample_rate":0.5,"max_requests":2000}'
+curl -s $B/models/iris-classifier/shadow-tests/3 -H "$H"
+```
+
+```json
+{"id": 3, "model_name": "iris-classifier", "version": 5, "champion_version": 4, "status": "running",
+ "sample_rate": 0.5, "max_requests": 2000, "ends_at": null, "origin": "manual", "auto_promote": false,
+ "requests_sampled": 412, "rows_scored": 412, "dropped": 0, "errors": 0, "last_error": null,
+ "started_by": "editor@driftwise.dev", "started_at": "2026-12-27T15:02:11Z",
+ "finished_at": null, "finished_by": null, "finish_reason": null,
+ "stats": {"samples": 412, "agreements": 398, "labeled": 120, "champion_correct": 111, "shadow_correct": 113,
+           "agreement_rate": 0.966019, "champion_accuracy": 0.925, "shadow_accuracy": 0.941667,
+           "accuracy_delta": 0.016667,
+           "champion_latency": {"mean_ms": 3.1, "p50_ms": 2.8, "p95_ms": 6.2},
+           "shadow_latency": {"mean_ms": 4.4, "p50_ms": 4.1, "p95_ms": 8.9}},
+ "verdict": {"passed": true, "reason": "passed",
+             "message": "the shadow test passed: 412 rows, agreement 96.6%",
+             "checks": [{"name": "samples", "required": 200, "actual": 412, "passed": true},
+                        {"name": "agreement", "required": 0.9, "actual": 0.966019, "passed": true}]},
+ "rule": {"min_samples": 200, "min_agreement": 0.9, "min_labeled": 0, "min_accuracy_delta": 0.0},
+ "required_by_gate": false, "result": null}
+```
+
+* `stats` are computed over every stored row of the test (latency over the newest 5,000). Accuracy
+  counts rows whose champion prediction got a label through `/feedback`, for both versions.
+* `verdict` judges the live numbers with the model's current policy (`shadow_min_*`, see
+  [policies](#9-policies)). Its `reason` is `passed`, `too_few_samples`, `too_few_labels`,
+  `low_agreement` or `accuracy_dropped`; `checks` lists every requirement.
+* `dropped` counts sampled requests that found the background queue full; `errors` the ones the
+  version failed to score (`last_error` says why). Neither affects the champion's answer.
+* `origin` is `gate` when training started the test for a candidate the gate holds back
+  (`shadow_not_passed`); `auto_promote` then says whether a pass promotes it.
+* `finish_reason`: `manual`, `budget`, `time`, `evidence` (a gate test with enough rows), `promoted`
+  (the version became champion), `replaced` (a newer gate test), `archived`. The first three of the
+  automatic ones end as `completed`, the others as `stopped`. The worker closes tests whose end time
+  passed on its scheduler tick.
+* Events: `shadow.started`, `shadow.stopped`, `shadow.completed` (payload with `test_id`, `verdict`,
+  `stats`).
+* Metric: `driftwise_shadow_requests_total{model, outcome}` with `queued`, `dropped`, `scored`,
+  `failed`.
+
 ## 6. Monitoring and drift
 
 | Method | Path | Role | Purpose |
@@ -499,6 +669,8 @@ hourly buckets, and its counts add up to the model's `predictions_24h`.
 | GET | `/drift/reports/{id}` | viewer | Per-feature statistics and histograms |
 | GET | `/models/{name}/drift/timeline?days=30` | viewer | Drift share and PSI per feature over time |
 | GET | `/monitoring/summary` | viewer | Drift status of every model |
+| POST | `/models/{name}/demo-story` | editor | [Simulate drift](#simulate-drift): made-up drifted traffic, a check, the normal retrain → 202 `DemoStory` |
+| GET | `/models/{name}/demo-story` | viewer | The latest demo story as four steps |
 
 A drift check compares the model's reference data with the predictions of the last `window_hours`
 (policy default 24 h; at least `min_samples`). Each feature gets a Kolmogorov–Smirnov test, the
@@ -582,6 +754,103 @@ curl -s $B/monitoring/summary -H "$H"
 
 `drift.detected` and `drift.cleared` events are emitted only when a model's drift state changes.
 
+### Live accuracy
+
+Feature `accuracy_alerts` (on by default; `403 feature_disabled` while it is off).
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/models/{name}/accuracy?days=14` | viewer | State, the rule as it applies now, and the checks of the last `days` (1–365) |
+| POST | `/jobs` with `{"type": "accuracy_check", "model_name": …}` | editor | Check now (`params`: `window_hours?`, `min_labels?`) |
+
+A check counts the labelled predictions of the **current champion** made in the policy's
+`accuracy_window_hours` and compares the share that was right with a threshold: the higher of
+`accuracy_floor` and the champion's hold-out accuracy minus `accuracy_drop`. With fewer than
+`accuracy_min_labels` labels the check decides nothing (`insufficient_labels`). Scheduled checks
+run with the drift checks (`drift_check_interval_minutes`), while `accuracy_enabled` is on.
+
+```bash
+curl -s "$B/models/wine-cultivar-classifier/accuracy?days=1" -H "$H"
+```
+
+```json
+{"model_name": "wine-cultivar-classifier", "state": "low", "state_since": "2026-12-26T12:00:02Z",
+ "state_version": 2, "enabled": true, "action": "alert", "floor": null, "drop": 0.05,
+ "window_hours": 48, "min_labels": 30, "champion_version": 2, "baseline": 0.9722, "threshold": 0.9222,
+ "latest": {"id": 48, "model_name": "wine-cultivar-classifier", "model_version": 2, "job_id": 131,
+            "created_at": "2026-12-27T12:00:02Z", "window_start": "2026-12-25T12:00:02Z",
+            "window_end": "2026-12-27T12:00:02Z", "n_labeled": 105, "n_correct": 96,
+            "accuracy": 0.9143, "baseline": 0.9722, "threshold": 0.9222, "status": "low"},
+ "checks": ["…oldest first…"]}
+```
+
+| `status` of a check | Meaning |
+|---|---|
+| `ok` / `low` | At or above / below the threshold. These two decide the `state`. |
+| `insufficient_labels` | Fewer labels than `min_labels`; the state stays as it was. |
+| `no_threshold` | No rule applies (only `accuracy_drop`, and the champion has no recorded accuracy). |
+| `no_champion` | The model has no champion yet. |
+
+`accuracy.dropped` is emitted when the state turns `low`, `accuracy.recovered` when it turns `ok`
+again; never twice in a row. Their payload is `{check_id, model_version, accuracy, threshold,
+baseline, n_labeled, window_hours}`. `accuracy.dropped` is a `warning` when `accuracy_action` is
+`alert` or `both`, and `info` for `retrain`, so alert channels with the default minimum severity
+only page for the first two. With `retrain` or `both`, a low check queues a `retrain_pipeline` with
+the trigger `accuracy` and `params: {"accuracy_check_id": …}` unless a `train` or
+`retrain_pipeline` of the model is queued or running, or a drift or accuracy retrain succeeded
+within `accuracy_window_hours`. Such a retrain skips the drift check; its result has `reason:
+"accuracy"`, `live_accuracy`, `accuracy_threshold` and `n_labeled` next to the training result, and
+the new version's `trigger` is `accuracy`.
+
+### Simulate drift
+
+For demonstrations ([user guide](user-guide.md#simulate-drift)); feature `simulate_drift`. The story
+sends `n` made-up requests whose inputs moved by `drift` through the serving path (source
+`simulator`, 60 % labelled), checks exactly that window for drift, and lets the policy queue the
+retrain. With `retrain` (default `true`) it queues the retrain itself when the policy would not. The
+approval gate decides as usual.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `n` | `600` | 1–5,000 requests; raised to the policy's `min_samples` when lower |
+| `drift` | `0.7` | 0.1–1: the mean moves by `drift × 2` standard deviations and the spread grows |
+| `drift_features` | `[]` | Inputs to move; empty = every input. Unknown names → `422 invalid_params` |
+| `retrain` | `true` | Retrain even when the policy would not (auto-retrain off, or a drift retrain ran recently) |
+| `seed` | — | Repeatable traffic |
+
+```bash
+curl -s -X POST $B/models/iris-classifier/demo-story -H "$H" \
+  -H 'Content-Type: application/json' -d '{"drift":0.7}'
+```
+
+The answer (202) and every `GET /models/{name}/demo-story` have the same shape. Poll while `status`
+is `running`; each step is `waiting`, `running`, `done`, `skipped` or `failed`, and names the job that
+does it. A real answer of a second story, a few minutes after the first:
+
+```json
+{"job_id": 40, "model_name": "iris-classifier", "simulated": true, "status": "finished",
+ "created_at": "2026-12-27T15:32:40.319169Z", "created_by": "admin@driftwise.dev",
+ "params": {"n": 600, "drift": 0.7, "drift_features": [], "retrain": true},
+ "steps": [
+   {"key": "traffic", "label": "Send simulated drifted traffic", "state": "done",
+    "detail": "600 requests, 341 with the right answer", "job_id": 40},
+   {"key": "check", "label": "Run a drift check", "state": "done",
+    "detail": "Drift found: 4 of 4 inputs (100%)", "job_id": 40},
+   {"key": "retrain", "label": "Retrain on the labelled answers", "state": "done",
+    "detail": "Queued by the demo story: a drift retrain ran recently; trained v5", "job_id": 41},
+   {"key": "gate", "label": "Approval gate", "state": "done",
+    "detail": "v5 was held back: Candidate accuracy 0.8500 vs champion 0.8625: improvement -0.0125 is below the required 0.0050 (higher is better).",
+    "job_id": 41}],
+ "report_id": 32, "retrain_job_id": 41, "new_version": 5, "promoted": false, "cooldown_s": 288}
+```
+
+The champion of the first story had already learned the shifted inputs, so the gate kept it. Errors:
+`409 demo_story_running` (with `details.job_id`) while one runs for the model, `429
+demo_story_cooldown` with `Retry-After` within `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS` (300) of the
+last one, `409 no_champion`, `409 model_archived`. `GET` answers `null` while none has run. The
+drift report of a story has `"simulated": true`, and its events say "(simulated)". The job type is
+`demo_story`; it is not accepted by `POST /jobs`.
+
 ## 7. Jobs
 
 | Method | Path | Role | Purpose |
@@ -595,12 +864,16 @@ curl -s $B/monitoring/summary -H "$H"
 |---|---|---|
 | `train` | `algorithm?` (`random_forest`, `gradient_boosting`, `logistic_regression`), `hyperparams?`, `include_feedback?`, `auto_promote?`, `seed?` | `version`, `metrics`, `champion_metrics`, `decision`, `promoted`, `n_production_rows`, … |
 | `drift_check` | `window_hours?`, `min_samples?` | `report_id`, `dataset_drift`, `drift_share`, `retrain_job_id` |
-| `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` |
+| `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` (an accuracy retrain: `reason`, `live_accuracy`, `accuracy_threshold` instead of the drift result) |
+| `accuracy_check` (feature `accuracy_alerts`) | `window_hours?`, `min_labels?` | `check_id`, `status`, `model_version`, `accuracy`, `threshold`, `baseline`, `n_labeled`, `transition`, `retrain_job_id` |
 | `simulate_traffic` | `n` (200), `drift` (0–1), `drift_features?`, `label_fraction` (0.5), `noise?`, `seed?` | `n`, `labeled` |
 | `seed_demo` (admin) | — | seed summary |
+| `tune` (feature `tuning`) | `algorithms?` (all three), `search?` (`grid` or `random`), `max_trials?` per algorithm (4, 1–20), `time_budget_s?` (300, 10–3600), `include_feedback?`, `auto_promote?`, `seed?` (42) | the `train` result of the winner + `tuning` (every trial, ranks, the winner, the budget) |
+| `batch_predict` (not through `POST /jobs`, see [§5](#batch-predictions)) | `file`, `filename`, `n_rows`, `version` | `model_version`, `n_rows`, `n_failed`, `expires_at` |
+| `demo_story` (not through `POST /jobs`, see [Simulate drift](#simulate-drift)) | `n`, `drift`, `drift_features`, `retrain`, `simulated`, `seed?` | `n`, `labeled`, `report_id`, `dataset_drift`, `drift_share`, `retrain_job_id`, `retrain_reason`, `simulated` |
 
 `status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
-`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo` (one value or a comma list); an
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune`, `demo_story` (one value or a comma list); an
 unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
 empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
 
@@ -608,6 +881,60 @@ empty page. `GET /events?severity=` is validated the same way (`422 validation_e
 scikit-learn's own parameter validation for the chosen algorithm (default `random_forest`):
 unknown names (`{"foo": 1}`) and bad values (`{"n_estimators": -5}`) answer
 `422 invalid_params` with `details: {algorithm, errors: [{loc, msg}]}` and nothing is queued.
+
+**Data checks** (feature `data_checks`). `train`, `retrain_pipeline` (when it trains) and `tune`
+jobs check the rows they will use against the reference profile before training, and store the
+report in the job's `data_checks` (also when the job fails on it; `null` when the part is off):
+
+```json
+{"status": "warning", "policy": "warn", "summary": "2 problems found (missing values, ranges).",
+ "n_issues": 2, "source": "training", "checked_at": "2026-12-27T15:01:02+00:00", "job_id": 41,
+ "model_name": "iris-classifier", "dataset_id": 1, "reference_dataset_id": 1,
+ "n_rows": 160, "n_reference_rows": 120, "n_production_rows": 40,
+ "thresholds": {"max_missing_share": 0.05, "max_out_of_range_share": 0.01, "range_margin": 0.1},
+ "checks": [
+  {"key": "missing_values", "label": "Missing values", "passed": false, "n_issues": 1,
+   "issues": [{"message": "6.2% of sepal_width is empty (the reference has 0.0%)", "feature": "sepal_width", "value": 0.0625, "limit": 0.05}],
+   "details": {"shares": {"sepal_length": 0.0, "sepal_width": 0.0625, "…": "…"}}},
+  {"key": "types", "label": "Types", "passed": true, "n_issues": 0, "issues": [], "details": {}},
+  {"key": "ranges", "label": "Ranges", "passed": false, "n_issues": 1,
+   "issues": [{"message": "40 value(s) of petal_length (25.0%) lie outside 0.41 … 7.49", "feature": "petal_length", "value": 0.25, "limit": 0.01}],
+   "details": {"bounds": {"petal_length": {"low": 0.41, "high": 7.49, "observed_min": 1.0, "observed_max": 40.0}, "…": "…"}}},
+  {"key": "new_categories", "label": "New categories", "passed": true, "n_issues": 0, "issues": [], "details": {"checked": true}}
+ ]}
+```
+
+`status` is `passed`, `warning` (problems; policy `warn`, the job goes on) or `failed` (problems;
+policy `block`): the job then fails before training with `error` "Data checks failed and the policy
+blocks training: …". Either outcome with problems records a `data_checks.failed` event (severity
+`warning` or `error`). `issues` lists at most 50 problems per check; `n_issues` counts all.
+
+**Tuning** (`tune`, feature `tuning`; `POST /jobs` answers `403 feature_disabled` while it is off,
+and a queued job fails if the part is switched off before it runs). The result holds the winner's
+training (`version`, `decision`, …) and `tuning`:
+
+```json
+{"metric": "accuracy", "search": "grid", "seed": 42, "algorithms": ["random_forest", "logistic_regression"],
+ "max_trials": 2, "time_budget_s": 300, "parent_run_id": "8c1e…", "running": false,
+ "n_trials": 4, "n_succeeded": 4, "n_failed": 0, "n_skipped": 0, "best_index": 2, "best_run_id": "51d0…",
+ "notes": [], "n_fit_rows": 72, "n_validation_rows": 24, "search_s": 0.84, "budget_exhausted": false,
+ "trials": [
+  {"index": 0, "algorithm": "random_forest", "hyperparams": {}, "status": "ok",
+   "metrics": {"accuracy": 0.9167, "log_loss": 0.21, "…": "…"}, "fit_s": 0.31, "error": null,
+   "eligible": true, "rank": 2, "run_id": "a3f2…"},
+  "…"
+ ]}
+```
+
+Trials are fitted on part of the training rows and scored on the rest (`metrics` are validation
+scores); the hold-out the gate uses is never part of the search. `hyperparams` holds what differs
+from the algorithm's defaults (`{}` = the defaults). The winner has the best `metric` (the policy's
+`promotion_metric`) among the trials within `guardrail_tolerance` of the best trial on every
+guardrail metric (`eligible`); ties go to the guardrail metrics, then to the lower `index`. While
+the job runs, `result.tuning` already lists the finished trials with `running: true` and no ranks.
+Each trial is an MLflow run tagged `driftwise.kind=tuning_trial` and `driftwise.job_id`, nested
+(`mlflow.parentRunId`) under a parent run tagged `driftwise.kind=tuning`, with metrics named
+`val_<metric>` and `fit_seconds`. The registered version is tagged `driftwise.tuning_run_id`.
 
 A failed job's `error` and `logs` hold a one-line summary (`Error: ValueError: …`, install paths
 shown as `<python>`); the full traceback is written to the server log only, since every viewer
@@ -649,7 +976,13 @@ curl -s $B/jobs/38 -H "$H"
 guardrail held), `did_not_beat_champion`, `below_floor`, `metric_missing`, and
 **`guardrail_failed`** — the candidate beat the champion on the primary metric but regressed on a
 guardrail metric by more than `guardrail_tolerance` (for example accuracy +0.04 while log loss went
-from 0.127 to 2.399: an overconfident, badly calibrated model). Whenever a champion exists,
+from 0.127 to 2.399: an overconfident, badly calibrated model), and **`shadow_not_passed`** — it
+passed everything above, but the policy has `require_shadow` and there is no passed
+[shadow test](#shadow-tests) of this version against this champion. Such a candidate is not
+rejected: it stays the challenger, a test starts for it (the job result names it in
+`shadow_test_id`) and `decision.shadow` holds `{required, test_id, rule, passed, reason, message,
+checks}`. When the test completes it promotes the candidate (with auto-promote) or rejects it on
+`low_agreement` / `accuracy_dropped`. Whenever a champion exists,
 `decision.guardrails` reports each guardrail metric for both models (`candidate`/`champion` are
 `null` when either side lacks the metric, which then passes). The champion is always re-scored on
 the candidate's own hold-out (`champion_metrics_source: "holdout"`), so both sides of every
@@ -674,7 +1007,8 @@ checks `schedule`, automatic retrains `drift`.
 |---|---|---|---|
 | GET | `/datasets?model=` | viewer | Datasets, newest first |
 | POST | `/datasets` (multipart: `file`, `name?`, `model_name?`, `kind?`) | editor | Upload a CSV |
-| GET | `/datasets/{id}` | viewer | Metadata + profile + first 50 rows |
+| GET | `/datasets/{id}` | viewer | Metadata + profile + first 50 rows + `checks` (the newest data check) |
+| POST | `/datasets/{id}/checks` | editor | Check the file against its model's reference → `DataCheckReport` (feature `data_checks`) |
 | DELETE | `/datasets/{id}` | admin | Delete the dataset and its file → 204 (`409 dataset_in_use` while it is a model's reference) |
 | POST | `/models/{name}/reference` | editor | Make a dataset the model's reference (`{dataset_id}`) |
 
@@ -698,6 +1032,13 @@ need a valid target column):
   "details": {"missing": ["sepal_width", "petal_width"], "non_numeric": ["sepal_length"], "invalid_labels": [],
               "expected_columns": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
 ```
+
+`checks` in `GET /datasets/{id}` is the newest data check of the file (the report shape is in
+[§7](#7-jobs)): a training that used it as reference (`source: "training"`, with `job_id`), or
+`POST /datasets/{id}/checks` (`source: "dataset"`), which compares the file with the profile of its
+model's reference and stores the result. An upload with `model_name` (kind `upload` or `training`)
+is checked on arrival. A dataset without a model answers `409 no_model`, a model without a
+reference `409 no_reference`. Both are `null` / `403 feature_disabled` while `data_checks` is off.
 
 Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten, and an upload
 that fails at any step leaves no file behind. A model's reference data only changes through
@@ -746,7 +1087,10 @@ histogram is simply empty.
 ## 9. Policies
 
 `GET /models/{name}/policy` (viewer) and `PUT /models/{name}/policy` (editor). `PUT` accepts any
-subset of the fields; omitted fields keep their value. Ranges are validated (422).
+subset of the fields; omitted fields keep their value, and so does `null`, except for
+`accuracy_floor` and `accuracy_drop`, which `null` clears. Ranges are validated (422
+`invalid_policy` with `details.fields`). Changing an `accuracy_*` field while the feature
+`accuracy_alerts` is off answers `403 feature_disabled`; sending their current values is fine.
 
 ```bash
 curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: application/json' \
@@ -758,7 +1102,9 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
  "min_samples": 100, "drift_share_threshold": 0.5, "ks_pvalue_threshold": 0.01, "psi_threshold": 0.25,
  "auto_retrain": true, "auto_promote": true, "promotion_metric": "accuracy", "promotion_min_delta": 0.01,
  "guardrail_metrics": ["log_loss", "roc_auc_ovr"], "guardrail_tolerance": 0.05,
- "include_feedback": true, "updated_at": "2026-12-20T16:33:08.181034Z", "updated_by": "admin@driftwise.dev"}
+ "include_feedback": true, "accuracy_enabled": true, "accuracy_floor": null, "accuracy_drop": 0.05,
+ "accuracy_window_hours": 24, "accuracy_min_labels": 30, "accuracy_action": "alert",
+ "updated_at": "2026-12-20T16:33:08.181034Z", "updated_by": "admin@driftwise.dev"}
 ```
 
 | Field | Meaning | Range |
@@ -776,6 +1122,18 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 | `guardrail_metrics` | Secondary metrics (same names as `promotion_metric`) a candidate may not regress on while it beats the champion; `[]` turns guardrails off. Default `["log_loss", "roc_auc_ovr"]` | no repeats |
 | `guardrail_tolerance` | Largest allowed regression of each guardrail metric, in its own units (log loss may rise, ROC AUC may drop, by at most this much). Default `0.05` | 0 – 1 |
 | `include_feedback` | Train on labelled production rows as well as the reference | — |
+| `accuracy_enabled` | Scheduler runs live accuracy checks for this model (feature `accuracy_alerts`) | — |
+| `accuracy_floor` | Lowest acceptable live accuracy; `null` = no absolute floor. Default `null` | 0 – 1 |
+| `accuracy_drop` | Largest allowed fall below the champion's hold-out accuracy, in accuracy points; `null` = only the floor. Default `0.05`. At least one of the two must be set; with both, the higher threshold counts | 0 – 0.5 |
+| `accuracy_window_hours` | Labelled predictions made in this time are counted (also the accuracy-retrain cooldown). Default `24` | 1 – 2160 |
+| `accuracy_min_labels` | Fewer labels decide nothing. Default `30` | 1 – 1 000 000 |
+| `accuracy_action` | `alert`, `retrain` or `both`. Default `alert` | — |
+| `data_check_policy` | `warn` (default) or `block`: what problems found by the data checks before training do | — |
+| `require_shadow` | The gate also wants a passed [shadow test](#shadow-tests) (decision `shadow_not_passed` otherwise). Default `false` | — |
+| `shadow_min_samples` | Rows a shadow test must score with both versions. Default `200` | 10 – 1 000 000 |
+| `shadow_min_agreement` | Lowest agreement rate; `0` does not check it. Default `0.9` | 0 – 1 |
+| `shadow_min_labeled` | Labelled rows needed to compare accuracy; `0` does not compare accuracy. Default `0` | 0 – 1 000 000 |
+| `shadow_min_accuracy_delta` | Shadow accuracy minus champion accuracy must be at least this. Default `0` | −1 – 1 |
 
 ## 10. Overview, events, experiments
 
@@ -793,13 +1151,30 @@ window as `traffic[]`, so the traffic buckets add up to `predictions_24h` (see t
 §5 for bucket alignment and `null` latencies). On Postgres the p95 is computed in the database
 (`percentile_cont(0.95)`); SQLite computes it in Python.
 
+**Live** — `GET /live?model=` (viewer) is one snapshot of what happens now; the console asks for it every
+two seconds. Without `model` it covers all models. An unknown model gives `404`; an archived one still answers. `403
+feature_disabled` means that both the Live page and the system map are off.
+
+| Field | Content |
+|---|---|
+| `ts` | When the snapshot was taken. Callers share it for about a second |
+| `traffic` | `per_second` (mean of the last 60 s); `count`, `p50_latency_ms`, `p95_latency_ms` (last 5 min); `series` of 5-second buckets |
+| `labels` | `count`, `correct`, `share` of the newest 1,000 answers checked in 24 h |
+| `predictions`, `events`, `jobs` | The newest 12 and 8, and up to 10 unfinished jobs, running ones first |
+
+It counts stored predictions, not requests, and has no error share, because failed predictions are not
+stored. `/metrics` counts failed requests.
+
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
-`model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `drift.detected`,
-`drift.cleared`, `retrain.triggered`,
+`model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `model.card_updated`, `drift.detected`,
+`drift.cleared`, `accuracy.dropped`, `accuracy.recovered`, `retrain.triggered`,
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
-`alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`.
+`alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`, `feature.changed`,
+`ai.settings_changed`, `ai.disconnected`, `data_checks.failed`, `demo.started`, `shadow.started`,
+`shadow.stopped`, `shadow.completed`. An alert channel's `event_types` takes the same values and
+prefixes; anything else answers `422 invalid_alert_channel`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"
@@ -828,6 +1203,8 @@ model version they registered; `GET /runs/{run_id}` adds `metric_history` and th
 | PATCH / DELETE | `/users/{id}` | admin |
 | GET / POST | `/api-keys` | editor (own keys; admins see all) |
 | DELETE | `/api-keys/{id}` | editor (revoke) |
+| GET | `/system/features` | viewer |
+| PATCH | `/system/features/{key}` | admin, session only |
 | GET / POST | `/alert-channels` | admin |
 | PATCH / DELETE | `/alert-channels/{id}` | admin |
 | POST | `/alert-channels/{id}/test` | admin |
@@ -856,18 +1233,21 @@ admin cannot be demoted, deactivated or deleted (`409 last_admin`). Passwords ne
 characters.
 
 ```bash
-curl -s -X POST $B/api-keys -H "$H" -H 'Content-Type: application/json' -d '{"name":"ci-pipeline"}'
+curl -s -X POST $B/api-keys -H "$H" -H 'Content-Type: application/json' \
+  -d '{"name":"ci-pipeline","access":"predict","expires_in_days":90}'
 ```
 
 ```json
 {"id": 1, "name": "ci-pipeline", "prefix": "dw_AbCdE", "created_at": "2026-12-20T16:31:32.465263Z",
- "last_used_at": null, "revoked_at": null, "user_email": "admin@driftwise.dev",
+ "last_used_at": null, "revoked_at": null, "access": "predict", "expires_at": "2027-03-20T16:31:32.465263Z",
+ "user_email": "admin@driftwise.dev",
  "key": "dw_AbCdE<27 more characters>"}
 ```
 
 The plaintext `key` (`dw_` + 32 URL-safe characters) is shown **once**; only its SHA-256 digest is
 stored, together with the 8-character `prefix` for recognition. `last_used_at` is updated on every
-use, and `DELETE /api-keys/{id}` revokes the key immediately.
+use, and `DELETE /api-keys/{id}` revokes the key immediately. `access` is `read`, `predict` or `full`
+(the default); `expires_in_days` is 1 to 3650, and without it the key never expires.
 
 ---
 
@@ -930,9 +1310,17 @@ def is_from_driftwise(headers, raw_body: bytes, secret: str) -> bool:
 Answer with any `2xx` within 10 seconds. `408`, `429`, `5xx` and connection problems are retried
 after 30 s, 2 min, 10 min and 1 h; every other answer is final. Redirects are not followed.
 
+### MCP server
+
+`driftwise-mcp` (in the [Python client](../clients/python/README.md#mcp-server)) offers part of this API
+to AI tools over the Model Context Protocol. It calls the `GET` routes above with the user's API key, so
+roles, access levels and errors are the same. Before each call it reads `GET /system/features` and refuses
+while `mcp` is off. Set-up: [user guide](user-guide.md#asking-an-ai-tool).
+
 ### Python example
 
-Run against the same dev server (it printed `200 setosa 200 True`):
+The [Python client](../clients/python/README.md) in this repository does the same with less code. Without
+it, any HTTP library works:
 
 ```python
 import os
@@ -947,3 +1335,62 @@ prediction = response.json()["predictions"][0]
 # … later, when the true label is known:
 api.post(f"/predictions/{prediction['id']}/feedback", json={"label": "setosa"})
 ```
+
+---
+
+## 12. AI connection, insights and assistant
+
+Off by default: insights need the `ai_insights` switch, the assistant `ai_assistant` (otherwise
+`403 feature_disabled`). The connection itself is managed by admins in a console session.
+Background and what is sent: [user guide](user-guide.md#ai-in-the-console),
+[`SECURITY.md`](../SECURITY.md#ai-providers-insights-and-assistant).
+
+| Method & path | Role | Notes |
+|---|---|---|
+| `GET /ai/status` | viewer | `{configured, provider, provider_label, model, limit_reached, allow_raw_rows}`; no address, key or numbers |
+| `GET /ai/settings` | admin, session | The connection plus the list of `providers`. Never a key: `has_key`, `key_hint` (`…a1b2`), `has_service_account`, `service_account_email`, `secrets_readable` |
+| `PUT /ai/settings` | admin, session | Fields left out keep their value; `""` for `api_key` or `service_account_json` removes it; another `provider` drops the old credentials. `422 ai_key_required` / `invalid_ai_settings` with `details.field` |
+| `DELETE /ai/settings` | admin, session | Disconnect: deletes the stored secrets and cached AI notes |
+| `POST /ai/settings/test` | admin, session | One tiny request with the stored settings, or with the fields in the body (not saved). Refusals are `200 {"ok": false, "code": "ai_auth_failed", …}` |
+| `GET /ai/usage` | admin, session | Tokens this month, per part (`insights`, `assistant`, `test`), the limit and six months of history |
+| `GET /insights/overview`, `GET /insights/models/{name}`, `GET /insights/drift-reports/{id}` | viewer | `{source: "rule" \| "ai", label, notes: [{text, tone}], cached, model, fallback_reason}` |
+| `GET /assistant/conversations` | viewer, session | Your chats, newest first |
+| `POST /assistant/conversations` | viewer, session | `{title?}` → `201` |
+| `GET` / `PATCH` / `DELETE /assistant/conversations/{id}` | viewer, session | A chat with its messages; rename with `{title}`; delete. Someone else's chat is `404` |
+| `POST /assistant/conversations/{id}/messages` | viewer, session | `{content, page?}` → Server-Sent Events (below) |
+
+```bash
+curl -X PUT http://localhost:8000/api/v1/ai/settings -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "openai_compatible", "base_url": "http://ollama:11434/v1", "model": "llama3.1"}'
+```
+
+**Streaming answers.** `POST …/messages` stores the question and answers with
+`Content-Type: text/event-stream` (and `X-Accel-Buffering: no`, `Cache-Control: no-store,
+no-transform`, so nginx and other proxies pass each event on at once). Errors before the stream
+starts are normal JSON errors (`409 ai_not_configured`, `429 ai_limit_reached`, `404`). Events:
+
+```text
+event: start
+data: {"conversation_id": 7, "message_id": 31}
+
+event: tool
+data: {"name": "get_drift_report", "label": "Reading a drift report"}
+
+event: delta
+data: {"text": "Three of eight inputs drifted"}
+
+event: done
+data: {"message": {"id": 32, "role": "assistant", "content": "…", "sources": [{"label": "Drift report #12", "href": "/monitoring/reports/12"}], "tools": ["get_drift_report"], "error": null, …}}
+```
+
+An `error` event (`{code, message}`, for example `ai_rate_limited` or `ai_limit_reached`) comes
+before `done` when the answer stopped early; the partial answer is stored with that `error`. A
+browser's `EventSource` cannot send a POST with a token, so read the body of `fetch` instead.
+
+The assistant's tools are the read-only scope of the MCP server, run inside the API with the
+asker's role and the current switches: `workspace_overview`, `monitoring_summary`, `list_events`,
+`list_models`, `get_model`, `list_versions`, `compare_versions`, `live_accuracy`,
+`list_drift_reports`, `get_drift_report`, `list_jobs`, `get_job`, `live_now` (with `live` or
+`system_map` on), `list_experiments` and `list_runs` (with `experiments` on) and `list_predictions`
+(only with `allow_raw_rows`).

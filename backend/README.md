@@ -66,7 +66,7 @@ Every command reads the same settings as the API and has `--help`.
 | `driftwise dev [--host] [--port] [--demo]` | Zero-config local mode (API + in-process worker, SQLite, local MLflow) |
 | `driftwise api [--host] [--port] [--reload] [--workers] [--forwarded-allow-ips]` | Run the HTTP API with uvicorn (binds `127.0.0.1` unless `--host` is given; containers pass `--host 0.0.0.0`). Proxy headers are honoured only from `--forwarded-allow-ips` (env `FORWARDED_ALLOW_IPS`, default `127.0.0.1`) |
 | `driftwise worker [--no-scheduler] [--once]` | Run the job worker; `--once` drains the queue and exits. Run the scheduler in one worker only |
-| `driftwise migrate` | Apply database migrations (also automatic on start-up while `AUTO_MIGRATE=true`) |
+| `driftwise migrate` | Apply database migrations (also automatic on start-up while `AUTO_MIGRATE=true`). `--to 0006` goes to one version, also backwards |
 | `driftwise seed [--demo]` | Create the bootstrap admin; `--demo` adds demo users, models and history (idempotent, ~15 s) |
 | `driftwise train MODEL [--algorithm] [--promote/--no-promote] [--feedback/--no-feedback]` | Train a version now (inline) and apply the promotion gate |
 | `driftwise promote MODEL VERSION [--reason]` | Point the `champion` alias at a version |
@@ -131,7 +131,7 @@ Driftwise sets `MLFLOW_DISABLE_TELEMETRY=true` unless you set it yourself.
 * **Worker** (`driftwise worker`) — claims jobs from the `jobs` table with an atomic conditional
   `UPDATE`, streams their logs into the row, records results, and runs the policy scheduler that
   queues drift checks. Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`,
-  `seed_demo`.
+  `seed_demo`, `batch_predict`.
 * **Closed loop** — predictions are logged; labels arrive as feedback; drift checks compare a
   window of traffic with the model's reference data; drift queues a retrain that learns from the
   labelled production rows; the promotion gate re-scores the champion on the candidate's hold-out
@@ -241,6 +241,21 @@ uv pip compile backend/pyproject.toml --extra postgres --extra dev --universal -
 
 Add `--upgrade-package <name>` to bump a single dependency (for example after a security
 advisory) while keeping everything else where it is.
+
+The optional JupyterLab image has a third lock, `docker/notebooks/requirements.lock`, which
+`docker/notebooks.Dockerfile` installs with (`--constraint requirements.lock -r requirements.in
+./client`). It is compiled with `backend/requirements.lock` as constraints, so MLflow,
+scikit-learn, pandas and NumPy match the platform and a model trained in a notebook loads the same
+way in Driftwise. Refresh it right after the two backend locks, from the repository root:
+
+```bash
+uv pip compile docker/notebooks/requirements.in clients/python/pyproject.toml \
+  -c backend/requirements.lock --universal --python-version 3.12 \
+  -o docker/notebooks/requirements.lock
+```
+
+`tests/unit/test_notebooks_profile.py` fails when a package pinned in both locks has two different
+versions.
 
 ## Database migrations
 

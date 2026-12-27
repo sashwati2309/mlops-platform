@@ -64,8 +64,9 @@ the test that covers it.
   revokes older tokens and is recorded as `user.password_changed`.
 * **API keys** (`X-API-Key: dw_…`) are shown once at creation. Only their **SHA-256 digest**
   (re-checked in constant time) and an 8-character display prefix are stored. A key acts with
-  its owner's *current* role, records when it was last used, and stops working when it is revoked
-  or its owner is disabled. A password change does not revoke API keys; revoke them explicitly.
+  its owner's *current* role, records when it was last used, and stops working when it is revoked,
+  when it has expired, or when its owner is disabled. An **access level** (`read`, `predict` or `full`) narrows
+  what a key may do; new write routes need `full` unless they are opened on purpose. A password change does not revoke API keys; revoke them explicitly.
   Keys **cannot use session-only routes**: `/api/v1/api-keys`, `/api/v1/users` and
   `/api/v1/auth/password` answer `403 session_required` to any key, whatever its owner's role,
   so a leaked key cannot mint its own successor, manage users or change a password.
@@ -73,6 +74,25 @@ the test that covers it.
   promote, roll back, predict, label, upload, edit policies, manage own API keys) and `admin`
   (everything, including users). Nobody can delete or deactivate themselves, and the last active
   admin cannot be demoted, deactivated or deleted.
+* **MCP server** (`driftwise-mcp`, off by default): read-only tools for AI programs. It is a client of the
+  API and holds no secret in HTTP mode: each caller sends their own API key as a bearer token, and the
+  server never falls back to a key of its own. It listens on `127.0.0.1` by default and refuses unknown
+  `Host` and `Origin` headers (DNS rebinding). Its container is non-root, with a read-only file system,
+  no capabilities and `no-new-privileges`. What a tool reads goes to the AI service its user chose.
+* **AI settings** (`/api/v1/ai/settings`, `/api/v1/ai/usage`) and the **assistant**
+  (`/api/v1/assistant/...`) are session-only as well: an API key gets `403 session_required`, so a
+  leaked key can neither read nor change the AI connection nor spend its tokens.
+* **JupyterLab workspace** (profile `notebooks`, off unless started; console links behind the switch
+  *Notebooks*, off by default). A notebook runs any code, so the container gets no database, storage or
+  signing secret, binds to `127.0.0.1` through its own `DRIFTWISE_NOTEBOOK_BIND_ADDRESS`, never starts
+  without a token or password, keeps JupyterLab's host check, drops all capabilities and runs as a
+  non-root user. The console opens it in a new tab (`noopener`) and never shares its sign-in;
+  `DRIFTWISE_NOTEBOOK_URL` is refused when it holds a token or password, and only signed-in users get
+  it. Anyone with its token can still call the API with keys they paste and write to MLflow, which has
+  no authentication: see [Deployment](docs/deployment.md#optional-jupyterlab-workspace).
+* **Simulated drift** (`simulate_drift`): editors only, one story per model at a time and a cooldown
+  per model, so the button cannot flood the database or the worker. Everything it sends is marked as
+  simulated.
 * **Unauthenticated endpoints** are only `/healthz`, `/readyz`, `/metrics`,
   `GET /api/v1/system/info`, `POST /api/v1/auth/login` and the API docs (`/api/docs`,
   `/api/redoc`, `/docs/oauth2-redirect`, `/api/v1/openapi.json`). Of these, `/readyz` and
@@ -123,6 +143,45 @@ the test that covers it.
   allowed on purpose, for self-hosted chat servers; the answer's body is never shown. An event's
   title, message and payload leave your network, so point channels only at services you trust.
 * The Driftwise images (backend, MLflow, web) run as **non-root** users.
+
+### AI providers (insights and assistant)
+
+Both parts are **off by default** (`ai_insights`, `ai_assistant`) and do nothing until an admin
+connects a service under **Settings → AI**. Without a connection, insights come from fixed rules
+and nothing leaves Driftwise.
+
+**What is sent, and only to the one service an admin connected:**
+
+| Part | Sent |
+|---|---|
+| Insights | The computed numbers of the page (model counts and names, drift status and shares, PSI and means of the most changed inputs, accuracies, failed-job counts) and the rule-based notes. Never prediction rows or dataset rows. |
+| Assistant | The question, up to 20 earlier messages of the same chat, the asker's name and role, the console path they are on, and the results of the read-only tools it calls: models and versions with scores and settings, drift reports with statistics, jobs with params, errors and up to 200 log lines, the activity log with actor e-mail addresses, live traffic numbers and MLflow runs. Single predictions (inputs and outputs) only while **Allow single predictions** is on. |
+| Connection test | A fixed one-line prompt. |
+
+**Keys.** API keys and the Vertex AI `service.json` are encrypted at rest with Fernet (AES-128-CBC
+and HMAC-SHA256), using a key derived with HKDF-SHA256 from `DRIFTWISE_ENCRYPTION_KEY` or, when that
+is empty, `DRIFTWISE_SECRET_KEY`. The API never returns them (`has_key` and the last four characters
+only), the activity log records which fields changed but never values, and they are kept out of logs
+and error texts (provider error messages are scrubbed of the key before they are shown). Tests capture
+the logs of every AI route and check that no key appears. Rotation: [configuration
+guide](docs/configuration.md#rotating-the-encryption-key). A database backup alone does not reveal a
+key; a backup together with the environment does.
+
+**Outbound requests.** The API calls the configured address with `httpx`, without following
+redirects (so a key is only sent to the host it was entered for), with
+`DRIFTWISE_AI_TIMEOUT_SECONDS` as the limit. An admin can enter any `http(s)` address for an
+OpenAI-compatible server, including private ones such as a local Ollama; only admins can.
+
+**Prompt injection.** Names, descriptions, event texts, errors and job logs are written by users and
+programs. Tool results reach the model between `<data source="...">` and `</data>`; inside, `<` and
+`>` are JSON escapes, so data cannot close the wrapper, and the system prompt tells the model to treat
+everything inside as data. The assistant has **no tool that changes anything**, and each tool runs
+with the asker's own role and the current feature switches, so an injected instruction can at most
+make it read what the asker could read anyway. AI insights are checked after the fact: a note with a
+number that is not in the facts is dropped.
+
+**Cost.** A monthly token limit (input plus output) stops new AI calls with `429 ai_limit_reached`;
+usage is shown per part under **Settings → AI**.
 
 ### Model artifacts
 
@@ -181,6 +240,8 @@ otherwise, with the reason logged). Keep MLflow and the object store on a privat
 * Token revocation has one-second resolution: a token issued in the same second as a password
   change survives until it expires.
 
+* AI providers cannot be forced to ignore instructions in data. The wrapper and the read-only tools
+  limit the damage to what the asker can read; answers can still be wrong or misleading.
 * The address check for alert webhooks looks the name up just before the call. A malicious DNS
   server could answer differently the second time; block the metadata address from the containers
   if you do not trust your admins.
@@ -190,11 +251,13 @@ otherwise, with the reason logged). Keep MLflow and the object store on a privat
 Backend dependencies are locked (`backend/requirements.lock`, `backend/requirements-dev.lock`)
 and installed as constraints by the Docker image and CI, so builds are reproducible; the frontend
 uses `package-lock.json`. Dependencies are audited in CI on every push (`pip-audit`,
-`npm audit --omit=dev`, `bandit -r backend/src`); accepted advisories are listed with their
+`npm audit --omit=dev`, `bandit -r backend/src clients/python/src`); accepted advisories are listed with their
 reason in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — currently one Pillow
 advisory with no fixed release, in code Driftwise never calls. `bandit` reports no issues (three
 annotated, justified exceptions). The declared minimum versions in `backend/pyproject.toml` are
 the first releases without known advisories.
+
+The MCP server image is locked the same way (`clients/python/requirements-mcp.lock`).
 
 ### Out of scope
 

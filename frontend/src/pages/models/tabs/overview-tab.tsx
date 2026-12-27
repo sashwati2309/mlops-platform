@@ -1,4 +1,5 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { InsightNotes } from "@/components/ai/insight-notes";
 import { AccuracyChart } from "@/components/charts/accuracy-chart";
 import {
   axisProps,
@@ -9,11 +10,13 @@ import {
   SERIES,
 } from "@/components/charts/chart-kit";
 import { TrafficCharts } from "@/components/charts/traffic-charts";
+import { IfFeature } from "@/components/common/feature-gate";
 import { ErrorState } from "@/components/common/states";
+import { ShadowPanel } from "@/components/models/shadow-panel";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { usePerformance, useTraffic } from "@/lib/api/hooks";
+import { useAccuracy, useFeature, usePerformance, useTraffic } from "@/lib/api/hooks";
 import type { ModelDetail } from "@/lib/api/types";
 import {
   formatDate,
@@ -40,7 +43,11 @@ const METRICS = [
 export function OverviewTab({ model }: { model: ModelDetail }) {
   const perf = usePerformance(model.name, 14);
   const traffic = useTraffic(model.name, 24, 60);
+  const accuracyOn = useFeature("accuracy_alerts") === true;
+  const accuracy = useAccuracy(model.name, 1, accuracyOn);
   const champ = model.champion;
+  // The line shows the threshold the next check of the current champion will use.
+  const threshold = accuracyOn && accuracy.data?.enabled ? accuracy.data.threshold : null;
 
   const classTotals = model.class_names.map((c) => ({
     c,
@@ -52,6 +59,12 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
 
   return (
     <div className="space-y-4">
+      <InsightNotes target={{ kind: "model", name: model.name }} />
+      {!model.archived_at && (
+        <IfFeature feature="shadow">
+          <ShadowPanel model={model} />
+        </IfFeature>
+      )}
       <div className="grid gap-4 xl:grid-cols-5">
         <Card className="xl:col-span-2">
           <CardHeader>
@@ -117,7 +130,11 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
             ) : perf.isPending ? (
               <Skeleton className="h-[220px]" />
             ) : perf.data.some((p) => p.accuracy !== null) ? (
-              <AccuracyChart data={perf.data} offline={champ?.metrics.accuracy} />
+              <AccuracyChart
+                data={perf.data}
+                offline={champ?.metrics.accuracy}
+                threshold={threshold}
+              />
             ) : (
               <EmptyState
                 compact

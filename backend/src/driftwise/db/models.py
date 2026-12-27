@@ -26,12 +26,23 @@ from driftwise.core.promotion import DEFAULT_GUARDRAIL_METRICS
 from driftwise.db.base import Base, UTCDateTime, utcnow
 
 ROLES = ("viewer", "editor", "admin")
-JOB_TYPES = ("train", "drift_check", "retrain_pipeline", "simulate_traffic", "seed_demo")
+JOB_TYPES = (
+    "train",
+    "drift_check",
+    "retrain_pipeline",
+    "simulate_traffic",
+    "seed_demo",
+    "batch_predict",
+    "accuracy_check",
+    "tune",
+    "demo_story",
+)
 JOB_STATUSES = ("queued", "running", "succeeded", "failed", "cancelled")
-JOB_TRIGGERS = ("manual", "schedule", "drift", "api", "seed")
+JOB_TRIGGERS = ("manual", "schedule", "drift", "accuracy", "api", "seed")
 PREDICTION_SOURCES = ("api", "ui", "simulator")
 DATASET_KINDS = ("reference", "training", "upload")
 SEVERITIES = ("info", "success", "warning", "error")
+SHADOW_STATUSES = ("running", "stopped", "completed")
 ALERT_KINDS = ("slack", "webhook")
 
 
@@ -74,8 +85,22 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    #: ``read`` | ``predict`` | ``full``; only ever narrows the owner's role.
+    access: Mapped[str] = mapped_column(String(16), default="full", server_default="full")
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
     user: Mapped[User] = relationship(back_populates="api_keys")
+
+
+class FeatureSwitch(Base):
+    """An admin's choice for an optional part (see ``services/features.py``); absent = default."""
+
+    __tablename__ = "feature_switches"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
 
 
 class Dataset(Base):
@@ -92,6 +117,8 @@ class Dataset(Base):
     n_cols: Mapped[int] = mapped_column(Integer, default=0)
     columns: Mapped[list[str]] = mapped_column(JSON, default=list)
     profile: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: The newest data check that looked at this file (``core/data_checks.py``; migration 0012).
+    checks: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -164,6 +191,8 @@ class Job(Base):
     # Spec additions: which worker holds the job, and a cooperative cancel flag for running jobs.
     worker_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: Data checks run before training (migration 0012); kept when the job fails on them.
+    data_checks: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class DriftReport(Base):
@@ -273,8 +302,219 @@ class Policy(Base):
     )
     guardrail_tolerance: Mapped[float] = mapped_column(Float, default=0.05)
     include_feedback: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Live accuracy checks (migration 0011, see ``services/accuracy.py``).
+    accuracy_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    #: Lowest acceptable live accuracy, 0 to 1; ``None`` = no absolute floor.
+    accuracy_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: Largest allowed fall below the champion's hold-out accuracy, in accuracy points.
+    accuracy_drop: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.05)
+    accuracy_window_hours: Mapped[int] = mapped_column(Integer, default=24)
+    accuracy_min_labels: Mapped[int] = mapped_column(Integer, default=30)
+    #: ``alert`` | ``retrain`` | ``both``
+    accuracy_action: Mapped[str] = mapped_column(String(20), default="alert")
+    #: ``warn`` or ``block``: what a failed data check before training does (migration 0012).
+    data_check_policy: Mapped[str] = mapped_column(
+        String(10), default="warn", server_default="warn"
+    )
+    #: The gate also wants a passed shadow test against the champion (migration 0013).
+    require_shadow: Mapped[bool] = mapped_column(Boolean, default=False)
+    shadow_min_samples: Mapped[int] = mapped_column(Integer, default=200)
+    shadow_min_agreement: Mapped[float] = mapped_column(Float, default=0.9)
+    shadow_min_labeled: Mapped[int] = mapped_column(Integer, default=0)
+    shadow_min_accuracy_delta: Mapped[float] = mapped_column(Float, default=0.0)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+
+class AccuracyCheck(Base):
+    """Result of one live accuracy check of the champion (migration 0011)."""
+
+    __tablename__ = "accuracy_checks"
+    __table_args__ = (Index("ix_accuracy_checks_model_created", "model_name", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_name: Mapped[str] = mapped_column(String(200))
+    #: The champion whose labelled predictions were counted; ``None`` without a champion.
+    model_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    window_end: Mapped[datetime] = mapped_column(UTCDateTime)
+    n_labeled: Mapped[int] = mapped_column(Integer, default=0)
+    n_correct: Mapped[int] = mapped_column(Integer, default=0)
+    accuracy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: The champion's accuracy on its hold-out data when it was trained.
+    baseline: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: The accuracy below which the check counts as ``low`` (the stricter of floor and drop).
+    threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: ``ok`` | ``low`` | ``insufficient_labels`` | ``no_threshold`` | ``no_champion``
+    status: Mapped[str] = mapped_column(String(30))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ShadowTest(Base):
+    """A candidate version scoring a sample of live requests next to the champion (0013).
+
+    ``status`` is ``running`` until someone stops it (``stopped``) or it ends by itself
+    (``completed``: request budget used, end time reached, or, for a test the gate started,
+    enough evidence collected). Counters are written by the background scorer, never by the
+    request that was sampled.
+    """
+
+    __tablename__ = "shadow_tests"
+    __table_args__ = (Index("ix_shadow_tests_model_status", "model_name", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_name: Mapped[str] = mapped_column(String(200))
+    version: Mapped[int] = mapped_column(Integer)
+    champion_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    sample_rate: Mapped[float] = mapped_column(Float)
+    max_requests: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    #: ``manual`` (an editor started it) or ``gate`` (training left a candidate waiting for it).
+    origin: Mapped[str] = mapped_column(String(20), default="manual")
+    #: Promote the version when the test passes (only tests the gate started with auto-promote).
+    auto_promote: Mapped[bool] = mapped_column(Boolean, default=False)
+    requests_sampled: Mapped[int] = mapped_column(Integer, default=0)
+    rows_scored: Mapped[int] = mapped_column(Integer, default=0)
+    dropped: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    finished_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    #: ``manual``, ``budget``, ``time``, ``evidence``, ``promoted``, ``archived``.
+    finish_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    #: Numbers and verdict frozen when the test ended.
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+
+class ShadowPrediction(Base):
+    """The candidate's answer to one logged prediction of the champion (migration 0013)."""
+
+    __tablename__ = "shadow_predictions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    test_id: Mapped[int] = mapped_column(
+        ForeignKey("shadow_tests.id", ondelete="CASCADE"), index=True
+    )
+    prediction_id: Mapped[str] = mapped_column(
+        ForeignKey("predictions.id", ondelete="CASCADE"), index=True
+    )
+    champion_version: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer)
+    prediction: Mapped[str] = mapped_column(String(200))
+    class_index: Mapped[int] = mapped_column(Integer)
+    probabilities: Mapped[dict[str, float] | None] = mapped_column(JSON, nullable=True)
+    agrees: Mapped[bool] = mapped_column(Boolean)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ModelCardText(Base):
+    """What editors write on a model's card (migration 0009); the facts come from elsewhere."""
+
+    __tablename__ = "model_card_texts"
+
+    model_name: Mapped[str] = mapped_column(String(200), primary_key=True)
+    purpose: Mapped[str] = mapped_column(Text, default="")
+    intended_use: Mapped[str] = mapped_column(Text, default="")
+    limitations: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+
+class AISettings(Base):
+    """The one AI connection of the workspace (migration 0010). Secrets are Fernet tokens."""
+
+    __tablename__ = "ai_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), default="")
+    base_url: Mapped[str] = mapped_column(String(500), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    #: Encrypted API key (Claude, OpenAI, Gemini, OpenAI-compatible); never returned.
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Last four characters of the key, for the masked hint.
+    key_hint: Mapped[str] = mapped_column(String(8), default="")
+    #: Encrypted ``service.json`` of a Google Cloud service account (Vertex AI); never returned.
+    service_account_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    service_account_email: Mapped[str] = mapped_column(String(320), default="")
+    vertex_project: Mapped[str] = mapped_column(String(200), default="")
+    vertex_region: Mapped[str] = mapped_column(String(64), default="")
+    #: Tokens (in + out) per calendar month (UTC); 0 means no limit.
+    monthly_token_limit: Mapped[int] = mapped_column(Integer, default=0)
+    #: Whether the assistant may read single prediction rows (inputs and outputs).
+    allow_raw_rows: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+
+class AIUsage(Base):
+    """Tokens used per calendar month (UTC) and part: ``insights``, ``assistant``, ``test``."""
+
+    __tablename__ = "ai_usage"
+
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    feature: Mapped[str] = mapped_column(String(20), primary_key=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    requests: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AIInsight(Base):
+    """Cached AI notes for one scope (``overview``, ``model:<name>``, ``drift_report:<id>``)."""
+
+    __tablename__ = "ai_insights"
+
+    scope: Mapped[str] = mapped_column(String(300), primary_key=True)
+    #: Hash of the facts, provider and model the notes were written from.
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    notes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    model: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AIConversation(Base):
+    """One chat with the assistant; only its owner sees it."""
+
+    __tablename__ = "ai_conversations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200), default="New chat")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+    messages: Mapped[list[AIMessage]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="AIMessage.id",
+    )
+
+
+class AIMessage(Base):
+    """A question or an answer. ``sources`` are links to the data the answer used."""
+
+    __tablename__ = "ai_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text, default="")
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    tools: Mapped[list[str]] = mapped_column(JSON, default=list)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    conversation: Mapped[AIConversation] = relationship(back_populates="messages")
 
 
 class WorkerHeartbeat(Base):
@@ -299,6 +539,13 @@ __all__ = [
     "PREDICTION_SOURCES",
     "ROLES",
     "SEVERITIES",
+    "SHADOW_STATUSES",
+    "AIConversation",
+    "AIInsight",
+    "AIMessage",
+    "AISettings",
+    "AIUsage",
+    "AccuracyCheck",
     "AlertChannel",
     "AlertDelivery",
     "ApiKey",
@@ -308,8 +555,11 @@ __all__ = [
     "Event",
     "Job",
     "MLModel",
+    "ModelCardText",
     "Policy",
     "Prediction",
+    "ShadowPrediction",
+    "ShadowTest",
     "User",
     "WorkerHeartbeat",
 ]

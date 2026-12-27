@@ -15,14 +15,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
+import pandas as pd
 from sqlalchemy.orm import Session
 
 from driftwise.db.models import MLModel
 from driftwise.errors import ValidationFailedError
 from driftwise.services import datasets as dataset_service
-from driftwise.services import events, policies
+from driftwise.services import events, features, policies
 from driftwise.services import models as model_service
 from driftwise.services import predictions as prediction_service
+from driftwise.services import shadow as shadow_service
 
 if TYPE_CHECKING:
     from driftwise.core.promotion import PromotionDecision, PromotionPolicy
@@ -46,6 +48,55 @@ def _round_metrics(values: dict[str, float] | None) -> dict[str, float] | None:
     return {k: round(float(v), 6) for k, v in values.items()}
 
 
+@dataclass(frozen=True)
+class TrainingData:
+    """The frame a training uses, how it was made, and the data checks run on it."""
+
+    frame: pd.DataFrame
+    n_reference_rows: int
+    n_feedback_rows: int
+    include_feedback: bool
+    data_checks: dict[str, Any] | None
+
+
+def load_training_data(
+    ctx: AppContext,
+    session: Session,
+    model: MLModel,
+    *,
+    include_feedback: bool | None = None,
+    job_id: int | None = None,
+    actor: str | None = None,
+    event_time: datetime | None = None,
+) -> TrainingData:
+    """Reference rows plus labelled production rows, checked (feature ``data_checks``).
+
+    Raises :class:`~driftwise.services.data_checks.DataChecksFailed` when the checks found
+    problems and the model's policy blocks training; the report is stored on the job first.
+    """
+    from driftwise.core.datasets import build_training_frame
+    from driftwise.services import data_checks
+
+    policy = policies.get_policy(session, model.name)
+    use_feedback = policy.include_feedback if include_feedback is None else include_feedback
+    schema = model_service.schema_of(model)
+    reference = dataset_service.load_reference(ctx, session, model)
+    feedback = (
+        prediction_service.labeled_feedback_frame(session, model, schema) if use_feedback else None
+    )
+    checks = data_checks.check_training_data(
+        ctx, session, model, reference, feedback, job_id=job_id, actor=actor, event_time=event_time
+    )
+    session.commit()  # release the read transaction before the long computation
+    return TrainingData(
+        frame=build_training_frame(reference, feedback, schema),
+        n_reference_rows=len(reference),
+        n_feedback_rows=0 if feedback is None else len(feedback),
+        include_feedback=bool(use_feedback),
+        data_checks=checks,
+    )
+
+
 def run_training(
     ctx: AppContext,
     session: Session,
@@ -62,19 +113,22 @@ def run_training(
     event_time: datetime | None = None,
     decision_time: datetime | None = None,
     extra_tags: dict[str, str] | None = None,
+    job_id: int | None = None,
+    data: TrainingData | None = None,
 ) -> dict[str, Any]:
     """Train, register and gate a new version. Returns the ``train`` job result (SPEC §7.6).
 
     ``event_time`` / ``decision_time`` backdate the ``model.trained`` event (and the version's
     creation tag) and the promotion or rejection that follows; the demo seed uses them to replay
     history. Both default to "now"; ``decision_time`` defaults to ``event_time``.
+
+    ``job_id`` tags the run and the version with the job that made them (lineage) and receives
+    the data checks. ``data`` reuses a frame that was already loaded and checked (tuning).
     """
-    from driftwise.core.datasets import build_training_frame
-    from driftwise.core.registry import CHAMPION
+    from driftwise.core.registry import CHAMPION, TAG_JOB_ID
     from driftwise.core.training import TrainConfig, train
 
     policy = policies.get_policy(session, model.name)
-    use_feedback = policy.include_feedback if include_feedback is None else include_feedback
     promote_automatically = policy.auto_promote if auto_promote is None else auto_promote
     algo = algorithm or "random_forest"
     if algo not in model_service.ALGORITHMS:
@@ -86,19 +140,24 @@ def run_training(
     schema = model_service.schema_of(model)
     actor = actor or "system"
 
-    reference = dataset_service.load_reference(ctx, session, model)
-    feedback = (
-        prediction_service.labeled_feedback_frame(session, model, schema) if use_feedback else None
-    )
-    session.commit()  # release the read transaction before the long computation
+    if data is None:
+        data = load_training_data(
+            ctx,
+            session,
+            model,
+            include_feedback=include_feedback,
+            job_id=job_id,
+            actor=actor,
+            event_time=event_time,
+        )
+    frame = data.frame
     logger.info(
         "Training %s with %s on %d reference rows + %d labelled production rows",
         model.name,
         algo,
-        len(reference),
-        0 if feedback is None else len(feedback),
+        data.n_reference_rows,
+        data.n_feedback_rows,
     )
-    frame = build_training_frame(reference, feedback, schema)
     progress(0.15)
 
     config = TrainConfig(
@@ -124,13 +183,15 @@ def run_training(
     }
     if event_time is not None:
         tags[model_service.TAG_CREATED_AT] = event_time.isoformat()
+    if job_id is not None:
+        tags[TAG_JOB_ID] = str(job_id)
     tags.update(extra_tags or {})
     dataset_info = {
         "reference_dataset_id": model.reference_dataset_id,
-        "n_reference_rows": len(reference),
-        "n_feedback_rows": 0 if feedback is None else len(feedback),
+        "n_reference_rows": data.n_reference_rows,
+        "n_feedback_rows": data.n_feedback_rows,
         "n_production_rows": result.n_production_rows,
-        "include_feedback": bool(use_feedback),
+        "include_feedback": data.include_feedback,
         "source": model.dataset,
     }
     candidate = ctx.registry.log_training_run(
@@ -146,7 +207,7 @@ def run_training(
 
     # ---- promotion gate: champion re-scored on the candidate's hold-out set
     gate = policies.promotion_policy(policy)
-    verdict = _judge(ctx, model, candidate, result, schema, gate)
+    verdict = _judge(ctx, session, model, candidate, result, schema, gate)
 
     # Last checkpoint: a cancel stops the job here, before production changes. Nothing below may
     # raise JobCancelled, or a job that promoted a version would be reported as cancelled.
@@ -166,10 +227,11 @@ def run_training(
                 "The champion changed to v%s during the comparison; judging again",
                 _version(current),
             )
-            verdict = _judge(ctx, model, candidate, result, schema, gate)
+            verdict = _judge(ctx, session, model, candidate, result, schema, gate)
         champion, decision = verdict.champion, verdict.decision
 
         promoted = False
+        shadow_test_id: int | None = None
         trained_payload = {
             "version": candidate.version,
             "algorithm": algo,
@@ -199,6 +261,18 @@ def run_training(
                 created_at=decision_time or event_time,
             )
             promoted = True
+        elif decision.reason == "shadow_not_passed":
+            # Not rejected: the candidate beat the champion and waits as the challenger for a
+            # shadow test, which promotes it (auto-promote on) or rejects it when it ends.
+            test = shadow_service.start_for_gate(
+                ctx, session, model, candidate.version, auto_promote=promote_automatically
+            )
+            shadow_test_id = test.id if test is not None else None
+            logger.info(
+                "v%s waits for a shadow test (%s)",
+                candidate.version,
+                f"#{shadow_test_id}" if test is not None else "shadow testing is switched off",
+            )
         elif not decision.promote:
             ctx.registry.reject(model.name, candidate.version, reason=decision.message)
             events.emit(
@@ -226,6 +300,7 @@ def run_training(
         "champion_metrics_source": verdict.champion_metrics_source,
         "decision": decision.to_dict(),
         "promoted": promoted,
+        "shadow_test_id": shadow_test_id,
         "n_train": result.n_train,
         "n_test": result.n_test,
         "n_production_rows": result.n_production_rows,
@@ -249,13 +324,14 @@ def _version(info: ModelVersionInfo | None) -> int | None:
 
 def _judge(
     ctx: AppContext,
+    session: Session,
     model: MLModel,
     candidate: ModelVersionInfo,
     result: TrainResult,
     schema: DatasetSchema,
     gate: PromotionPolicy,
 ) -> _Verdict:
-    """Compare the candidate with the current champion."""
+    """Compare the candidate with the current champion (and its shadow test, if required)."""
     from driftwise.core.promotion import decide
     from driftwise.core.registry import CHAMPION
 
@@ -264,7 +340,19 @@ def _judge(
     source = None
     if champion is not None and champion.version != candidate.version:
         metrics, source = _champion_metrics(ctx, model, champion, result, schema)
-    decision = decide(result.metrics, metrics, gate)
+    shadow: dict[str, Any] = {}
+    if gate.shadow is not None and champion is not None:
+        if not features.is_enabled(session, ctx.settings, shadow_service.FEATURE):
+            shadow["shadow_missing"] = (
+                "shadow testing is switched off in this workspace (switch it on, or turn off "
+                "the shadow requirement in the policy)"
+            )
+        else:
+            test, found = shadow_service.gate_evidence(
+                session, model.name, candidate.version, int(champion.version), gate.shadow
+            )
+            shadow.update(shadow=found, shadow_test_id=test.id if test else None)
+    decision = decide(result.metrics, metrics, gate, **shadow)
     logger.info(
         "Promotion decision for v%s: %s — %s", candidate.version, decision.reason, decision.message
     )

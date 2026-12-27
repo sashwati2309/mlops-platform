@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MockDb, mockJobSpeed } from "./db";
+import type { shadowRule } from "./db";
+import { DEFAULT_SHADOW_POLICY, judgeShadow, MockDb, mockJobSpeed } from "./db";
 
 const NOW = Date.UTC(2026, 11, 20, 14, 30);
 
@@ -31,6 +32,15 @@ describe("MockDb demo story", () => {
     const perf = db.performance(iris!, 14).map((p) => p.accuracy ?? 1);
     expect(Math.min(...perf)).toBeLessThan(0.88);
     expect(perf.at(-1)).toBeGreaterThan(0.9);
+  });
+
+  it("explains a logged prediction with the probability that the log shows", () => {
+    const p = db.predictions(bc!, { limit: 1, offset: 0 }).items[0]!;
+    const e = db.explain(bc!, p.features, p.model_version);
+    expect(e.prediction).toBe(p.prediction);
+    expect(e.value).toBe(p.probabilities![p.prediction]);
+    const sum = e.contributions.reduce((a, c) => a + c.contribution, e.base_value);
+    expect(sum).toBeCloseTo(e.value, 6);
   });
 
   it("keeps the clinical challenger waiting for review", () => {
@@ -146,5 +156,63 @@ describe("mock job speed", () => {
     });
     slow.tick(t0 + 400, 1);
     expect(queued.status).toBe("queued");
+  });
+});
+
+describe("shadow verdicts match the backend (core/shadow.py)", () => {
+  const stats = (samples: number, agreements: number, labeled = 0, champ = 0, shadow = 0) => ({
+    samples,
+    agreements,
+    labeled,
+    champion_correct: champ,
+    shadow_correct: shadow,
+    agreement_rate: samples ? agreements / samples : null,
+    champion_accuracy: labeled ? champ / labeled : null,
+    shadow_accuracy: labeled ? shadow / labeled : null,
+    accuracy_delta: labeled ? (shadow - champ) / labeled : null,
+    champion_latency: { mean_ms: null, p50_ms: null, p95_ms: null },
+    shadow_latency: { mean_ms: null, p50_ms: null, p95_ms: null },
+  });
+  const rule = (over: Partial<ReturnType<typeof shadowRule>> = {}) => ({
+    min_samples: 50,
+    min_agreement: 0.9,
+    min_labeled: 0,
+    min_accuracy_delta: 0,
+    ...over,
+  });
+
+  it("uses the same reasons and messages", () => {
+    expect(judgeShadow(stats(10, 0), rule()).message).toBe(
+      "the shadow test has 10 of the 50 rows it needs",
+    );
+    expect(judgeShadow(stats(100, 80), rule()).message).toBe(
+      "the versions agree on 80.0% of 100 rows, below the required 90.0%",
+    );
+    const passed = judgeShadow(
+      stats(50, 48, 10, 9, 10),
+      rule({ min_samples: 10, min_agreement: 0.8, min_labeled: 10 }),
+    );
+    expect(passed.message).toBe(
+      "the shadow test passed: 50 rows, agreement 96.0%, accuracy +10.0 pp on 10 labelled rows",
+    );
+    expect(passed.checks.map((c) => c.name)).toEqual([
+      "samples",
+      "labels",
+      "agreement",
+      "accuracy_delta",
+    ]);
+    expect(
+      judgeShadow(
+        stats(40, 30, 20, 18, 15),
+        rule({ min_samples: 10, min_labeled: 10, min_agreement: 0.5 }),
+      ).reason,
+    ).toBe("accuracy_dropped");
+  });
+
+  it("starts the demo with a running test of the waiting challenger", () => {
+    const db = new MockDb();
+    expect(db.shadowTests).toHaveLength(1);
+    expect(db.shadowTests[0]).toMatchObject({ modelName: "breast-cancer-screening", version: 4 });
+    expect(db.model("breast-cancer-screening")!.policy).toMatchObject(DEFAULT_SHADOW_POLICY);
   });
 });

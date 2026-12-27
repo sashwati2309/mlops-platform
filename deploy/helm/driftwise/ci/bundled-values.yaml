@@ -1,6 +1,8 @@
 # Everything in the cluster, with the demo data. Used by CI on a throwaway kind cluster.
 secrets:
   secretKey: ci-only-7f3a9c1e5b8d2046af91c37e60d4b8f2
+  # A dedicated encryption key, so the upgrade below that changes secretKey keeps stored secrets.
+  encryptionKey: ci-only-e4b1d7a90c3f5826be17d4093a6c8f51
 admin:
   email: admin@driftwise.dev
   password: ci-only-Passw0rd

@@ -40,6 +40,8 @@ def _api_key(key: orm.ApiKey) -> ApiKey:
         created_at=key.created_at,
         last_used_at=key.last_used_at,
         revoked_at=key.revoked_at,
+        access=key.access,  # type: ignore[arg-type]
+        expires_at=key.expires_at,
         user_email=key.user.email,
     )
 
@@ -226,8 +228,18 @@ def list_api_keys(principal: EditorSession, session: SessionDep) -> list[ApiKey]
 def create_api_key(
     body: ApiKeyCreate, principal: EditorSession, session: SessionDep
 ) -> ApiKeyCreated:
-    """Create a key that acts with your role. The plaintext `key` is returned only once."""
-    created = users.create_api_key(session, principal.user, body.name)
+    """Create a key that acts with your role, narrowed by `access`.
+
+    The plaintext `key` is returned only once. After its expiry a key answers
+    `401 api_key_expired`; a call above its level answers `403 insufficient_scope`.
+    """
+    created = users.create_api_key(
+        session,
+        principal.user,
+        body.name,
+        access=body.access,
+        expires_in_days=body.expires_in_days,
+    )
     return ApiKeyCreated(**_api_key(created.api_key).model_dump(), key=created.plaintext)
 
 
