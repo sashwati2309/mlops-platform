@@ -124,6 +124,7 @@ def handle_retrain_pipeline(job: JobContext) -> dict[str, Any]:
                 trigger=job.trigger,
                 actor=job.created_by,
                 progress=lambda v: job.progress(0.2 + 0.8 * v),
+                job_id=job.job_id,
             )
             return {**reason, **train_result, "retrained": True}
         if report_id is not None:

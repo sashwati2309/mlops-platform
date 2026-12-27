@@ -127,10 +127,17 @@ def test_scheduled_check_alerts_a_webhook_and_retrains(
         assert retrain.result["reason"] == "accuracy"
         assert retrain.result["live_accuracy"] == 0.4
         assert "drift_share" not in retrain.result  # no drift check: accuracy is the reason
+        # Like every training job, it checks its data first and is named on the version (X-08).
+        assert retrain.data_checks is not None
+        assert retrain.data_checks["job_id"] == retrain.id
 
     versions = client.get(f"{API}/models/{trained}/versions", headers=auth.viewer).json()
     assert versions[0]["version"] == version + 1
     assert versions[0]["trigger"] == "accuracy"
+    graph = client.get(
+        f"{API}/models/{trained}/lineage?version={version + 1}", headers=auth.viewer
+    ).json()
+    assert f"job:{retrain.id}" in {n["id"] for n in graph["nodes"]}
 
     assert [e.type for e in events_of(ctx, "accuracy.")] == ["accuracy.dropped"]
     triggered = events_of(ctx, "retrain.")
