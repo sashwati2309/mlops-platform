@@ -551,6 +551,11 @@ export function AssistantButton() {
         side="right"
         closeLabel="Close the assistant"
         className="w-full max-w-md bg-background sm:w-[28rem]"
+        // A link in the panel (a source of an answer, the AI settings) opens a page behind it:
+        // close the panel, or the page stays covered and out of reach.
+        onClick={(e) => {
+          if (e.target instanceof Element && e.target.closest("a[href]")) setOpen(false);
+        }}
       >
         <AssistantChat />
       </SheetContent>

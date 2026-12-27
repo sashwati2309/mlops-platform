@@ -1,9 +1,16 @@
-import { expect, test } from "@playwright/test";
-import { startSignedIn } from "./support";
+import { expect, test, type Page } from "@playwright/test";
+import { navTo, startSignedIn } from "./support";
+
+/** Main navigation; on a phone it sits in the drawer behind the menu button. */
+async function openPage(page: Page, name: string, isMobile: boolean) {
+  if (isMobile) await page.getByRole("button", { name: "Open navigation" }).click();
+  await navTo(page, name);
+}
 
 test.describe("AI connection, insights and assistant", () => {
   test("an admin connects an AI service; insights and the assistant use it @mobile", async ({
     page,
+    isMobile,
   }) => {
     await startSignedIn(page, "admin", "dark");
     await page.goto("/settings/features");
@@ -13,16 +20,14 @@ test.describe("AI connection, insights and assistant", () => {
     }
 
     // Rule-based notes before anything is connected.
-    await page
-      .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: /^Overview/ })
-      .click();
+    await openPage(page, "Overview", isMobile);
     const insights = page.getByRole("region", { name: "Insights" });
     await expect(insights.getByText("Rule-based")).toBeVisible();
 
     await page.getByRole("button", { name: "Open the assistant" }).click();
     await expect(page.getByRole("dialog").getByText("No AI service is connected")).toBeVisible();
     await page.getByRole("dialog").getByRole("link", { name: "Open AI settings" }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
 
     await page.getByRole("combobox", { name: "Provider" }).click();
     await page.getByRole("option", { name: "Claude (Anthropic)" }).click();
@@ -33,10 +38,7 @@ test.describe("AI connection, insights and assistant", () => {
     await expect(page.getByText(/A key is stored \(…1234\)/)).toBeVisible();
     await expect(page.getByLabel(/^API key/)).toHaveValue("");
 
-    await page
-      .getByRole("navigation", { name: "Main" })
-      .getByRole("link", { name: /^Overview/ })
-      .click();
+    await openPage(page, "Overview", isMobile);
     await expect(insights.getByText("AI", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "Open the assistant" }).click();

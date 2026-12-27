@@ -127,6 +127,17 @@ describe("Assistant", () => {
     expect(within(panel).getByText(/Ask an admin/)).toBeInTheDocument();
   });
 
+  it("closes when one of its links leads to another page", async () => {
+    on("ai_assistant");
+    const { user, router } = renderApp("/", { as: "admin" });
+    await user.click(await screen.findByRole("button", { name: "Open the assistant" }));
+    const panel = await screen.findByRole("dialog");
+    await user.click(await within(panel).findByRole("link", { name: "Open AI settings" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe("/settings/ai");
+    expect(await screen.findByRole("combobox", { name: "Provider" })).toBeInTheDocument();
+  });
+
   it("streams an answer with the data it used, then keeps the chat", async () => {
     on("ai_assistant");
     connect();
