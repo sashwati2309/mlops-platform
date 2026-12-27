@@ -202,6 +202,9 @@ function ShadowFields({
 }) {
   const required = useWatch({ control, name: "require_shadow" });
   const shadowOn = useFeature("shadow");
+  // Off until the requirement is on: disabled, not dimmed, so keyboards skip them and their
+  // hints stay readable (a dimmed hint fails the contrast check).
+  const off = disabled || !required;
   return (
     <div className="space-y-5 border-t border-border pt-5">
       <SwitchField
@@ -217,7 +220,7 @@ function ShadowFields({
           as challengers until it is switched on again.
         </p>
       )}
-      <div className={required ? "space-y-5" : "pointer-events-none space-y-5 opacity-50"}>
+      <div className="space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
             label="Rows to score"
@@ -230,6 +233,7 @@ function ShadowFields({
               type="number"
               min={10}
               {...register("shadow_min_samples", { valueAsNumber: true })}
+              disabled={off}
               aria-invalid={!!errors.shadow_min_samples}
             />
           </Field>
@@ -244,6 +248,7 @@ function ShadowFields({
               type="number"
               min={0}
               {...register("shadow_min_labeled", { valueAsNumber: true })}
+              disabled={off}
               aria-invalid={!!errors.shadow_min_labeled}
             />
           </Field>
@@ -257,7 +262,7 @@ function ShadowFields({
           step={0.01}
           format={(v) => (v === 0 ? "not checked" : `${Math.round(v * 100)}%`)}
           tooltip="Share of rows where the shadow predicts the same class as the champion. Needs no labels, so it is known from the first request. 0 does not check it."
-          disabled={disabled}
+          disabled={off}
         />
         <SliderControl
           control={control}
@@ -268,7 +273,7 @@ function ShadowFields({
           step={0.005}
           format={(v) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v * 100).toFixed(1)} pp`}
           tooltip="On labelled rows, shadow accuracy minus champion accuracy must be at least this. −1.0 pp allows the shadow to be one point less accurate. Only checked with labelled rows above 0."
-          disabled={disabled}
+          disabled={off}
         />
       </div>
     </div>
@@ -455,6 +460,8 @@ function AccuracyPolicyCard({
   enabled: boolean;
   disabled?: boolean;
 }) {
+  // Off while scheduled checks are off: disabled, not dimmed (see ShadowFields).
+  const off = disabled || !enabled;
   return (
     <Card className="xl:col-span-2">
       <CardHeader>
@@ -478,13 +485,7 @@ function AccuracyPolicyCard({
           description="Checked on the same schedule as drift. Only the champion's own predictions count."
           disabled={disabled}
         />
-        <div
-          className={
-            enabled
-              ? "grid gap-6 lg:grid-cols-2"
-              : "pointer-events-none grid gap-6 opacity-50 lg:grid-cols-2"
-          }
-        >
+        <div className="grid gap-6 lg:grid-cols-2">
           <div className="space-y-5">
             <OptionalSliderControl
               control={control}
@@ -496,7 +497,7 @@ function AccuracyPolicyCard({
               max={0.99}
               step={0.01}
               format={(v) => `${Math.round(v * 100)}%`}
-              disabled={disabled}
+              disabled={off}
             />
             <OptionalSliderControl
               control={control}
@@ -508,7 +509,7 @@ function AccuracyPolicyCard({
               max={0.2}
               step={0.005}
               format={(v) => `−${(v * 100).toFixed(1)} pp`}
-              disabled={disabled}
+              disabled={off}
             />
             {errors.accuracy_floor?.message && (
               <p role="alert" className="text-[13px] text-danger">
@@ -531,6 +532,7 @@ function AccuracyPolicyCard({
                   min={1}
                   max={2160}
                   {...register("accuracy_window_hours", { valueAsNumber: true })}
+                  disabled={off}
                   aria-invalid={!!errors.accuracy_window_hours}
                 />
               </Field>
@@ -545,6 +547,7 @@ function AccuracyPolicyCard({
                   type="number"
                   min={1}
                   {...register("accuracy_min_labels", { valueAsNumber: true })}
+                  disabled={off}
                   aria-invalid={!!errors.accuracy_min_labels}
                 />
               </Field>
@@ -557,7 +560,7 @@ function AccuracyPolicyCard({
                   <Select
                     value={field.value ?? "alert"}
                     onValueChange={field.onChange}
-                    disabled={disabled}
+                    disabled={off}
                   >
                     <SelectTrigger id="policy-accuracy-action">
                       <SelectValue />

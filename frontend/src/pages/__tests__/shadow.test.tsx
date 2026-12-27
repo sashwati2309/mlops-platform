@@ -93,6 +93,31 @@ describe("Shadow tests", () => {
     expect(screen.queryByRole("menuitem", { name: /Start shadow test/ })).toBeNull();
   });
 
+  it("keeps the shadow checks disabled, readable and unchanged while not required", async () => {
+    const before = { ...getDb().model("breast-cancer-screening")!.policy };
+    const { user } = renderApp(`${BCS}/policy`, { as: "editor" });
+    const rows = await screen.findByRole("spinbutton", { name: "Rows to score" });
+    expect(rows).toBeDisabled();
+    expect(screen.getByRole("spinbutton", { name: "Labelled rows" })).toBeDisabled();
+    expect(screen.getByRole("slider", { name: "Minimum agreement" })).toHaveAttribute(
+      "data-disabled",
+    );
+    await expectNoA11yViolations();
+    // Another change still saves, and the shadow checks keep their values.
+    const window = screen.getByRole("spinbutton", { name: "Accuracy window (hours)" });
+    await user.clear(window);
+    await user.type(window, "12");
+    await user.click(screen.getByRole("button", { name: "Save policy" }));
+    await waitFor(() =>
+      expect(getDb().model("breast-cancer-screening")!.policy.accuracy_window_hours).toBe(12),
+    );
+    expect(getDb().model("breast-cancer-screening")!.policy).toMatchObject({
+      require_shadow: false,
+      shadow_min_samples: before.shadow_min_samples,
+      shadow_min_labeled: before.shadow_min_labeled,
+    });
+  });
+
   it("lets an editor require a passed shadow test in the policy", async () => {
     const { user } = renderApp(`${BCS}/policy`, { as: "editor" });
     const toggle = await screen.findByRole("switch", { name: "Require a passed shadow test" });
