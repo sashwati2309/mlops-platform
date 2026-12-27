@@ -118,7 +118,7 @@ def test_accuracy_migration_gives_existing_policies_the_defaults(tmp_path: Path)
     with app_database(tmp_path) as url:
         database = Database(url)
         try:
-            migrate.upgrade(database.engine, "0009")
+            migrate.upgrade(database.engine, "0010")
             with database.engine.begin() as conn:
                 conn.execute(
                     text(
@@ -147,7 +147,7 @@ def test_accuracy_migration_gives_existing_policies_the_defaults(tmp_path: Path)
                 assert tuple(row) == (True, None, 0.05, 24, 30, "alert")
                 conn.execute(text(job.format(1, "accuracy_check", "schedule")))
                 conn.execute(text(job.format(2, "retrain_pipeline", "accuracy")))
-            migrate.downgrade(database.engine, "0009")
+            migrate.downgrade(database.engine, "0010")
             with database.engine.connect() as conn:
                 jobs = conn.execute(text("SELECT id, trigger FROM jobs")).all()
                 columns = {c["name"] for c in inspect(conn).get_columns("policies")}
