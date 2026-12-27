@@ -868,3 +868,30 @@ describe("shadow tests (X-09)", () => {
     });
   });
 });
+
+describe("alert channels", () => {
+  it("accepts event types and groups, and refuses unknown ones like the API", async () => {
+    asAdmin();
+    const ok = await api.createAlertChannel({
+      name: "experiments",
+      kind: "webhook",
+      url: "https://hooks.example.com/exp",
+      min_severity: "info",
+      event_types: ["shadow.", "ai.disconnected", "data_checks."],
+    });
+    expect(ok.event_types).toEqual(["ai.disconnected", "data_checks.", "shadow."]);
+    await expect(
+      api.createAlertChannel({
+        name: "bad",
+        kind: "webhook",
+        url: "https://hooks.example.com/bad",
+        min_severity: "info",
+        event_types: ["lineage.", "shadow"],
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: "invalid_alert_channel",
+      details: { fields: { event_types: "unknown: lineage., shadow" } },
+    });
+  });
+});

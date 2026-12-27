@@ -99,6 +99,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Alerts:** drift events of live drift checks (`drift.detected`, `drift.cleared` and the
   `retrain.triggered` they cause) never reached alert channels, because they were stored like the
   demo's back-dated history.
+- **Alerts:** the "Only about" choices of an alert channel now cover every kind of event, including
+  the new ones: data checks, shadow tests, the AI connection, feature switches, the demo story,
+  reference data and alert channels. Before, a channel could only be narrowed to them through the API.
 - The content security policy blocked the script that applies the saved theme, so every page logged
   an error and could flash in the wrong theme. The script is now a file of its own.
 - **Promotion gate:** two trainings of one model on different workers, or a promotion or rollback

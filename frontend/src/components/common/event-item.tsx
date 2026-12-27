@@ -26,6 +26,8 @@ import {
   TrendingUp,
   FlaskConical,
   Ghost,
+  Sparkles,
+  Unplug,
   type LucideIcon,
 } from "lucide-react";
 import { createElement } from "react";
@@ -66,6 +68,8 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   "shadow.started": Ghost,
   "shadow.stopped": Ghost,
   "shadow.completed": Ghost,
+  "ai.settings_changed": Sparkles,
+  "ai.disconnected": Unplug,
 };
 
 const SEVERITY_TONE: Record<string, string> = {

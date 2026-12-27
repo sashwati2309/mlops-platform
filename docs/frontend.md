@@ -34,6 +34,7 @@ flowchart TB
 | `lib/api/endpoints.ts` | `api.listModels()`, `api.promote()`, … | One function per endpoint, typed request/response |
 | `lib/api/hooks.ts` | `useModels()`, `usePromote()`, … + query keys (`qk`) | Pages only use hooks; mutations invalidate what they change |
 | `lib/auth.tsx` | `AuthProvider`: token in `localStorage`, `/auth/me`, `login`, `logout`, `can(capability)` | 401 anywhere → clear session → `/login?next=…&expired=1` |
+| `lib/event-types.ts` | Runtime list of event types (mirror of the backend's `EVENT_TYPES`) and the alert channel groups | A new backend event type goes here too; `event-types.test.ts` compares the list with `services/events.py` and checks that each type has exactly one group |
 | `lib/permissions.ts` | Role → capability matrix (viewer / editor / admin) | UI hides nothing silently: see `PermissionGate` |
 | `components/ui` | Design-system primitives (Radix + Tailwind) | No data fetching, no app knowledge |
 | `components/layout` | Shell: sidebar, top bar, breadcrumbs, ⌘K palette, theme, health dot | |

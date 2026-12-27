@@ -56,6 +56,7 @@ import {
 } from "@/lib/api/hooks";
 import type { AlertChannel, AlertKind, AlertMinSeverity } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
+import { ALERT_EVENT_GROUPS as GROUPS } from "@/lib/event-types";
 import { toastError } from "@/lib/notify";
 
 const KIND_LABELS: Record<AlertKind, string> = {
@@ -68,18 +69,6 @@ const SEVERITY_LABELS: Record<AlertMinSeverity, string> = {
   warning: "Warnings and errors",
   info: "Everything",
 };
-
-const GROUPS: { value: string; label: string }[] = [
-  { value: "drift.", label: "Drift" },
-  { value: "accuracy.", label: "Live accuracy" },
-  { value: "job.", label: "Job failures" },
-  { value: "model.", label: "Models & versions" },
-  { value: "retrain.", label: "Retraining" },
-  { value: "dataset.", label: "Datasets" },
-  { value: "policy.", label: "Policies" },
-  { value: "user.", label: "Users" },
-  { value: "api_key.", label: "API keys" },
-];
 
 const groupLabel = (value: string) => GROUPS.find((g) => g.value === value)?.label ?? value;
 

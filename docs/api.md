@@ -1173,7 +1173,8 @@ in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.pro
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
 `alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`, `feature.changed`,
 `ai.settings_changed`, `ai.disconnected`, `data_checks.failed`, `demo.started`, `shadow.started`,
-`shadow.stopped`, `shadow.completed`.
+`shadow.stopped`, `shadow.completed`. An alert channel's `event_types` takes the same values and
+prefixes; anything else answers `422 invalid_alert_channel`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"

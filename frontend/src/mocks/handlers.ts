@@ -12,6 +12,7 @@ import {
 } from "msw";
 import type * as T from "@/lib/api/types";
 import { UPLOAD_LIMITS } from "@/lib/constants";
+import { isKnownEventFilter } from "@/lib/event-types";
 import { checkUploadFile, parseCsvPreview } from "@/pages/datasets/csv";
 import type { DatasetDef } from "./data/datasets";
 import {
@@ -157,6 +158,8 @@ function channelProblem(body: T.UpdateAlertChannelRequest): Response | null {
   if (body.url !== undefined && !(/^https?:\/\//.test(body.url) && URL.canParse(body.url))) {
     fields.url = "must start with http:// or https://";
   }
+  const unknown = (body.event_types ?? []).filter((t) => !isKnownEventFilter(t));
+  if (unknown.length) fields.event_types = `unknown: ${unknown.join(", ")}`;
   const problems = Object.entries(fields);
   if (!problems.length) return null;
   return error(

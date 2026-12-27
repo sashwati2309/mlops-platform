@@ -1368,7 +1368,11 @@ failed jobs without opening the console. Admins manage channels under **Settings
    * **Generic webhook (JSON)** for your own service or an automation tool. The body and the
      signature are described in the [API guide](api.md#alert-channels).
 3. Choose what to send. *Warnings and errors* (the default) covers drift, rejected versions and
-   failed jobs; tick kinds of events under **Only about** to narrow it down.
+   failed jobs; tick kinds of events under **Only about** to narrow it down. The choices are Drift,
+   Live accuracy, Data checks (training data that failed its checks), Job failures, Shadow tests,
+   Models & versions, Retraining, Datasets, Reference data, Policies, AI connection, Optional
+   features (switched on or off), Demo data, Users, API keys and Alert channels. Each one covers
+   every event of its kind, also ones added in later releases.
 4. Press **Test**. The result appears at once, and the *Last delivery* column keeps showing how
    the most recent attempt went.
 

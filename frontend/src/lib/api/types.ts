@@ -4,6 +4,8 @@
  * Timestamps are ISO-8601 UTC strings.
  */
 
+import type { EventType } from "@/lib/event-types";
+
 export type ISODateString = string;
 
 // ---------------------------------------------------------------------------
@@ -1167,40 +1169,8 @@ export interface AccuracyStatus {
 
 export type EventSeverity = "info" | "success" | "warning" | "error";
 
-export type EventType =
-  | "model.created"
-  | "model.trained"
-  | "model.promoted"
-  | "model.rejected"
-  | "model.rolled_back"
-  | "model.archived"
-  | "model.restored"
-  | "model.card_updated"
-  | "drift.detected"
-  | "drift.cleared"
-  | "accuracy.dropped"
-  | "accuracy.recovered"
-  | "retrain.triggered"
-  | "job.failed"
-  | "dataset.uploaded"
-  | "dataset.deleted"
-  | "reference.changed"
-  | "policy.updated"
-  | "api_key.created"
-  | "api_key.revoked"
-  | "user.created"
-  | "user.password_changed"
-  | "alert_channel.created"
-  | "alert_channel.updated"
-  | "alert_channel.deleted"
-  | "feature.changed"
-  | "ai.settings_changed"
-  | "ai.disconnected"
-  | "data_checks.failed"
-  | "demo.started"
-  | "shadow.started"
-  | "shadow.stopped"
-  | "shadow.completed";
+/** Every event type the API records; the runtime list lives in `@/lib/event-types`. */
+export type { EventType };
 
 export interface Event {
   id: number;

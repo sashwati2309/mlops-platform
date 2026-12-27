@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { ALERT_EVENT_GROUPS } from "@/lib/event-types";
 import { getDb } from "@/mocks/db";
 import { renderApp } from "@/test/utils";
 
@@ -66,6 +67,35 @@ describe("Settings · Alerts", () => {
       event_types: ["model.rejected"],
       min_severity: "error",
     });
+  });
+
+  it("offers a group for every kind of event, including the 1.1 ones", async () => {
+    const { user } = renderApp("/settings/alerts", { as: "admin" });
+    await user.click(await screen.findByRole("button", { name: "Add channel" }));
+    const dialog = await screen.findByRole("dialog");
+    const boxes = within(dialog).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(ALERT_EVENT_GROUPS.length);
+    for (const label of [
+      "Data checks",
+      "Shadow tests",
+      "AI connection",
+      "Optional features",
+      "Demo data",
+      "Reference data",
+      "Alert channels",
+    ]) {
+      expect(within(dialog).getByRole("checkbox", { name: label })).not.toBeChecked();
+    }
+    await user.type(within(dialog).getByLabelText("Name"), "experiments");
+    await user.type(within(dialog).getByLabelText(URL_FIELD), "https://hooks.example.com/exp1");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Shadow tests" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Data checks" }));
+    await user.click(within(dialog).getByRole("button", { name: "Add channel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await row("experiments")).toHaveTextContent(
+      "Warnings and errors · Data checks, Shadow tests",
+    );
+    expect(getDb().alertChannels.at(-1)?.event_types).toEqual(["data_checks.", "shadow."]);
   });
 
   it("shows the reason when the API refuses a channel", async () => {

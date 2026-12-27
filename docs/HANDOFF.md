@@ -977,3 +977,21 @@ migration up/down via `test_db.py` (autogenerate diff empty, downgrade to base);
 - The system map and Live page do not show shadow tests yet; the model card does not mention them.
 - Each API process has its own queue: with several processes the request budget may be overshot by
   the requests already queued elsewhere, and `dropped` of a process is written within about a second.
+
+### Integration fixes after X-09  (2026-12-27, branch `duet/21-fixes`, worktree `work/21-fixes` on `duet/20-shadow`)
+Open items found while stacking the 1.1 rows; one commit each.
+
+**1. Alert channel event groups.** Settings → Alerts → "Only about" offered only the 1.0 groups, so
+the 1.1 events (`data_checks.failed`, `shadow.*`, `ai.*`, `demo.started`) and older ones without a
+group (`reference.changed`, `feature.changed`, `alert_channel.*`) could only be chosen through the API.
+New `frontend/src/lib/event-types.ts` holds the runtime list `EVENT_TYPES` (the `EventType` union in
+`types.ts` now derives from it) and `ALERT_EVENT_GROUPS` (16 prefixes, one per kind). Lineage has no
+events, so it has no group. The MSW handler now refuses unknown `event_types` with the backend's
+`422 invalid_alert_channel` and `details.fields.event_types`. `event-item.tsx` got icons for `ai.*`
+(they fell back to the warning triangle).
+**Tests:** `lib/event-types.test.ts` (list equals the backend's `services/events.py`, read with `?raw`;
+every type in exactly one group; no empty or duplicate groups; filter check), `alerts.test.tsx` (every
+group offered, saving the new groups), `handlers.test.ts` (accepts groups and types, refuses
+`lineage.` and `shadow` without a dot).
+**Guard for later:** a new backend event type fails `event-types.test.ts` until it is added to
+`EVENT_TYPES` and, for a new prefix, to `ALERT_EVENT_GROUPS`.
