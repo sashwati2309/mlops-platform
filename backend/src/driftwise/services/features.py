@@ -116,9 +116,8 @@ FEATURES: dict[str, Feature] = {
         Feature(
             "notebooks",
             "Notebooks",
-            "Links to a JupyterLab workspace. A notebook can run any code.",
+            "Links to a JupyterLab workspace (DRIFTWISE_NOTEBOOK_URL). Notebooks can run any code.",
             default=False,
-            available=False,
         ),
         Feature(
             "ai_insights",

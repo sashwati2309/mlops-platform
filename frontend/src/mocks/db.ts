@@ -417,6 +417,12 @@ const FEATURES: T.Feature[] = (
     ],
     ["batch_scoring", "Batch predictions", "Upload a CSV and download it with predictions.", true],
     [
+      "notebooks",
+      "Notebooks",
+      "Links to a JupyterLab workspace (DRIFTWISE_NOTEBOOK_URL). Notebooks can run any code.",
+      false,
+    ],
+    [
       "model_cards",
       "Model cards",
       "A one-page summary per version: purpose, data, scores, limits and approval.",
@@ -496,6 +502,8 @@ export class MockDb {
   events: T.Event[] = [];
   runs: RunRec[] = [];
   datasets: DatasetRec[] = [];
+  /** `DRIFTWISE_NOTEBOOK_URL`: none in the mock, tests set one. */
+  notebookUrl: string | null = null;
   /** `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`. */
   demoStoryCooldownS = 300;
   /** Failed sign-in timestamps per lower-cased email (login rate limiting). */

@@ -14,7 +14,7 @@ SERVICE ?=
 YES ?=
 SMOKE_ARGS ?=
 
-.PHONY: help up demo mcp down clean logs ps build smoke setup dev dev-demo dev-mock \
+.PHONY: help up demo mcp notebooks down clean logs ps build smoke setup dev dev-demo dev-mock \
         test test-backend test-client test-frontend test-infra lint format doctor
 
 help: ## Show this help
@@ -33,6 +33,9 @@ demo: ## Start the stack with demo data and live simulated traffic
 
 mcp: ## Add the MCP server for AI tools to the running stack
 	@$(DEV) mcp
+
+notebooks: ## Add the JupyterLab workspace to the running stack (optional)
+	@$(DEV) notebooks
 
 down: ## Stop the stack (data is kept)
 	@$(DEV) down

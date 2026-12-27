@@ -1359,6 +1359,56 @@
         }
       }
     },
+    "/api/v1/system/notebooks": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Address of the JupyterLab workspace",
+        "description": "`DRIFTWISE_NOTEBOOK_URL`, for signed-in users only and while the feature `notebooks` is on.\n\nThe workspace has its own token or password and never shares the console's sign-in.",
+        "operationId": "notebook_link_api_v1_system_notebooks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -9596,6 +9646,31 @@
           "drift_status"
         ],
         "title": "MonitoringSummary"
+      },
+      "NotebookLink": {
+        "properties": {
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "Opens in a new tab and needs its own token or password; null when not set.",
+            "examples": [
+              "http://127.0.0.1:8888"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "NotebookLink",
+        "description": "Where the optional JupyterLab workspace is (``DRIFTWISE_NOTEBOOK_URL``)."
       },
       "Overview": {
         "properties": {

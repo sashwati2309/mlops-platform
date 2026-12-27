@@ -318,6 +318,7 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("POST", f"{API}/alert-channels/{{channel_id}}/test"): "admin",
     ("GET", f"{API}/system/health"): "viewer",
     ("GET", f"{API}/system/features"): "viewer",
+    ("GET", f"{API}/system/notebooks"): "viewer",
     ("PATCH", f"{API}/system/features/{{key}}"): "admin",
     ("POST", f"{API}/auth/password"): "viewer",
     ("GET", f"{API}/events"): "viewer",
@@ -424,7 +425,18 @@ PREDICT_ACCESS = {
 ACCESS_LEVELS = ["read", "predict", "full"]
 
 
+def _switch_everything_on(client: Any, auth: Any) -> None:
+    """Parts that start off (notebooks) would answer 403 feature_disabled to every role."""
+    for f in client.get(f"{API}/system/features", headers=auth.admin).json():
+        if not f["enabled"]:
+            r = client.patch(
+                f"{API}/system/features/{f['key']}", json={"enabled": True}, headers=auth.admin
+            )
+            assert r.status_code == 200, r.text
+
+
 def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) -> None:
+    _switch_everything_on(client, auth)
     operations = {
         (method.upper(), path)
         for path, ops in app.openapi()["paths"].items()
@@ -454,6 +466,7 @@ def _key(client: Any, headers: dict[str, str], **body: Any) -> dict[str, str]:
 def test_every_route_enforces_the_access_level_of_a_key(
     client: Any, auth: Any, access: str
 ) -> None:
+    _switch_everything_on(client, auth)
     key = _key(client, auth.admin, access=access)  # an admin's key: the role never interferes
     _switch_on_optional_parts(client, auth)
     for method, path in sorted(SPEC_ROLES):

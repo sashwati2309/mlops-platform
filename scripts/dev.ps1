@@ -8,6 +8,7 @@
       up              Build and start the full stack, wait until healthy
       demo            Same as up, plus demo data and live simulated traffic
       mcp             Add the MCP server for AI tools to the running stack
+      notebooks       Add the JupyterLab workspace to the running stack
       down            Stop the stack (data is kept)
       clean [-Yes]    Stop the stack and DELETE all data volumes
       logs [service]  Follow logs (all services, or one)
@@ -58,7 +59,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('help', 'up', 'demo', 'mcp', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
+    [ValidateSet('help', 'up', 'demo', 'mcp', 'notebooks', 'down', 'clean', 'logs', 'ps', 'build', 'smoke',
         'setup', 'dev', 'dev-demo', 'dev-mock', 'test', 'test-backend', 'test-client',
         'test-frontend', 'test-infra', 'lint', 'format', 'doctor')]
     [string]$Command = 'help',
@@ -257,6 +258,32 @@ function Invoke-Mcp {
     Write-Note "Switch on 'MCP server' in Settings > Features, then see docs\user-guide.md, 'Asking an AI tool'"
 }
 
+function Invoke-Notebooks {
+    Assert-Prerequisite 'docker'
+    # Only this service, like mcp: the running stack may be the demo.
+    if (-not (& docker compose ps -q api)) { Stop-WithError 'Start the stack first: .\scripts\dev.ps1 up (or demo)' }
+    Invoke-Compose @('--profile', 'notebooks', 'up', '-d', '--build', '--wait', '--no-deps', 'notebooks')
+    $port = Get-Setting 'DRIFTWISE_NOTEBOOK_PORT' '8888'
+    $bind = Get-Setting 'DRIFTWISE_NOTEBOOK_BIND_ADDRESS' '127.0.0.1'
+    if ($bind -eq '0.0.0.0') { $bind = '127.0.0.1' }
+    $address = 'http://{0}:{1}' -f $bind, $port
+    $token = Get-Setting 'DRIFTWISE_NOTEBOOK_TOKEN' ''
+    if ((Get-Setting 'DRIFTWISE_NOTEBOOK_PASSWORD' '') -and -not $token) {
+        Write-Ok "JupyterLab on $address/lab (sign in with DRIFTWISE_NOTEBOOK_PASSWORD)"
+    }
+    else {
+        if (-not $token) {
+            $found = & docker compose logs --no-log-prefix notebooks 2>$null |
+                Select-String -Pattern 'lab\?token=([A-Za-z0-9_-]+)' | Select-Object -Last 1
+            if ($found) { $token = $found.Matches[0].Groups[1].Value }
+        }
+        $suffix = if ($token) { "?token=$token" } else { '' }
+        Write-Ok "JupyterLab on $address/lab$suffix"
+    }
+    Write-Note "Examples are in the folder 'examples'. For a link in the console, set DRIFTWISE_NOTEBOOK_URL=$address in .env,"
+    Write-Note "run '.\scripts\dev.ps1 up' (or demo) again and switch on 'Notebooks' in Settings > Features."
+}
+
 function Invoke-Clean {
     Assert-Prerequisite 'docker'
     if (-not $Yes) {
@@ -266,7 +293,7 @@ function Invoke-Clean {
         $answer = Read-Host 'This deletes ALL Driftwise data (database, artifacts, datasets). Type "yes" to continue'
         if ($answer -ne 'yes') { Stop-WithError 'Aborted - nothing was deleted' }
     }
-    Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', 'down', '-v', '--remove-orphans')
+    Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', '--profile', 'notebooks', 'down', '-v', '--remove-orphans')
     Write-Ok 'Stack stopped and all volumes deleted'
 }
 
@@ -346,6 +373,7 @@ function Invoke-TestInfra {
     Invoke-Compose @('config', '-q')
     Invoke-Compose @('--profile', 'demo', 'config', '-q')
     Invoke-Compose @('--profile', 'mcp', 'config', '-q')
+    Invoke-Compose @('--profile', 'notebooks', 'config', '-q')
     Invoke-Compose @('-f', 'docker-compose.yml', '-f', 'docker-compose.override.example.yml', 'config', '-q')
     Write-Ok 'compose files valid'
     $powershell = (Get-Process -Id $PID).Path
@@ -401,7 +429,8 @@ switch ($Command) {
     'up' { Invoke-Up }
     'demo' { Invoke-Demo }
     'mcp' { Invoke-Mcp }
-    'down' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', 'down') }
+    'notebooks' { Invoke-Notebooks }
+    'down' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', '--profile', 'notebooks', 'down') }
     'clean' { Invoke-Clean }
     'logs' {
         Assert-Prerequisite 'docker'
@@ -409,7 +438,7 @@ switch ($Command) {
         if ($Service) { $composeArgs += $Service }
         Invoke-Compose $composeArgs
     }
-    'ps' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', 'ps', '-a') }
+    'ps' { Assert-Prerequisite 'docker'; Invoke-Compose @('--profile', 'demo', '--profile', 'mcp', '--profile', 'notebooks', 'ps', '-a') }
     'build' { Assert-Prerequisite 'docker'; Invoke-Compose @('build') }
     'smoke' { & (Join-Path $PSScriptRoot 'smoke.ps1'); exit $LASTEXITCODE }
     'setup' { Invoke-Setup }

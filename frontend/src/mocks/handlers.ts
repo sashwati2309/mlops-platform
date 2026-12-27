@@ -352,6 +352,14 @@ export const handlers = [
     ),
   ),
   http.get(
+    `${API}/system/notebooks`,
+    route(
+      "viewer",
+      ({ db }) =>
+        featureOff(db, "notebooks") ?? HttpResponse.json<T.NotebookLink>({ url: db.notebookUrl }),
+    ),
+  ),
+  http.get(
     `${API}/system/features`,
     route("viewer", ({ db }) => HttpResponse.json(db.features)),
   ),

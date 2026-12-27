@@ -40,6 +40,15 @@ class FeatureUpdate(Schema):
     enabled: bool
 
 
+class NotebookLink(Schema):
+    """Where the optional JupyterLab workspace is (``DRIFTWISE_NOTEBOOK_URL``)."""
+
+    url: str | None = Field(
+        description="Opens in a new tab and needs its own token or password; null when not set.",
+        examples=["http://127.0.0.1:8888"],
+    )
+
+
 class ComponentHealth(Schema):
     status: Literal["up", "down"]
     latency_ms: float | None = None

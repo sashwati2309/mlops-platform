@@ -91,6 +91,13 @@ class Settings(BaseSettings):
         "chosen by an admin in the console.",
     )
 
+    notebook_url: str = Field(
+        default="",
+        description="Address of the optional JupyterLab workspace (compose profile "
+        "``notebooks``). The console links to it while the feature ``notebooks`` is on; empty = "
+        "no link. Without a token: everyone who can sign in would see it.",
+    )
+
     data_dir: Path = Path("./.driftwise/data")
 
     secret_key: str | None = None
@@ -163,6 +170,24 @@ class Settings(BaseSettings):
 
         parse_overrides(value)
         return value
+
+    @field_validator("notebook_url")
+    @classmethod
+    def _plain_notebook_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(value)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError("DRIFTWISE_NOTEBOOK_URL must be an http:// or https:// address")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError(
+                "DRIFTWISE_NOTEBOOK_URL must not contain a token, password, query or fragment: "
+                "everyone who can sign in to the console would see it"
+            )
+        return value.rstrip("/")
 
     @field_validator("log_level")
     @classmethod

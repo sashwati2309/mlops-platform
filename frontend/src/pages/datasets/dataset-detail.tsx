@@ -23,6 +23,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/dialog";
+import { datasetSnippet, OpenInNotebook } from "@/components/common/notebook-link";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buttonVariants } from "@/components/ui/button";
@@ -115,6 +116,11 @@ export default function DatasetDetailPage() {
                 <Anchor /> Drift reference for {model.data.display_name}
               </Badge>
             ) : null}
+            <OpenInNotebook
+              title={d.name}
+              code={datasetSnippet(d.id)}
+              file="02-try-a-model-and-log-it.ipynb"
+            />
             <PermissionGate capability="delete_datasets">
               <Button variant="danger-ghost" size="sm" onClick={() => setConfirmDelete(true)}>
                 <Trash2 /> Delete

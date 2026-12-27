@@ -6,12 +6,13 @@ from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
 
 from driftwise import metrics
-from driftwise.api.deps import AdminSession, CtxDep, SessionDep, Viewer
+from driftwise.api.deps import AdminSession, CtxDep, SessionDep, Viewer, require_feature
 from driftwise.api.schemas.common import error_responses
 from driftwise.api.schemas.system import (
     Feature,
     FeatureUpdate,
     Liveness,
+    NotebookLink,
     Readiness,
     SystemHealth,
     SystemInfo,
@@ -97,3 +98,18 @@ def update_feature(
     return Feature.model_validate(
         features.set_enabled(session, ctx.settings, key, body.enabled, actor=principal.email)
     )
+
+
+@router.get(
+    "/notebooks",
+    response_model=NotebookLink,
+    summary="Address of the JupyterLab workspace",
+    responses=error_responses(401, 403),
+    dependencies=[require_feature("notebooks")],
+)
+def notebook_link(_: Viewer, ctx: CtxDep) -> NotebookLink:
+    """`DRIFTWISE_NOTEBOOK_URL`, for signed-in users only and while the feature `notebooks` is on.
+
+    The workspace has its own token or password and never shares the console's sign-in.
+    """
+    return NotebookLink(url=ctx.settings.notebook_url or None)

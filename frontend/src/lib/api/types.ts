@@ -186,6 +186,12 @@ export interface Feature {
   updated_by: string | null;
 }
 
+/** GET /system/notebooks: the optional JupyterLab workspace (`DRIFTWISE_NOTEBOOK_URL`). */
+export interface NotebookLink {
+  /** Opens in a new tab with its own token or password; null when not set. */
+  url: string | null;
+}
+
 export type ComponentStatus = "up" | "down";
 export type OverallHealth = "healthy" | "degraded" | "down";
 

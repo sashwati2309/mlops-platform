@@ -3,6 +3,7 @@
 #   docker compose up -d --build              # console on http://localhost:3000
 #   docker compose --profile demo up -d       # + demo models, history and live traffic
 #   docker compose --profile mcp up -d        # + MCP server for AI tools (docs/user-guide.md)
+#   docker compose --profile notebooks up -d  # + JupyterLab workspace on 127.0.0.1:8888
 #   docker compose down                       # stop (data is kept in named volumes)
 #   docker compose down -v                    # stop and DELETE all data
 #
@@ -30,6 +31,7 @@ x-backend-env: &backend-env
   DRIFTWISE_FEATURES: ${DRIFTWISE_FEATURES:-}
   DRIFTWISE_MLFLOW_UI_URL: ${DRIFTWISE_MLFLOW_UI_URL:-http://localhost:5000}
   DRIFTWISE_OBJECT_STORE_CONSOLE_URL: ${DRIFTWISE_OBJECT_STORE_CONSOLE_URL:-http://localhost:9001/rustfs/console/}
+  DRIFTWISE_NOTEBOOK_URL: ${DRIFTWISE_NOTEBOOK_URL:-}
   DRIFTWISE_DATA_DIR: /data/datasets
   DRIFTWISE_SECRET_KEY: ${DRIFTWISE_SECRET_KEY:-dev-only-insecure-secret-key-change-me-0123456789abcdef}
   DRIFTWISE_ENCRYPTION_KEY: ${DRIFTWISE_ENCRYPTION_KEY:-}
@@ -325,7 +327,47 @@ services:
         condition: service_healthy
     logging: *default-logging
 
+  # --------------------------------------------------------------------------
+  # Notebooks profile: `make notebooks` or `docker compose --profile notebooks up -d`
+  # --------------------------------------------------------------------------
+  notebooks:
+    # JupyterLab for exploring data and trying models. A notebook can run any
+    # code, so it gets no database or storage credentials, binds to 127.0.0.1
+    # unless DRIFTWISE_NOTEBOOK_BIND_ADDRESS says otherwise (not
+    # DRIFTWISE_BIND_ADDRESS, so publishing the console does not publish it), and
+    # never starts without a token or password. It reaches Driftwise with an API
+    # key and MLflow through its server. The console links to it when
+    # DRIFTWISE_NOTEBOOK_URL is set and the "Notebooks" switch is on.
+    image: ${DRIFTWISE_IMAGE_PREFIX:-driftwise}/notebooks:${DRIFTWISE_IMAGE_TAG:-local}
+    profiles: ["notebooks"]
+    build:
+      context: .
+      dockerfile: docker/notebooks.Dockerfile
+    restart: unless-stopped
+    init: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DRIFTWISE_API_URL: http://api:8000
+      # Optional: a key for the examples; without one they ask for it.
+      DRIFTWISE_API_KEY: ${DRIFTWISE_NOTEBOOK_API_KEY:-}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      DRIFTWISE_NOTEBOOK_TOKEN: ${DRIFTWISE_NOTEBOOK_TOKEN:-}
+      DRIFTWISE_NOTEBOOK_PASSWORD: ${DRIFTWISE_NOTEBOOK_PASSWORD:-}
+      DRIFTWISE_NOTEBOOK_HOSTNAMES: ${DRIFTWISE_NOTEBOOK_HOSTNAMES:-}
+    ports:
+      - "${DRIFTWISE_NOTEBOOK_BIND_ADDRESS:-127.0.0.1}:${DRIFTWISE_NOTEBOOK_PORT:-8888}:8888"
+    volumes:
+      - notebooks-work:/home/driftwise/work
+    depends_on:
+      api:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    logging: *default-logging
+
 volumes:
   pgdata:
   objectstore-data:
   driftwise-data:
+  notebooks-work:

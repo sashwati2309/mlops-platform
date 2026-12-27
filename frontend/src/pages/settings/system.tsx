@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FlaskConical,
   HardDrive,
+  NotebookPen,
   Server,
   Workflow,
 } from "lucide-react";
@@ -12,7 +13,7 @@ import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useSystemHealth, useSystemInfo } from "@/lib/api/hooks";
+import { useNotebookLink, useSystemHealth, useSystemInfo } from "@/lib/api/hooks";
 import { IS_DEV, IS_STATIC_DEMO } from "@/lib/env";
 import { formatDuration, formatMs } from "@/lib/format";
 
@@ -25,6 +26,7 @@ const COMPONENTS = {
 export default function SystemSettings() {
   const health = useSystemHealth();
   const info = useSystemInfo();
+  const notebookUrl = useNotebookLink();
   const links = info.data
     ? [
         {
@@ -39,6 +41,16 @@ export default function SystemSettings() {
           icon: HardDrive,
           description: "Artifact storage (S3-compatible)",
         },
+        ...(notebookUrl
+          ? [
+              {
+                label: "JupyterLab",
+                href: `${notebookUrl}/lab`,
+                icon: NotebookPen,
+                description: "Notebooks for exploring data; has its own token or password",
+              },
+            ]
+          : []),
         {
           label: "API reference",
           href: "/api/docs",
@@ -167,7 +179,8 @@ export default function SystemSettings() {
               </ul>
               <p className="mt-3 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <Box className="size-3" aria-hidden /> Links come from the server&apos;s
-                DRIFTWISE_MLFLOW_UI_URL and DRIFTWISE_OBJECT_STORE_CONSOLE_URL settings.
+                DRIFTWISE_MLFLOW_UI_URL, DRIFTWISE_OBJECT_STORE_CONSOLE_URL and
+                DRIFTWISE_NOTEBOOK_URL settings.
               </p>
             </CardContent>
           </Card>

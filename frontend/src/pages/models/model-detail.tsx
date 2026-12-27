@@ -1,6 +1,7 @@
 import {
   Archive,
   ArchiveRestore,
+  BookOpenCheck,
   ChevronDown,
   FileSpreadsheet,
   GitCompareArrows,
@@ -19,6 +20,7 @@ import { DemoStoryPanel, SimulateDriftButton } from "@/components/models/demo-st
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
 import { IfFeature } from "@/components/common/feature-gate";
 import { ModelAccuracyBadge } from "@/components/models/accuracy-card";
+import { modelSnippet, NotebookDialog } from "@/components/common/notebook-link";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -39,6 +41,7 @@ import { toastError } from "@/lib/notify";
 import {
   useDatasets,
   useModel,
+  useNotebookLink,
   useRunDriftCheck,
   useSetArchived,
   useVersions,
@@ -74,6 +77,8 @@ export default function ModelDetailPage() {
   const [launchOpen, setLaunchOpen] = useState(false);
   const [promoteOpen, setPromoteOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [notebookOpen, setNotebookOpen] = useState(false);
+  const notebookUrl = useNotebookLink();
   const tab: Tab = (MODEL_TABS as readonly string[]).includes(tabParam ?? "")
     ? (tabParam as Tab)
     : "overview";
@@ -245,6 +250,11 @@ export default function ModelDetailPage() {
                   >
                     <GitCompareArrows /> Compare latest versions
                   </DropdownMenuItem>
+                  {notebookUrl && (
+                    <DropdownMenuItem onSelect={() => setNotebookOpen(true)}>
+                      <BookOpenCheck /> Open in notebook
+                    </DropdownMenuItem>
+                  )}
                   {!archived && (
                     <IfFeature feature="batch_scoring">
                       <DropdownMenuItem onSelect={() => navigate(`/models/${m.name}/batch`)}>
@@ -383,6 +393,16 @@ export default function ModelDetailPage() {
           open={archiveOpen}
           onOpenChange={setArchiveOpen}
           onConfirm={() => setArchived.mutateAsync(true)}
+        />
+      )}
+      {m && notebookUrl && (
+        <NotebookDialog
+          title={m.display_name}
+          code={modelSnippet(m.name)}
+          file="01-explore-a-drift-report.ipynb"
+          url={notebookUrl}
+          open={notebookOpen}
+          onOpenChange={setNotebookOpen}
         />
       )}
       {m && (

@@ -36,6 +36,7 @@ export const api = {
   updateFeature: (key: T.FeatureKey, enabled: boolean) =>
     http.patch<T.Feature>(`/system/features/${key}`, { enabled }),
   systemHealth: () => http.get<T.SystemHealth>("/system/health"),
+  notebookLink: () => http.get<T.NotebookLink>("/system/notebooks"),
 
   // 7.3 overview
   overview: () => http.get<T.Overview>("/overview"),

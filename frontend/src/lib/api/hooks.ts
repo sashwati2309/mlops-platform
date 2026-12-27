@@ -61,6 +61,7 @@ export const qk = {
   insights: (target: T.InsightTarget) => ["ai", "insights", target] as const,
   conversations: ["ai", "conversations"] as const,
   conversation: (id: number) => ["ai", "conversations", id] as const,
+  notebookLink: ["system", "notebooks"] as const,
   demoStory: (name: string) => ["models", name, "demo-story"] as const,
 };
 
@@ -96,6 +97,18 @@ export function useUpdateFeature() {
       ),
     onSettled: () => void qc.invalidateQueries({ queryKey: qk.features }),
   });
+}
+
+/** The JupyterLab address, asked for only while the part is switched on. */
+export function useNotebookLink() {
+  const on = useFeature("notebooks") === true;
+  const query = useQuery({
+    queryKey: qk.notebookLink,
+    queryFn: api.notebookLink,
+    enabled: on,
+    staleTime: 10 * MINUTE,
+  });
+  return on ? (query.data?.url ?? null) : null;
 }
 
 export function useSystemHealth(enabled = true) {
