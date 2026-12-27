@@ -218,7 +218,8 @@ def prepare(
     row = connection.get_row(session)
     usage.check_limit(session, row)
     provider = connection.build_provider(row, ctx.settings, transport=ctx.ai_transport)
-    assert row is not None  # noqa: S101 - build_provider refuses None
+    if row is None:  # pragma: no cover - build_provider refuses None
+        raise RuntimeError("AI settings disappeared while building the provider")
     earlier = [m for m in chat.messages if m.content and not (m.role == "assistant" and m.error)]
     history = [
         Message("user" if m.role == "user" else "assistant", m.content)

@@ -477,7 +477,7 @@ class OpenAIProvider(Provider):
     kind = "openai"
     label = "OpenAI"
     #: OpenAI's newer models take ``max_completion_tokens``; compatible servers ``max_tokens``.
-    token_field = "max_completion_tokens"  # noqa: S105 - a field name
+    token_field = "max_completion_tokens"  # noqa: S105  # nosec B105
 
     @classmethod
     def default_base_url(cls) -> str:
@@ -615,7 +615,7 @@ class OpenAICompatibleProvider(OpenAIProvider):
 
     kind = "openai_compatible"
     label = "The AI server"
-    token_field = "max_tokens"  # noqa: S105 - a field name
+    token_field = "max_tokens"  # noqa: S105  # nosec B105
 
     @classmethod
     def default_base_url(cls) -> str:
@@ -816,7 +816,7 @@ class GeminiProvider(Provider):
 
 
 # ---------------------------------------------------------------------------- Vertex AI
-GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"  # noqa: S105 - an address, not a secret
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"  # noqa: S105  # nosec B105
 CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 MAX_SERVICE_ACCOUNT_BYTES = 20_000
 

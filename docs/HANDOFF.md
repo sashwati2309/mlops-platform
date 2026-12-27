@@ -1070,3 +1070,12 @@ No code changed, so no test suites were run.
   those 24 files. If a screenshot shows something else than its section (for example `accuracy` not the
   Monitoring tab's card), move its `<picture>` block.
 - The 1.0 screenshots come from mock data with the wine model; the intro says so.
+
+### CI fix after draft PR 13 — security audit (2026-12-27, branch `duet/22-ci-fixes`)
+**What:** GitHub's "Security audit" job failed on PR 13: bandit reported 8 low-severity findings in 1.1 code
+(two `assert`s in the AI services, field names and a token URL read as passwords, seeded `random.Random`
+for tuning and shadow sampling). The asserts became explicit checks; the rest are false positives, marked
+`# nosec` with the reason on the line above, following the hardening triage.
+**Why:** the local check list ran ruff's S rules but not bandit itself, so this only showed in CI.
+**Tests / dry run:** bandit 1.9.4 on `backend/src` and `clients/python/src`: 8 issues before, 0 after.
+Full check list re-run on this commit before pushing (see the commit).

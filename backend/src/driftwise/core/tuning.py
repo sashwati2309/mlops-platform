@@ -134,7 +134,8 @@ def candidate_params(
     if max_trials < 1:
         raise ValueError(f"max_trials must be at least 1, got {max_trials}")
     space = SEARCH_SPACES[algorithm]
-    rng = random.Random(f"{seed}:{algorithm}:{search}")
+    # Seeded sampling of hyperparameters, not security: a plain PRNG is right here.
+    rng = random.Random(f"{seed}:{algorithm}:{search}")  # nosec B311
     defaults = resolve_hyperparams(algorithm, {})
     seen = {_key(defaults)}
     out: list[dict[str, Any]] = [{}]

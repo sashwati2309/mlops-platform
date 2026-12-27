@@ -142,7 +142,7 @@ def public_view(row: AISettings | None, settings: Settings) -> dict[str, Any]:
             "service_account_email": "",
             "vertex_project": "",
             "vertex_region": "",
-            "monthly_token_limit": 0,
+            "monthly_token_limit": 0,  # nosec B105
             "allow_raw_rows": False,
             "secrets_readable": True,
             "updated_at": None,

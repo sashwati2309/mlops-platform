@@ -121,7 +121,8 @@ class ShadowScorer:
         self._threads: list[threading.Thread] = []
         self._stopping = threading.Event()
         #: Replaceable in tests for deterministic sampling.
-        self.rng = random.Random()
+        # Traffic sampling, not security: a plain PRNG is right here.
+        self.rng = random.Random()  # nosec B311
 
     # ------------------------------------------------------------------ which test runs
     def invalidate(self, model_name: str | None = None) -> None:

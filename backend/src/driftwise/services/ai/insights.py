@@ -479,7 +479,8 @@ def build(
     row = connection.get_row(session)
     if not connection.is_configured(row):
         return _rule_result(scope, rules, None)
-    assert row is not None  # noqa: S101 - is_configured checked it
+    if row is None:  # pragma: no cover - is_configured checked it
+        return _rule_result(scope, rules, None)
     fingerprint = _fingerprint(facts, row.provider, row.model)
     with _lock(scope):
         cached = session.get(AIInsight, scope)
