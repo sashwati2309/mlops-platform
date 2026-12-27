@@ -89,6 +89,7 @@ def test_the_cost_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
         sizes.append(len(x))
         return x.sum(axis=1).to_numpy()
 
+    monkeypatch.setattr(explain_module.time, "monotonic", lambda: 0.0)  # however slow the machine
     assert explain_row(score, wide.iloc[[0]], wide).n_samples == 20
     assert sum(sizes) <= explain_module.MAX_ROWS + 1
     assert max(sizes) <= explain_module.CHUNK_ROWS

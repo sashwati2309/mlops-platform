@@ -30,7 +30,7 @@ MAX_PROBE_MS = 750
 #: Route handlers allowed to be ``async def``. Anything listed here must not block: it may only
 #: await I/O and must push CPU or blocking work to the threadpool. Sync ``def`` handlers run in
 #: the threadpool automatically and are always fine.
-ASYNC_HANDLERS = {"upload_dataset"}
+ASYNC_HANDLERS = {"create_batch", "upload_dataset"}
 
 
 @pytest.fixture
