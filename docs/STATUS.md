@@ -46,6 +46,7 @@ pushed, so **each is also a safe point to go back to**. A pushed branch is never
 | 7 | `duet/16-ai` | AI connection, insights and assistant | 0010 | ✅ tested |
 | 8 | `duet/17-accuracy-alerts` | Alerts or retrains when live accuracy falls | 0011 | ✅ tested |
 | 9 | `duet/18-lineage-tuning` | Lineage, data checks before training, "try all algorithms" | 0012 | ✅ tested |
+| 10 | `duet/19-demo-notebooks` | "Simulate drift" demo story, JupyterLab workspace | 0012 | ✅ tested |
 
 **Old branches.** `polish/*`, `duet/*`, `wip/*`, `release/resume` and `release/04` to `release/10` are
 the steps that led to version 1.0. Their work is in `release/v1.0-candidate`; do not build on them.
@@ -62,13 +63,13 @@ They can be deleted after the owner merged PR 12, which also makes PRs 1 to 11 o
 | 3 | X-02b | System map and Live page | `system_map`, `live` | ✅ | `release/13-map-live` |
 | 4 | X-03 | Limited API keys with expiry, Python client, Connect page | `connect` | ✅ | `release/14-connect-mcp` |
 | 5 | X-04 | MCP server, read-only | `mcp` (off) | ✅ | `release/14-connect-mcp` |
-| 6 | X-05 | "Simulate drift" button, demo script | `simulate_drift` | 🔨 | `duet/19-demo-notebooks` |
+| 6 | X-05 | "Simulate drift" button, demo script | `simulate_drift` | ✅ | `duet/19-demo-notebooks` |
 | 7 | X-10a | Model cards, "why this prediction?" | `model_cards`, `explanations` | ✅ | `release/15-model-insight` |
 | 8 | X-07 | AI connection, insights, assistant with chat history | `ai_insights`, `ai_assistant` (off) | ✅ | `duet/16-ai` |
 | 9 | X-08 | Lineage, data checks, "try all algorithms" with tuning | `lineage`, `data_checks`, `tuning` | ✅ | `duet/18-lineage-tuning` |
 | 10 | X-10b | Alert or retrain when live accuracy falls | `accuracy_alerts` | ✅ | `duet/17-accuracy-alerts` |
 | 11 | X-10c | Batch predictions from a CSV | `batch_scoring` | ✅ | `release/15-model-insight` |
-| 12 | X-06 | JupyterLab workspace, optional | `notebooks` (off) | 🔨 | `duet/19-demo-notebooks` |
+| 12 | X-06 | JupyterLab workspace, optional | `notebooks` (off) | ✅ | `duet/19-demo-notebooks` |
 | 13 | X-09 | Shadow testing of a challenger before approval | `shadow` | ⬜ | |
 | 14 | X-11 | Full user guide: how to use it, and every feature | — | ⬜ | |
 
