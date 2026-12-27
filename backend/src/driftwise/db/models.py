@@ -42,6 +42,7 @@ JOB_TRIGGERS = ("manual", "schedule", "drift", "accuracy", "api", "seed")
 PREDICTION_SOURCES = ("api", "ui", "simulator")
 DATASET_KINDS = ("reference", "training", "upload")
 SEVERITIES = ("info", "success", "warning", "error")
+SHADOW_STATUSES = ("running", "stopped", "completed")
 ALERT_KINDS = ("slack", "webhook")
 
 
@@ -315,6 +316,12 @@ class Policy(Base):
     data_check_policy: Mapped[str] = mapped_column(
         String(10), default="warn", server_default="warn"
     )
+    #: The gate also wants a passed shadow test against the champion (migration 0014).
+    require_shadow: Mapped[bool] = mapped_column(Boolean, default=False)
+    shadow_min_samples: Mapped[int] = mapped_column(Integer, default=200)
+    shadow_min_agreement: Mapped[float] = mapped_column(Float, default=0.9)
+    shadow_min_labeled: Mapped[int] = mapped_column(Integer, default=0)
+    shadow_min_accuracy_delta: Mapped[float] = mapped_column(Float, default=0.0)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
 
@@ -341,6 +348,67 @@ class AccuracyCheck(Base):
     threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
     #: ``ok`` | ``low`` | ``insufficient_labels`` | ``no_threshold`` | ``no_champion``
     status: Mapped[str] = mapped_column(String(30))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ShadowTest(Base):
+    """A candidate version scoring a sample of live requests next to the champion (0014).
+
+    ``status`` is ``running`` until someone stops it (``stopped``) or it ends by itself
+    (``completed``: request budget used, end time reached, or, for a test the gate started,
+    enough evidence collected). Counters are written by the background scorer, never by the
+    request that was sampled.
+    """
+
+    __tablename__ = "shadow_tests"
+    __table_args__ = (Index("ix_shadow_tests_model_status", "model_name", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_name: Mapped[str] = mapped_column(String(200))
+    version: Mapped[int] = mapped_column(Integer)
+    champion_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    sample_rate: Mapped[float] = mapped_column(Float)
+    max_requests: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    #: ``manual`` (an editor started it) or ``gate`` (training left a candidate waiting for it).
+    origin: Mapped[str] = mapped_column(String(20), default="manual")
+    #: Promote the version when the test passes (only tests the gate started with auto-promote).
+    auto_promote: Mapped[bool] = mapped_column(Boolean, default=False)
+    requests_sampled: Mapped[int] = mapped_column(Integer, default=0)
+    rows_scored: Mapped[int] = mapped_column(Integer, default=0)
+    dropped: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    finished_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    #: ``manual``, ``budget``, ``time``, ``evidence``, ``promoted``, ``archived``.
+    finish_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    #: Numbers and verdict frozen when the test ended.
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+
+
+class ShadowPrediction(Base):
+    """The candidate's answer to one logged prediction of the champion (migration 0014)."""
+
+    __tablename__ = "shadow_predictions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    test_id: Mapped[int] = mapped_column(
+        ForeignKey("shadow_tests.id", ondelete="CASCADE"), index=True
+    )
+    prediction_id: Mapped[str] = mapped_column(
+        ForeignKey("predictions.id", ondelete="CASCADE"), index=True
+    )
+    champion_version: Mapped[int] = mapped_column(Integer)
+    version: Mapped[int] = mapped_column(Integer)
+    prediction: Mapped[str] = mapped_column(String(200))
+    class_index: Mapped[int] = mapped_column(Integer)
+    probabilities: Mapped[dict[str, float] | None] = mapped_column(JSON, nullable=True)
+    agrees: Mapped[bool] = mapped_column(Boolean)
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -471,6 +539,7 @@ __all__ = [
     "PREDICTION_SOURCES",
     "ROLES",
     "SEVERITIES",
+    "SHADOW_STATUSES",
     "AIConversation",
     "AIInsight",
     "AIMessage",
@@ -489,6 +558,8 @@ __all__ = [
     "ModelCardText",
     "Policy",
     "Prediction",
+    "ShadowPrediction",
+    "ShadowTest",
     "User",
     "WorkerHeartbeat",
 ]

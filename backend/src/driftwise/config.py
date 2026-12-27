@@ -128,6 +128,23 @@ class Settings(BaseSettings):
         default=10, ge=1, description="Largest accepted request body (uploads use MAX_UPLOAD_MB)."
     )
 
+    shadow_workers: int = Field(
+        default=2,
+        ge=1,
+        le=16,
+        description="Background threads per API process that score shadow tests.",
+    )
+    shadow_queue_size: int = Field(
+        default=200,
+        ge=1,
+        description="Sampled requests waiting for a shadow scorer; more are dropped and counted.",
+    )
+    shadow_refresh_seconds: float = Field(
+        default=5.0,
+        gt=0,
+        description="How often a process re-reads which shadow tests run (started elsewhere).",
+    )
+
     batch_retention_days: int = Field(
         default=7, ge=1, description="Days until the files of batch predictions are deleted."
     )

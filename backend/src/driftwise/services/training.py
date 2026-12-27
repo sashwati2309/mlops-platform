@@ -21,9 +21,10 @@ from sqlalchemy.orm import Session
 from driftwise.db.models import MLModel
 from driftwise.errors import ValidationFailedError
 from driftwise.services import datasets as dataset_service
-from driftwise.services import events, policies
+from driftwise.services import events, features, policies
 from driftwise.services import models as model_service
 from driftwise.services import predictions as prediction_service
+from driftwise.services import shadow as shadow_service
 
 if TYPE_CHECKING:
     from driftwise.core.promotion import PromotionDecision, PromotionPolicy
@@ -206,7 +207,7 @@ def run_training(
 
     # ---- promotion gate: champion re-scored on the candidate's hold-out set
     gate = policies.promotion_policy(policy)
-    verdict = _judge(ctx, model, candidate, result, schema, gate)
+    verdict = _judge(ctx, session, model, candidate, result, schema, gate)
 
     # Last checkpoint: a cancel stops the job here, before production changes. Nothing below may
     # raise JobCancelled, or a job that promoted a version would be reported as cancelled.
@@ -226,10 +227,11 @@ def run_training(
                 "The champion changed to v%s during the comparison; judging again",
                 _version(current),
             )
-            verdict = _judge(ctx, model, candidate, result, schema, gate)
+            verdict = _judge(ctx, session, model, candidate, result, schema, gate)
         champion, decision = verdict.champion, verdict.decision
 
         promoted = False
+        shadow_test_id: int | None = None
         trained_payload = {
             "version": candidate.version,
             "algorithm": algo,
@@ -259,6 +261,18 @@ def run_training(
                 created_at=decision_time or event_time,
             )
             promoted = True
+        elif decision.reason == "shadow_not_passed":
+            # Not rejected: the candidate beat the champion and waits as the challenger for a
+            # shadow test, which promotes it (auto-promote on) or rejects it when it ends.
+            test = shadow_service.start_for_gate(
+                ctx, session, model, candidate.version, auto_promote=promote_automatically
+            )
+            shadow_test_id = test.id if test is not None else None
+            logger.info(
+                "v%s waits for a shadow test (%s)",
+                candidate.version,
+                f"#{shadow_test_id}" if test is not None else "shadow testing is switched off",
+            )
         elif not decision.promote:
             ctx.registry.reject(model.name, candidate.version, reason=decision.message)
             events.emit(
@@ -286,6 +300,7 @@ def run_training(
         "champion_metrics_source": verdict.champion_metrics_source,
         "decision": decision.to_dict(),
         "promoted": promoted,
+        "shadow_test_id": shadow_test_id,
         "n_train": result.n_train,
         "n_test": result.n_test,
         "n_production_rows": result.n_production_rows,
@@ -309,13 +324,14 @@ def _version(info: ModelVersionInfo | None) -> int | None:
 
 def _judge(
     ctx: AppContext,
+    session: Session,
     model: MLModel,
     candidate: ModelVersionInfo,
     result: TrainResult,
     schema: DatasetSchema,
     gate: PromotionPolicy,
 ) -> _Verdict:
-    """Compare the candidate with the current champion."""
+    """Compare the candidate with the current champion (and its shadow test, if required)."""
     from driftwise.core.promotion import decide
     from driftwise.core.registry import CHAMPION
 
@@ -324,7 +340,19 @@ def _judge(
     source = None
     if champion is not None and champion.version != candidate.version:
         metrics, source = _champion_metrics(ctx, model, champion, result, schema)
-    decision = decide(result.metrics, metrics, gate)
+    shadow: dict[str, Any] = {}
+    if gate.shadow is not None and champion is not None:
+        if not features.is_enabled(session, ctx.settings, shadow_service.FEATURE):
+            shadow["shadow_missing"] = (
+                "shadow testing is switched off in this workspace (switch it on, or turn off "
+                "the shadow requirement in the policy)"
+            )
+        else:
+            test, found = shadow_service.gate_evidence(
+                session, model.name, candidate.version, int(champion.version), gate.shadow
+            )
+            shadow.update(shadow=found, shadow_test_id=test.id if test else None)
+    decision = decide(result.metrics, metrics, gate, **shadow)
     logger.info(
         "Promotion decision for v%s: %s — %s", candidate.version, decision.reason, decision.message
     )

@@ -111,6 +111,7 @@ def simulate(
                     row.label_at = stamp
                 labeled += len(picked)
         session.commit()
+        ctx.shadow.offer(model, outcome)  # a running shadow test sees simulated traffic too
         if progress is not None:
             progress(min(0.95, served / max(n, 1)))
     logger.info(

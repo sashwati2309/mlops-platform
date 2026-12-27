@@ -1359,56 +1359,6 @@
         }
       }
     },
-    "/api/v1/system/notebooks": {
-      "get": {
-        "tags": [
-          "system"
-        ],
-        "summary": "Address of the JupyterLab workspace",
-        "description": "`DRIFTWISE_NOTEBOOK_URL`, for signed-in users only and while the feature `notebooks` is on.\n\nThe workspace has its own token or password and never shares the console's sign-in.",
-        "operationId": "notebook_link_api_v1_system_notebooks_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NotebookLink"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -2215,116 +2165,6 @@
         }
       }
     },
-    "/api/v1/models/{name}/lineage": {
-      "get": {
-        "tags": [
-          "models"
-        ],
-        "summary": "Lineage of a model or a version",
-        "description": "Dataset \u2192 training job \u2192 MLflow run \u2192 version \u2192 predictions \u2192 drift reports.\n\nA graph of nodes (`id`, `kind`, `label`, `timestamp`, `link`, `status`) and edges. A drift\nreport that started a retrain links to that job. Facts that were not recorded are left out.",
-        "operationId": "get_lineage_api_v1_models__name__lineage_get",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          },
-          {
-            "name": "version",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "One version; omit for the newest 20 versions.",
-              "title": "Version"
-            },
-            "description": "One version; omit for the newest 20 versions."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LineageGraph"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "A dependency (database or MLflow) is unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/models/{name}/versions/{version}/card": {
       "get": {
         "tags": [
@@ -3000,7 +2840,7 @@
           "policies"
         ],
         "summary": "Update the automation policy",
-        "description": "Change drift-check cadence, thresholds, auto-retrain, the promotion gate and the live\naccuracy rule.",
+        "description": "Change drift-check cadence, thresholds, auto-retrain and the promotion gate.",
         "operationId": "update_policy_api_v1_models__name__policy_put",
         "security": [
           {
@@ -4066,6 +3906,559 @@
         }
       }
     },
+    "/api/v1/models/{name}/shadow-tests": {
+      "get": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "List shadow tests",
+        "description": "Newest first, each with its live comparison and verdict.",
+        "operationId": "list_tests_api_v1_models__name__shadow_tests_get",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "running",
+                    "stopped",
+                    "completed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ShadowTest_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Start a shadow test",
+        "description": "The version scores a sample of live requests next to the champion, in the background.\n\n409 `shadow_running` while another test of the model runs, `shadow_is_champion` for the\nchampion itself, `no_champion` and `model_archived`. The champion's answers never wait for\nthe shadow version.",
+        "operationId": "start_test_api_v1_models__name__shadow_tests_post",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShadowTestCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/{name}/shadow-tests/{test_id}": {
+      "get": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Get a shadow test",
+        "operationId": "get_test_api_v1_models__name__shadow_tests__test_id__get",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Test Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/{name}/shadow-tests/{test_id}/stop": {
+      "post": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Stop a shadow test",
+        "description": "Stops sampling and freezes the numbers. 409 `shadow_not_running` when it already ended.",
+        "operationId": "stop_test_api_v1_models__name__shadow_tests__test_id__stop_post",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Test Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/{name}/shadow-tests/{test_id}/rows": {
+      "get": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Rows of a shadow test",
+        "description": "Both answers per request row, newest first; `disagreements=true` keeps only those.",
+        "operationId": "list_rows_api_v1_models__name__shadow_tests__test_id__rows_get",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "test_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Test Id"
+            }
+          },
+          {
+            "name": "disagreements",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Disagreements"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ShadowRow_"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/models/{name}/drift/reports": {
       "get": {
         "tags": [
@@ -4461,299 +4854,6 @@
         ]
       }
     },
-    "/api/v1/models/{name}/accuracy": {
-      "get": {
-        "tags": [
-          "monitoring"
-        ],
-        "summary": "Live accuracy state and checks",
-        "description": "Whether the champion's live accuracy is above its threshold, and the checks behind it.\n\nChecks run on the policy schedule; launch one now with `POST /jobs` and the type\n`accuracy_check`.",
-        "operationId": "get_accuracy_api_v1_models__name__accuracy_get",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          },
-          {
-            "name": "days",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 365,
-              "minimum": 1,
-              "description": "Checks of this many days.",
-              "default": 14,
-              "title": "Days"
-            },
-            "description": "Checks of this many days."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AccuracyStatus"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/models/{name}/demo-story": {
-      "post": {
-        "tags": [
-          "monitoring"
-        ],
-        "summary": "Simulate drift",
-        "description": "Send made-up drifted traffic, check it for drift and let the normal loop retrain.\n\nFor demonstrations: the traffic is simulated and marked so (prediction source `simulator`,\n`simulated` on the drift report and its events). The retrain and its version are real.\n`409 demo_story_running` while one runs for this model; `429 demo_story_cooldown` with\n`Retry-After` within `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS` of the last one.",
-        "operationId": "start_story_api_v1_models__name__demo_story_post",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DemoStoryCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DemoStory"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict with the current state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many attempts; see the Retry-After header",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get": {
-        "tags": [
-          "monitoring"
-        ],
-        "summary": "The latest demo story",
-        "description": "Its four steps: traffic, drift check, retrain and approval gate. Poll while it runs.\n\n`null` when none has run for this model yet (`404` only for an unknown model).",
-        "operationId": "latest_story_api_v1_models__name__demo_story_get",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/DemoStory"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ],
-                  "title": "Response Latest Story Api V1 Models  Name  Demo Story Get"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/jobs": {
       "get": {
         "tags": [
@@ -4817,10 +4917,10 @@
                   "type": "null"
                 }
               ],
-              "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo, batch_predict, accuracy_check, tune, demo_story. Unknown values answer 422 `invalid_filter`.",
+              "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo, batch_predict. Unknown values answer 422 `invalid_filter`.",
               "title": "Type"
             },
-            "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo, batch_predict, accuracy_check, tune, demo_story. Unknown values answer 422 `invalid_filter`."
+            "description": "One type or a comma-separated list of: train, drift_check, retrain_pipeline, simulate_traffic, seed_demo, batch_predict. Unknown values answer 422 `invalid_filter`."
           },
           {
             "name": "limit",
@@ -4884,7 +4984,7 @@
           "jobs"
         ],
         "summary": "Launch a job",
-        "description": "Queue `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`,\n`accuracy_check` or `tune`.\n\n`accuracy_check` answers `403 feature_disabled` while the part `accuracy_alerts` is off. `tune`\ntries every algorithm with several settings and trains the best; it answers\n`403 feature_disabled` while the feature `tuning` is off.",
+        "description": "Queue `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic` or `seed_demo`.",
         "operationId": "create_job_api_v1_jobs_post",
         "security": [
           {
@@ -5685,1934 +5785,10 @@
           }
         }
       }
-    },
-    "/api/v1/datasets/{dataset_id}/checks": {
-      "post": {
-        "tags": [
-          "datasets"
-        ],
-        "summary": "Check a dataset against its model's reference",
-        "description": "Missing values, types, ranges and new classes, compared with the reference's profile.\n\nThe report is stored on the dataset and replaces the previous one. A dataset that belongs to\nno model answers `409 no_model`; a model without a reference `409 no_reference`.",
-        "operationId": "check_dataset_api_v1_datasets__dataset_id__checks_post",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "dataset_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Dataset Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DataCheckReport"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict with the current state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/ai/status": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Whether an AI service is connected",
-        "description": "For every signed-in user: no address, key, limit or usage numbers.",
-        "operationId": "get_status_api_v1_ai_status_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AIStatus"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/ai/settings": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "The AI connection",
-        "description": "Keys and the service account are never returned: `has_key` and a masked `key_hint`.",
-        "operationId": "get_settings_api_v1_ai_settings_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AISettings"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      },
-      "put": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Connect or change the AI service",
-        "description": "Keys are encrypted before they are stored. Logged as `ai.settings_changed` without values.",
-        "operationId": "put_settings_api_v1_ai_settings_put",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AISettingsUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AISettings"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      },
-      "delete": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Disconnect the AI service",
-        "description": "Deletes the stored keys and cached AI notes. Usage numbers stay.",
-        "operationId": "delete_settings_api_v1_ai_settings_delete",
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/ai/settings/test": {
-      "post": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Test the connection",
-        "description": "Sends one tiny request. Fields in the body are tried without saving them; the rest comes\nfrom the stored settings. A refusal by the provider is `ok: false`, not an HTTP error.",
-        "operationId": "try_settings_api_v1_ai_settings_test_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/AISettingsUpdate"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AITestResult"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict with the current state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many attempts; see the Retry-After header",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/ai/usage": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Tokens used this month",
-        "operationId": "get_usage_api_v1_ai_usage_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AIUsage"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/insights/overview": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Notes for the overview",
-        "description": "What needs attention across all models. Labelled `Rule-based` when no AI service is connected (or it cannot answer, see `fallback_reason`), `AI` otherwise. AI notes only use the numbers that the rules use.",
-        "operationId": "overview_api_v1_insights_overview_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Insights"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/insights/models/{name}": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Notes for a model",
-        "description": "Drift, live against offline accuracy, the challenger and traffic. Labelled `Rule-based` when no AI service is connected (or it cannot answer, see `fallback_reason`), `AI` otherwise. AI notes only use the numbers that the rules use.",
-        "operationId": "model_api_v1_insights_models__name__get",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Name"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Insights"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/insights/drift-reports/{report_id}": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Notes for a drift report",
-        "description": "How many inputs drifted, which most, and how reliable the check is. Labelled `Rule-based` when no AI service is connected (or it cannot answer, see `fallback_reason`), `AI` otherwise. AI notes only use the numbers that the rules use.",
-        "operationId": "drift_report_api_v1_insights_drift_reports__report_id__get",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "report_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Report Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Insights"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/assistant/conversations": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Your chats",
-        "description": "Newest first, at most 200. Only the signed-in person's own chats.",
-        "operationId": "list_conversations_api_v1_assistant_conversations_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Conversation"
-                  },
-                  "type": "array",
-                  "title": "Response List Conversations Api V1 Assistant Conversations Get"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Start a chat",
-        "operationId": "create_conversation_api_v1_assistant_conversations_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ConversationCreate"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Conversation"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/assistant/conversations/{conversation_id}": {
-      "get": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "A chat with its messages",
-        "operationId": "get_conversation_api_v1_assistant_conversations__conversation_id__get",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "conversation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Conversation Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConversationDetail"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Rename a chat",
-        "operationId": "rename_conversation_api_v1_assistant_conversations__conversation_id__patch",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "conversation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Conversation Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConversationUpdate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Conversation"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Delete a chat",
-        "operationId": "delete_conversation_api_v1_assistant_conversations__conversation_id__delete",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "conversation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Conversation Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/assistant/conversations/{conversation_id}/messages": {
-      "post": {
-        "tags": [
-          "ai"
-        ],
-        "summary": "Ask a question (streamed answer)",
-        "description": "Stores the question, then streams the answer as Server-Sent Events:\n\n* `start` `{conversation_id, message_id}`\n* `tool` `{name, label}` while the assistant reads data (with your rights)\n* `delta` `{text}` a piece of the answer\n* `error` `{code, message}` the answer stopped early (it is still stored)\n* `done` `{message}` the stored answer with `sources`, links to the data it used\n\nErrors before the stream starts are normal JSON errors: `409 ai_not_configured`,\n`429 ai_limit_reached` (with `Retry-After`), `404` for a chat that is not yours.",
-        "operationId": "ask_api_v1_assistant_conversations__conversation_id__messages_post",
-        "security": [
-          {
-            "BearerAuth": []
-          },
-          {
-            "ApiKeyAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "conversation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Conversation Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Question"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Server-Sent Events: `start`, `tool`, `delta`, `error`, `done`.",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Resource not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict with the current state",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many attempts; see the Retry-After header",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
     "schemas": {
-      "AIProvider": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "anthropic",
-              "openai",
-              "gemini",
-              "vertex",
-              "openai_compatible"
-            ],
-            "title": "Kind"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "examples": [
-              "Claude (Anthropic)"
-            ]
-          },
-          "credential": {
-            "type": "string",
-            "enum": [
-              "api_key",
-              "optional_key",
-              "service_account"
-            ],
-            "title": "Credential"
-          },
-          "default_model": {
-            "type": "string",
-            "title": "Default Model",
-            "description": "Used when no model is given; empty means required."
-          },
-          "model_hint": {
-            "type": "string",
-            "title": "Model Hint"
-          },
-          "base_url_hint": {
-            "type": "string",
-            "title": "Base Url Hint"
-          }
-        },
-        "type": "object",
-        "required": [
-          "kind",
-          "label",
-          "credential",
-          "default_model",
-          "model_hint",
-          "base_url_hint"
-        ],
-        "title": "AIProvider"
-      },
-      "AISettings": {
-        "properties": {
-          "configured": {
-            "type": "boolean",
-            "title": "Configured",
-            "description": "Enough is stored to call the provider."
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "anthropic",
-                  "openai",
-                  "gemini",
-                  "vertex",
-                  "openai_compatible"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "base_url": {
-            "type": "string",
-            "title": "Base Url",
-            "description": "Empty: the provider's public address."
-          },
-          "model": {
-            "type": "string",
-            "title": "Model"
-          },
-          "has_key": {
-            "type": "boolean",
-            "title": "Has Key"
-          },
-          "key_hint": {
-            "type": "string",
-            "title": "Key Hint",
-            "description": "The key's last characters, e.g. `\u2026a1b2`.",
-            "examples": [
-              "\u2026a1b2"
-            ]
-          },
-          "has_service_account": {
-            "type": "boolean",
-            "title": "Has Service Account"
-          },
-          "service_account_email": {
-            "type": "string",
-            "title": "Service Account Email",
-            "description": "`client_email` of the stored service.json."
-          },
-          "vertex_project": {
-            "type": "string",
-            "title": "Vertex Project"
-          },
-          "vertex_region": {
-            "type": "string",
-            "title": "Vertex Region"
-          },
-          "monthly_token_limit": {
-            "type": "integer",
-            "title": "Monthly Token Limit",
-            "description": "Tokens per calendar month (UTC); 0 = no limit."
-          },
-          "allow_raw_rows": {
-            "type": "boolean",
-            "title": "Allow Raw Rows",
-            "description": "The assistant may read single prediction rows (inputs and outputs)."
-          },
-          "secrets_readable": {
-            "type": "boolean",
-            "title": "Secrets Readable",
-            "description": "False when the encryption key changed since the key was stored."
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "updated_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated By"
-          },
-          "providers": {
-            "items": {
-              "$ref": "#/components/schemas/AIProvider"
-            },
-            "type": "array",
-            "title": "Providers"
-          }
-        },
-        "type": "object",
-        "required": [
-          "configured",
-          "base_url",
-          "model",
-          "has_key",
-          "key_hint",
-          "has_service_account",
-          "service_account_email",
-          "vertex_project",
-          "vertex_region",
-          "monthly_token_limit",
-          "allow_raw_rows",
-          "secrets_readable"
-        ],
-        "title": "AISettings",
-        "description": "The AI connection as an admin sees it. Keys are never returned, only a masked hint."
-      },
-      "AISettingsUpdate": {
-        "properties": {
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "anthropic",
-                  "openai",
-                  "gemini",
-                  "vertex",
-                  "openai_compatible"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "base_url": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Base Url"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "password",
-                "writeOnly": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Api Key",
-            "description": "Write only."
-          },
-          "service_account_json": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "password",
-                "writeOnly": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Service Account Json",
-            "description": "Contents of a Google Cloud service account key file. Write only."
-          },
-          "vertex_project": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vertex Project"
-          },
-          "vertex_region": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vertex Region"
-          },
-          "monthly_token_limit": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 2000000000.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Monthly Token Limit"
-          },
-          "allow_raw_rows": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Allow Raw Rows"
-          }
-        },
-        "type": "object",
-        "title": "AISettingsUpdate",
-        "description": "Fields left out keep their value. For `api_key` and `service_account_json`, `\"\"` removes\nthe stored value. Choosing another provider removes the old provider's credentials."
-      },
-      "AIStatus": {
-        "properties": {
-          "configured": {
-            "type": "boolean",
-            "title": "Configured"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "anthropic",
-                  "openai",
-                  "gemini",
-                  "vertex",
-                  "openai_compatible"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "provider_label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider Label"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
-          "limit_reached": {
-            "type": "boolean",
-            "title": "Limit Reached"
-          },
-          "allow_raw_rows": {
-            "type": "boolean",
-            "title": "Allow Raw Rows"
-          }
-        },
-        "type": "object",
-        "required": [
-          "configured",
-          "limit_reached",
-          "allow_raw_rows"
-        ],
-        "title": "AIStatus",
-        "description": "What every signed-in user may know about the AI connection (no secrets, no limits)."
-      },
-      "AITestResult": {
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "title": "Ok"
-          },
-          "code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Code",
-            "examples": [
-              "ai_auth_failed"
-            ]
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
-          },
-          "latency_ms": {
-            "type": "number",
-            "title": "Latency Ms"
-          },
-          "tokens": {
-            "type": "integer",
-            "title": "Tokens",
-            "default": 0
-          }
-        },
-        "type": "object",
-        "required": [
-          "ok",
-          "message",
-          "latency_ms"
-        ],
-        "title": "AITestResult"
-      },
-      "AIUsage": {
-        "properties": {
-          "month": {
-            "type": "string",
-            "title": "Month",
-            "examples": [
-              "2026-12"
-            ]
-          },
-          "used_tokens": {
-            "type": "integer",
-            "title": "Used Tokens"
-          },
-          "limit": {
-            "type": "integer",
-            "title": "Limit",
-            "description": "0 = no limit."
-          },
-          "remaining": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Remaining"
-          },
-          "limit_reached": {
-            "type": "boolean",
-            "title": "Limit Reached"
-          },
-          "by_feature": {
-            "items": {
-              "$ref": "#/components/schemas/AIUsageFeature"
-            },
-            "type": "array",
-            "title": "By Feature"
-          },
-          "history": {
-            "items": {
-              "$ref": "#/components/schemas/AIUsageMonth"
-            },
-            "type": "array",
-            "title": "History",
-            "description": "Up to six months, oldest first."
-          }
-        },
-        "type": "object",
-        "required": [
-          "month",
-          "used_tokens",
-          "limit",
-          "limit_reached",
-          "by_feature",
-          "history"
-        ],
-        "title": "AIUsage"
-      },
-      "AIUsageFeature": {
-        "properties": {
-          "feature": {
-            "type": "string",
-            "enum": [
-              "insights",
-              "assistant",
-              "test"
-            ],
-            "title": "Feature"
-          },
-          "input_tokens": {
-            "type": "integer",
-            "title": "Input Tokens"
-          },
-          "output_tokens": {
-            "type": "integer",
-            "title": "Output Tokens"
-          },
-          "requests": {
-            "type": "integer",
-            "title": "Requests"
-          }
-        },
-        "type": "object",
-        "required": [
-          "feature",
-          "input_tokens",
-          "output_tokens",
-          "requests"
-        ],
-        "title": "AIUsageFeature"
-      },
-      "AIUsageMonth": {
-        "properties": {
-          "month": {
-            "type": "string",
-            "title": "Month",
-            "examples": [
-              "2026-12"
-            ]
-          },
-          "tokens": {
-            "type": "integer",
-            "title": "Tokens"
-          }
-        },
-        "type": "object",
-        "required": [
-          "month",
-          "tokens"
-        ],
-        "title": "AIUsageMonth"
-      },
-      "AccuracyCheck": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "model_name": {
-            "type": "string",
-            "title": "Model Name"
-          },
-          "model_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Version",
-            "description": "The champion whose predictions were counted."
-          },
-          "job_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Job Id"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "window_start": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Window Start"
-          },
-          "window_end": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Window End"
-          },
-          "n_labeled": {
-            "type": "integer",
-            "title": "N Labeled",
-            "description": "Labelled predictions of that version in the window."
-          },
-          "n_correct": {
-            "type": "integer",
-            "title": "N Correct"
-          },
-          "accuracy": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accuracy",
-            "description": "Null without labels."
-          },
-          "baseline": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Baseline",
-            "description": "The version's accuracy on its hold-out data."
-          },
-          "threshold": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Threshold",
-            "description": "Below this the check is `low`: the stricter rule wins."
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ok",
-              "low",
-              "insufficient_labels",
-              "no_threshold",
-              "no_champion"
-            ],
-            "title": "Status",
-            "description": "`ok` and `low` decide the state; `insufficient_labels` (fewer than `min_labels`), `no_threshold` and `no_champion` leave it as it was."
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "model_name",
-          "created_at",
-          "window_start",
-          "window_end",
-          "n_labeled",
-          "n_correct",
-          "status"
-        ],
-        "title": "AccuracyCheck",
-        "description": "One check of the champion's live accuracy."
-      },
-      "AccuracyStatus": {
-        "properties": {
-          "model_name": {
-            "type": "string",
-            "title": "Model Name"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "ok",
-              "low",
-              "unknown"
-            ],
-            "title": "State",
-            "description": "Result of the last check that decided something; `unknown` before that."
-          },
-          "state_since": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State Since",
-            "description": "First check of the current state."
-          },
-          "state_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State Version",
-            "description": "The champion version the state was measured on."
-          },
-          "enabled": {
-            "type": "boolean",
-            "title": "Enabled",
-            "description": "The policy's `accuracy_enabled`."
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "alert",
-              "retrain",
-              "both"
-            ],
-            "title": "Action"
-          },
-          "floor": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Floor"
-          },
-          "drop": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Drop"
-          },
-          "window_hours": {
-            "type": "integer",
-            "title": "Window Hours"
-          },
-          "min_labels": {
-            "type": "integer",
-            "title": "Min Labels"
-          },
-          "champion_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Champion Version"
-          },
-          "baseline": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Baseline",
-            "description": "Hold-out accuracy of the current champion."
-          },
-          "threshold": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Threshold",
-            "description": "The threshold a check of the current champion would use."
-          },
-          "latest": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AccuracyCheck"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/AccuracyCheck"
-            },
-            "type": "array",
-            "title": "Checks",
-            "description": "Checks of the requested days, oldest first."
-          }
-        },
-        "type": "object",
-        "required": [
-          "model_name",
-          "state",
-          "enabled",
-          "action",
-          "window_hours",
-          "min_labels",
-          "checks"
-        ],
-        "title": "AccuracyStatus",
-        "description": "A model's accuracy state, the rule as it applies now, and recent checks."
-      },
       "AlertChannel": {
         "properties": {
           "id": {
@@ -8624,77 +6800,6 @@
         ],
         "title": "CardTraining"
       },
-      "ChatMessage": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "user",
-              "assistant"
-            ],
-            "title": "Role"
-          },
-          "content": {
-            "type": "string",
-            "title": "Content"
-          },
-          "sources": {
-            "items": {
-              "$ref": "#/components/schemas/Source"
-            },
-            "type": "array",
-            "title": "Sources"
-          },
-          "tools": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Tools",
-            "description": "Names of the tools the answer used."
-          },
-          "input_tokens": {
-            "type": "integer",
-            "title": "Input Tokens"
-          },
-          "output_tokens": {
-            "type": "integer",
-            "title": "Output Tokens"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "role",
-          "content",
-          "sources",
-          "tools",
-          "input_tokens",
-          "output_tokens",
-          "created_at"
-        ],
-        "title": "ChatMessage"
-      },
       "CompareResponse": {
         "properties": {
           "versions": {
@@ -8783,348 +6888,6 @@
           "contribution"
         ],
         "title": "Contribution"
-      },
-      "Conversation": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At"
-          },
-          "n_messages": {
-            "type": "integer",
-            "title": "N Messages"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "title",
-          "created_at",
-          "updated_at",
-          "n_messages"
-        ],
-        "title": "Conversation"
-      },
-      "ConversationCreate": {
-        "properties": {
-          "title": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          }
-        },
-        "type": "object",
-        "title": "ConversationCreate"
-      },
-      "ConversationDetail": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At"
-          },
-          "n_messages": {
-            "type": "integer",
-            "title": "N Messages"
-          },
-          "messages": {
-            "items": {
-              "$ref": "#/components/schemas/ChatMessage"
-            },
-            "type": "array",
-            "title": "Messages"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "title",
-          "created_at",
-          "updated_at",
-          "n_messages",
-          "messages"
-        ],
-        "title": "ConversationDetail"
-      },
-      "ConversationUpdate": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Title"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title"
-        ],
-        "title": "ConversationUpdate"
-      },
-      "DataCheck": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "enum": [
-              "missing_values",
-              "types",
-              "ranges",
-              "new_categories"
-            ],
-            "title": "Key"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "passed": {
-            "type": "boolean",
-            "title": "Passed"
-          },
-          "n_issues": {
-            "type": "integer",
-            "title": "N Issues",
-            "description": "Problems found; `issues` lists at most 50 of them."
-          },
-          "issues": {
-            "items": {
-              "$ref": "#/components/schemas/DataCheckIssue"
-            },
-            "type": "array",
-            "title": "Issues"
-          },
-          "details": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Details",
-            "description": "Per-feature numbers: empty shares, allowed and observed ranges."
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "passed",
-          "n_issues"
-        ],
-        "title": "DataCheck"
-      },
-      "DataCheckIssue": {
-        "properties": {
-          "message": {
-            "type": "string",
-            "title": "Message",
-            "examples": [
-              "7.5% of petal_width is empty (the reference has 0.0%)"
-            ]
-          },
-          "feature": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Feature"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value",
-            "description": "Measured value, in the check's units."
-          },
-          "limit": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Limit",
-            "description": "Largest value that passes."
-          }
-        },
-        "type": "object",
-        "required": [
-          "message"
-        ],
-        "title": "DataCheckIssue"
-      },
-      "DataCheckReport": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "passed",
-              "warning",
-              "failed"
-            ],
-            "title": "Status",
-            "description": "`warning`: problems, and the policy lets training go on. `failed`: problems, and the policy blocks training."
-          },
-          "policy": {
-            "type": "string",
-            "enum": [
-              "warn",
-              "block"
-            ],
-            "title": "Policy"
-          },
-          "summary": {
-            "type": "string",
-            "title": "Summary",
-            "examples": [
-              "2 problems found (ranges, new categories)."
-            ]
-          },
-          "n_issues": {
-            "type": "integer",
-            "title": "N Issues"
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "training",
-              "dataset"
-            ],
-            "title": "Source",
-            "description": "`training`: the reference and labelled production rows a job used. `dataset`: one stored dataset, checked from its page."
-          },
-          "checked_at": {
-            "type": "string",
-            "title": "Checked At"
-          },
-          "job_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Job Id"
-          },
-          "model_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Name"
-          },
-          "dataset_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dataset Id"
-          },
-          "reference_dataset_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reference Dataset Id"
-          },
-          "n_rows": {
-            "type": "integer",
-            "title": "N Rows"
-          },
-          "n_reference_rows": {
-            "type": "integer",
-            "title": "N Reference Rows"
-          },
-          "n_production_rows": {
-            "type": "integer",
-            "title": "N Production Rows"
-          },
-          "thresholds": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "type": "object",
-            "title": "Thresholds"
-          },
-          "checks": {
-            "items": {
-              "$ref": "#/components/schemas/DataCheck"
-            },
-            "type": "array",
-            "title": "Checks"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "policy",
-          "summary",
-          "n_issues",
-          "source",
-          "checked_at",
-          "n_rows",
-          "n_reference_rows",
-          "n_production_rows",
-          "thresholds",
-          "checks"
-        ],
-        "title": "DataCheckReport",
-        "description": "The outcome of the data checks on the rows a training used, or on one dataset."
       },
       "Dataset": {
         "properties": {
@@ -9280,17 +7043,6 @@
             "type": "array",
             "title": "Preview",
             "description": "First 50 rows."
-          },
-          "checks": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DataCheckReport"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The newest data check that looked at this file: a training that used it as reference, or a check from its page. Null while the feature `data_checks` is off."
           }
         },
         "type": "object",
@@ -9305,234 +7057,6 @@
           "preview"
         ],
         "title": "DatasetDetail"
-      },
-      "DemoStory": {
-        "properties": {
-          "job_id": {
-            "type": "integer",
-            "title": "Job Id"
-          },
-          "model_name": {
-            "type": "string",
-            "title": "Model Name"
-          },
-          "simulated": {
-            "type": "boolean",
-            "const": true,
-            "title": "Simulated",
-            "description": "Always true: everything the story sends is made up.",
-            "default": true
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "running",
-              "finished",
-              "failed",
-              "cancelled"
-            ],
-            "title": "Status"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "created_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created By"
-          },
-          "params": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Params"
-          },
-          "steps": {
-            "items": {
-              "$ref": "#/components/schemas/DemoStoryStep"
-            },
-            "type": "array",
-            "title": "Steps"
-          },
-          "report_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Report Id",
-            "description": "The drift report of the check."
-          },
-          "retrain_job_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Retrain Job Id"
-          },
-          "new_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "New Version",
-            "description": "The version the retrain trained."
-          },
-          "promoted": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Promoted",
-            "description": "Whether the approval gate promoted it; null until it decided."
-          },
-          "cooldown_s": {
-            "type": "integer",
-            "title": "Cooldown S",
-            "description": "Seconds until the next story may start for this model."
-          }
-        },
-        "type": "object",
-        "required": [
-          "job_id",
-          "model_name",
-          "status",
-          "created_at",
-          "params",
-          "steps",
-          "cooldown_s"
-        ],
-        "title": "DemoStory",
-        "description": "A demo story: its job and the retrain it led to, as four steps."
-      },
-      "DemoStoryCreate": {
-        "properties": {
-          "n": {
-            "type": "integer",
-            "maximum": 5000.0,
-            "minimum": 1.0,
-            "title": "N",
-            "description": "Made-up requests to send. Raised to the policy's `min_samples` if lower.",
-            "default": 600
-          },
-          "drift": {
-            "type": "number",
-            "maximum": 1.0,
-            "minimum": 0.1,
-            "title": "Drift",
-            "description": "How far the inputs move: the mean shifts by `drift x 2` standard deviations.",
-            "default": 0.7
-          },
-          "drift_features": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Drift Features",
-            "description": "Inputs to move. Empty: every input."
-          },
-          "retrain": {
-            "type": "boolean",
-            "title": "Retrain",
-            "description": "Queue the retrain even when the policy would not (auto-retrain off, or a drift retrain ran recently). The approval gate decides as usual.",
-            "default": true
-          },
-          "seed": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Seed",
-            "description": "Makes the traffic repeatable."
-          }
-        },
-        "type": "object",
-        "title": "DemoStoryCreate"
-      },
-      "DemoStoryStep": {
-        "properties": {
-          "key": {
-            "type": "string",
-            "enum": [
-              "traffic",
-              "check",
-              "retrain",
-              "gate"
-            ],
-            "title": "Key"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label"
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "waiting",
-              "running",
-              "done",
-              "skipped",
-              "failed"
-            ],
-            "title": "State"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          },
-          "job_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Job Id",
-            "description": "The job that does this step."
-          }
-        },
-        "type": "object",
-        "required": [
-          "key",
-          "label",
-          "state"
-        ],
-        "title": "DemoStoryStep"
       },
       "DriftCheckRequest": {
         "properties": {
@@ -9662,12 +7186,6 @@
             },
             "type": "object",
             "title": "Thresholds"
-          },
-          "simulated": {
-            "type": "boolean",
-            "title": "Simulated",
-            "description": "Checked made-up traffic from a demo story, not real traffic.",
-            "default": false
           }
         },
         "type": "object",
@@ -10301,108 +7819,6 @@
         ],
         "title": "HealthComponents"
       },
-      "InsightNote": {
-        "properties": {
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
-          "tone": {
-            "type": "string",
-            "enum": [
-              "info",
-              "good",
-              "warning"
-            ],
-            "title": "Tone"
-          }
-        },
-        "type": "object",
-        "required": [
-          "text",
-          "tone"
-        ],
-        "title": "InsightNote"
-      },
-      "Insights": {
-        "properties": {
-          "scope": {
-            "type": "string",
-            "title": "Scope",
-            "examples": [
-              "overview",
-              "model:churn",
-              "drift_report:12"
-            ]
-          },
-          "source": {
-            "type": "string",
-            "enum": [
-              "rule",
-              "ai"
-            ],
-            "title": "Source"
-          },
-          "label": {
-            "type": "string",
-            "enum": [
-              "Rule-based",
-              "AI"
-            ],
-            "title": "Label"
-          },
-          "notes": {
-            "items": {
-              "$ref": "#/components/schemas/InsightNote"
-            },
-            "type": "array",
-            "title": "Notes"
-          },
-          "generated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Generated At"
-          },
-          "cached": {
-            "type": "boolean",
-            "title": "Cached"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model",
-            "description": "The AI model that wrote the notes."
-          },
-          "fallback_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fallback Reason",
-            "description": "Why rule-based notes are shown although an AI service is connected, e.g. `ai_limit_reached`, `ai_unavailable`, `ai_notes_rejected`."
-          }
-        },
-        "type": "object",
-        "required": [
-          "scope",
-          "source",
-          "label",
-          "notes",
-          "generated_at",
-          "cached"
-        ],
-        "title": "Insights"
-      },
       "Job": {
         "properties": {
           "id": {
@@ -10418,17 +7834,12 @@
                   "drift_check",
                   "retrain_pipeline",
                   "simulate_traffic",
-                  "seed_demo",
-                  "accuracy_check",
-                  "tune"
+                  "seed_demo"
                 ]
               },
               {
                 "type": "string",
-                "enum": [
-                  "batch_predict",
-                  "demo_story"
-                ]
+                "const": "batch_predict"
               }
             ],
             "title": "Type"
@@ -10458,7 +7869,7 @@
           "trigger": {
             "type": "string",
             "title": "Trigger",
-            "description": "manual | schedule | drift | accuracy | api | seed"
+            "description": "manual | schedule | drift | api | seed"
           },
           "params": {
             "additionalProperties": true,
@@ -10554,17 +7965,6 @@
             "type": "boolean",
             "title": "Cancel Requested",
             "default": false
-          },
-          "data_checks": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DataCheckReport"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Data checks run before training (feature `data_checks`); also kept when the job failed on them."
           }
         },
         "type": "object",
@@ -10589,9 +7989,7 @@
               "drift_check",
               "retrain_pipeline",
               "simulate_traffic",
-              "seed_demo",
-              "accuracy_check",
-              "tune"
+              "seed_demo"
             ],
             "title": "Type"
           },
@@ -10685,175 +8083,44 @@
         ],
         "title": "Kpis"
       },
-      "LineageEdge": {
+      "LatencySummary": {
         "properties": {
-          "source": {
-            "type": "string",
-            "title": "Source"
-          },
-          "target": {
-            "type": "string",
-            "title": "Target"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "trained",
-              "logged",
-              "produced",
-              "registered",
-              "served",
-              "checked",
-              "triggered"
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Kind"
+            "title": "Mean Ms"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
           }
         },
         "type": "object",
-        "required": [
-          "source",
-          "target",
-          "kind"
-        ],
-        "title": "LineageEdge"
-      },
-      "LineageGraph": {
-        "properties": {
-          "model_name": {
-            "type": "string",
-            "title": "Model Name"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version",
-            "description": "The version asked for; null for the whole model."
-          },
-          "nodes": {
-            "items": {
-              "$ref": "#/components/schemas/LineageNode"
-            },
-            "type": "array",
-            "title": "Nodes"
-          },
-          "edges": {
-            "items": {
-              "$ref": "#/components/schemas/LineageEdge"
-            },
-            "type": "array",
-            "title": "Edges"
-          },
-          "truncated": {
-            "type": "boolean",
-            "title": "Truncated",
-            "description": "Only the newest 20 versions are in a model's graph."
-          },
-          "generated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Generated At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "model_name",
-          "version",
-          "nodes",
-          "edges",
-          "truncated",
-          "generated_at"
-        ],
-        "title": "LineageGraph",
-        "description": "Dataset \u2192 job \u2192 MLflow run \u2192 version \u2192 predictions \u2192 drift reports (\u2192 retrain job)."
-      },
-      "LineageNode": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id",
-            "description": "`<kind>:<key>`, stable between calls.",
-            "examples": [
-              "version:3"
-            ]
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "dataset",
-              "feedback",
-              "job",
-              "run",
-              "version",
-              "predictions",
-              "drift_report"
-            ],
-            "title": "Kind"
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "examples": [
-              "v3"
-            ]
-          },
-          "timestamp": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timestamp"
-          },
-          "link": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Link",
-            "description": "Path of the node's page in the console, such as `/jobs/12`.",
-            "examples": [
-              "/models/iris-classifier/versions/3"
-            ]
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status",
-            "description": "Version: champion, challenger, candidate, rejected, archived. Job: its status. Drift report: drift or no_drift. Dataset: its last data check, or deleted."
-          },
-          "details": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Details"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "kind",
-          "label"
-        ],
-        "title": "LineageNode"
+        "title": "LatencySummary"
       },
       "Live": {
         "properties": {
@@ -10920,17 +8187,12 @@
                   "drift_check",
                   "retrain_pipeline",
                   "simulate_traffic",
-                  "seed_demo",
-                  "accuracy_check",
-                  "tune"
+                  "seed_demo"
                 ]
               },
               {
                 "type": "string",
-                "enum": [
-                  "batch_predict",
-                  "demo_story"
-                ]
+                "const": "batch_predict"
               }
             ],
             "title": "Type"
@@ -12497,31 +9759,6 @@
         ],
         "title": "MonitoringSummary"
       },
-      "NotebookLink": {
-        "properties": {
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url",
-            "description": "Opens in a new tab and needs its own token or password; null when not set.",
-            "examples": [
-              "http://127.0.0.1:8888"
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "url"
-        ],
-        "title": "NotebookLink",
-        "description": "Where the optional JupyterLab workspace is (``DRIFTWISE_NOTEBOOK_URL``)."
-      },
       "Overview": {
         "properties": {
           "kpis": {
@@ -12671,6 +9908,50 @@
         ],
         "title": "Page[Prediction]"
       },
+      "Page_ShadowRow_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowRow"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Total rows matching the filters (ignores limit/offset)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "Page[ShadowRow]"
+      },
+      "Page_ShadowTest_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowTest"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Total rows matching the filters (ignores limit/offset)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "Page[ShadowTest]"
+      },
       "PasswordChange": {
         "properties": {
           "current_password": {
@@ -12818,70 +10099,35 @@
             "title": "Include Feedback",
             "description": "Train on labelled production data too."
           },
-          "accuracy_enabled": {
+          "require_shadow": {
             "type": "boolean",
-            "title": "Accuracy Enabled",
-            "description": "Run scheduled live accuracy checks (part `accuracy_alerts`)."
+            "title": "Require Shadow",
+            "description": "The gate also wants a passed shadow test against the champion (decision `shadow_not_passed` otherwise). A candidate that waits for one stays the challenger.",
+            "default": false
           },
-          "accuracy_floor": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accuracy Floor",
-            "description": "Lowest acceptable live accuracy, 0 to 1; null for no absolute floor.",
-            "examples": [
-              0.8
-            ]
-          },
-          "accuracy_drop": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accuracy Drop",
-            "description": "Largest allowed fall below the champion's hold-out accuracy, in accuracy points (0.05 = 5 points); null to use only the floor. With both, the higher threshold wins.",
-            "examples": [
-              0.05
-            ]
-          },
-          "accuracy_window_hours": {
+          "shadow_min_samples": {
             "type": "integer",
-            "title": "Accuracy Window Hours",
-            "description": "Labelled predictions of this many hours."
+            "title": "Shadow Min Samples",
+            "description": "Rows a shadow test must score with both versions.",
+            "default": 200
           },
-          "accuracy_min_labels": {
+          "shadow_min_agreement": {
+            "type": "number",
+            "title": "Shadow Min Agreement",
+            "description": "Lowest share of rows where both versions predict the same class; 0 does not check it.",
+            "default": 0.9
+          },
+          "shadow_min_labeled": {
             "type": "integer",
-            "title": "Accuracy Min Labels",
-            "description": "Fewer labels than this decide nothing."
+            "title": "Shadow Min Labeled",
+            "description": "Labelled rows needed to compare accuracy; 0 does not check accuracy.",
+            "default": 0
           },
-          "accuracy_action": {
-            "type": "string",
-            "enum": [
-              "alert",
-              "retrain",
-              "both"
-            ],
-            "title": "Accuracy Action",
-            "description": "When accuracy falls: `alert` (warning event for alert channels), `retrain` (queue a retrain, event as info) or `both`."
-          },
-          "data_check_policy": {
-            "type": "string",
-            "enum": [
-              "warn",
-              "block"
-            ],
-            "title": "Data Check Policy",
-            "description": "What problems found by the data checks before training do: `warn` lets the training go on, `block` fails the job (feature `data_checks`).",
-            "default": "warn"
+          "shadow_min_accuracy_delta": {
+            "type": "number",
+            "title": "Shadow Min Accuracy Delta",
+            "description": "Shadow accuracy minus champion accuracy on labelled rows must be at least this (0: at least as accurate; -0.01: at most one point worse).",
+            "default": 0.0
           },
           "updated_at": {
             "type": "string",
@@ -12917,12 +10163,6 @@
           "guardrail_metrics",
           "guardrail_tolerance",
           "include_feedback",
-          "accuracy_enabled",
-          "accuracy_floor",
-          "accuracy_drop",
-          "accuracy_window_hours",
-          "accuracy_min_labels",
-          "accuracy_action",
           "updated_at"
         ],
         "title": "Policy",
@@ -13121,7 +10361,7 @@
             ],
             "title": "Include Feedback"
           },
-          "accuracy_enabled": {
+          "require_shadow": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -13130,9 +10370,22 @@
                 "type": "null"
               }
             ],
-            "title": "Accuracy Enabled"
+            "title": "Require Shadow"
           },
-          "accuracy_floor": {
+          "shadow_min_samples": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Min Samples"
+          },
+          "shadow_min_agreement": {
             "anyOf": [
               {
                 "type": "number",
@@ -13143,84 +10396,38 @@
                 "type": "null"
               }
             ],
-            "title": "Accuracy Floor",
-            "description": "`null` removes the floor."
+            "title": "Shadow Min Agreement"
           },
-          "accuracy_drop": {
+          "shadow_min_labeled": {
             "anyOf": [
               {
-                "type": "number",
-                "maximum": 0.5,
+                "type": "integer",
+                "maximum": 1000000.0,
                 "minimum": 0.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Accuracy Drop",
-            "description": "`null` removes the relative rule."
+            "title": "Shadow Min Labeled"
           },
-          "accuracy_window_hours": {
+          "shadow_min_accuracy_delta": {
             "anyOf": [
               {
-                "type": "integer",
-                "maximum": 2160.0,
-                "minimum": 1.0
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": -1.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Accuracy Window Hours"
-          },
-          "accuracy_min_labels": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 1000000.0,
-                "minimum": 1.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accuracy Min Labels"
-          },
-          "accuracy_action": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "alert",
-                  "retrain",
-                  "both"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accuracy Action"
-          },
-          "data_check_policy": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "warn",
-                  "block"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Data Check Policy"
+            "title": "Shadow Min Accuracy Delta"
           }
         },
         "type": "object",
         "title": "PolicyUpdate",
-        "description": "Policy fields to change; omitted or `null` fields keep their current value, except\n`accuracy_floor` and `accuracy_drop`, which `null` clears.\n\nChanging an `accuracy_*` field answers `403 feature_disabled` while the part\n`accuracy_alerts` is off."
+        "description": "Policy fields to change; omitted fields keep their current value."
       },
       "PredictRequest": {
         "properties": {
@@ -13466,34 +10673,6 @@
         },
         "type": "object",
         "title": "PromoteRequest"
-      },
-      "Question": {
-        "properties": {
-          "content": {
-            "type": "string",
-            "maxLength": 4000,
-            "minLength": 1,
-            "title": "Content"
-          },
-          "page": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Page",
-            "description": "Console path the person is looking at."
-          }
-        },
-        "type": "object",
-        "required": [
-          "content"
-        ],
-        "title": "Question"
       },
       "Readiness": {
         "properties": {
@@ -13834,24 +11013,574 @@
         ],
         "title": "SetReferenceRequest"
       },
-      "Source": {
+      "ShadowCheck": {
         "properties": {
-          "label": {
+          "name": {
             "type": "string",
-            "title": "Label"
+            "enum": [
+              "samples",
+              "labels",
+              "agreement",
+              "accuracy_delta"
+            ],
+            "title": "Name"
           },
-          "href": {
-            "type": "string",
-            "title": "Href",
-            "description": "A path in the console, e.g. `/models/churn`."
+          "required": {
+            "type": "number",
+            "title": "Required"
+          },
+          "actual": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
           }
         },
         "type": "object",
         "required": [
-          "label",
-          "href"
+          "name",
+          "required",
+          "passed"
         ],
-        "title": "Source"
+        "title": "ShadowCheck"
+      },
+      "ShadowRow": {
+        "properties": {
+          "prediction_id": {
+            "type": "string",
+            "title": "Prediction Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "features": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Features"
+          },
+          "champion_version": {
+            "type": "integer",
+            "title": "Champion Version"
+          },
+          "champion_prediction": {
+            "type": "string",
+            "title": "Champion Prediction"
+          },
+          "champion_probabilities": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion Probabilities"
+          },
+          "champion_latency_ms": {
+            "type": "number",
+            "title": "Champion Latency Ms"
+          },
+          "shadow_version": {
+            "type": "integer",
+            "title": "Shadow Version"
+          },
+          "shadow_prediction": {
+            "type": "string",
+            "title": "Shadow Prediction"
+          },
+          "shadow_probabilities": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Probabilities"
+          },
+          "shadow_latency_ms": {
+            "type": "number",
+            "title": "Shadow Latency Ms"
+          },
+          "agrees": {
+            "type": "boolean",
+            "title": "Agrees"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "prediction_id",
+          "created_at",
+          "features",
+          "champion_version",
+          "champion_prediction",
+          "champion_latency_ms",
+          "shadow_version",
+          "shadow_prediction",
+          "shadow_latency_ms",
+          "agrees"
+        ],
+        "title": "ShadowRow"
+      },
+      "ShadowRule": {
+        "properties": {
+          "min_samples": {
+            "type": "integer",
+            "title": "Min Samples"
+          },
+          "min_agreement": {
+            "type": "number",
+            "title": "Min Agreement"
+          },
+          "min_labeled": {
+            "type": "integer",
+            "title": "Min Labeled"
+          },
+          "min_accuracy_delta": {
+            "type": "number",
+            "title": "Min Accuracy Delta"
+          }
+        },
+        "type": "object",
+        "required": [
+          "min_samples",
+          "min_agreement",
+          "min_labeled",
+          "min_accuracy_delta"
+        ],
+        "title": "ShadowRule",
+        "description": "The model policy's shadow requirements (`shadow_min_*`)."
+      },
+      "ShadowStats": {
+        "properties": {
+          "samples": {
+            "type": "integer",
+            "title": "Samples",
+            "description": "Rows scored by both versions."
+          },
+          "agreements": {
+            "type": "integer",
+            "title": "Agreements",
+            "description": "Rows where both predicted the same class."
+          },
+          "labeled": {
+            "type": "integer",
+            "title": "Labeled",
+            "description": "Rows with ground truth, the base of both accuracies."
+          },
+          "champion_correct": {
+            "type": "integer",
+            "title": "Champion Correct"
+          },
+          "shadow_correct": {
+            "type": "integer",
+            "title": "Shadow Correct"
+          },
+          "agreement_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agreement Rate",
+            "examples": [
+              0.94
+            ]
+          },
+          "champion_accuracy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion Accuracy"
+          },
+          "shadow_accuracy": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Accuracy"
+          },
+          "accuracy_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy Delta",
+            "description": "Shadow accuracy minus champion accuracy on labelled rows."
+          },
+          "champion_latency": {
+            "$ref": "#/components/schemas/LatencySummary"
+          },
+          "shadow_latency": {
+            "$ref": "#/components/schemas/LatencySummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "samples",
+          "agreements",
+          "labeled",
+          "champion_correct",
+          "shadow_correct",
+          "champion_latency",
+          "shadow_latency"
+        ],
+        "title": "ShadowStats"
+      },
+      "ShadowTest": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "champion_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Champion Version",
+            "description": "The champion when the test started."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "stopped",
+              "completed"
+            ],
+            "title": "Status"
+          },
+          "sample_rate": {
+            "type": "number",
+            "title": "Sample Rate"
+          },
+          "max_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Requests"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "gate"
+            ],
+            "title": "Origin",
+            "description": "`gate`: training started it for a candidate the gate holds back."
+          },
+          "auto_promote": {
+            "type": "boolean",
+            "title": "Auto Promote",
+            "description": "The version is promoted when the test passes."
+          },
+          "requests_sampled": {
+            "type": "integer",
+            "title": "Requests Sampled",
+            "description": "Requests the version scored."
+          },
+          "rows_scored": {
+            "type": "integer",
+            "title": "Rows Scored"
+          },
+          "dropped": {
+            "type": "integer",
+            "title": "Dropped",
+            "description": "Sampled requests dropped because the scorers were busy."
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors",
+            "description": "Sampled requests the version failed to score."
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "finished_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished By"
+          },
+          "finish_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "budget",
+                  "time",
+                  "evidence",
+                  "promoted",
+                  "replaced",
+                  "archived"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finish Reason"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/ShadowStats",
+            "description": "Live comparison over every stored row."
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/ShadowVerdict",
+            "description": "The live numbers judged by the current policy."
+          },
+          "rule": {
+            "$ref": "#/components/schemas/ShadowRule"
+          },
+          "required_by_gate": {
+            "type": "boolean",
+            "title": "Required By Gate",
+            "description": "The policy requires a passed shadow test."
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result",
+            "description": "Numbers and verdict frozen when the test ended."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "model_name",
+          "version",
+          "champion_version",
+          "status",
+          "sample_rate",
+          "origin",
+          "auto_promote",
+          "requests_sampled",
+          "rows_scored",
+          "dropped",
+          "errors",
+          "started_at",
+          "stats",
+          "verdict",
+          "rule",
+          "required_by_gate"
+        ],
+        "title": "ShadowTest"
+      },
+      "ShadowTestCreate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "The version to test; not the champion."
+          },
+          "sample_rate": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Sample Rate",
+            "description": "Share of live prediction requests the version also scores.",
+            "default": 0.25,
+            "examples": [
+              0.25
+            ]
+          },
+          "max_requests": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Requests",
+            "description": "Request budget: the test completes after scoring this many requests."
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At",
+            "description": "The test completes at this time (with a time zone)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "ShadowTestCreate"
+      },
+      "ShadowVerdict": {
+        "properties": {
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "too_few_samples",
+              "too_few_labels",
+              "low_agreement",
+              "accuracy_dropped"
+            ],
+            "title": "Reason",
+            "description": "Stable code of the first check that failed."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ShadowCheck"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "passed",
+          "reason",
+          "message",
+          "checks"
+        ],
+        "title": "ShadowVerdict"
       },
       "SystemHealth": {
         "properties": {
@@ -14392,16 +12121,16 @@
       "description": "Per-model automation policies."
     },
     {
+      "name": "shadow",
+      "description": "Shadow tests: a challenger scores live requests before it is approved."
+    },
+    {
       "name": "events",
       "description": "Audit and activity log."
     },
     {
       "name": "alerts",
       "description": "Outgoing webhooks for events (admin only)."
-    },
-    {
-      "name": "ai",
-      "description": "AI connection (admins), insights and the assistant. Off by default."
     }
   ]
 }

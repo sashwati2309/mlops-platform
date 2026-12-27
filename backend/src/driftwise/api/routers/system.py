@@ -95,9 +95,10 @@ def update_feature(
     key: str, body: FeatureUpdate, principal: AdminSession, ctx: CtxDep, session: SessionDep
 ) -> Feature:
     """Takes effect at once. While a part is off, its routes answer `403 feature_disabled`."""
-    return Feature.model_validate(
-        features.set_enabled(session, ctx.settings, key, body.enabled, actor=principal.email)
-    )
+    changed = features.set_enabled(session, ctx.settings, key, body.enabled, actor=principal.email)
+    if key == "shadow":  # this process stops or resumes sampling at once, others within seconds
+        ctx.shadow.invalidate()
+    return Feature.model_validate(changed)
 
 
 @router.get(

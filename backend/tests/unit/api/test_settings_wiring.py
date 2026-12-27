@@ -52,6 +52,9 @@ def test_compose_passes_the_setting(field: str, backend_env: dict[str, str]) -> 
         "model_cache_ttl_seconds",
         "model_refresh_wait_seconds",
         "scheduler_tick_seconds",
+        "shadow_queue_size",
+        "shadow_refresh_seconds",
+        "shadow_workers",
         "worker_poll_seconds",
     ],
 )

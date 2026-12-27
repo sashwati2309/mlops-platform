@@ -42,6 +42,8 @@ EXPECTED_TABLES = {
     "api_keys",
     "ml_models",
     "model_card_texts",
+    "shadow_tests",
+    "shadow_predictions",
     "datasets",
     "predictions",
     "jobs",

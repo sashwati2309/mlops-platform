@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
     from driftwise.core.registry import RegistryClient
     from driftwise.services.serving import PredictionService
+    from driftwise.services.shadow import ShadowScorer
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,8 @@ class AppContext:
         self._registry: RegistryClient | None = None
         self._registry_lock = threading.Lock()
         self._serving: PredictionService | None = None
+        self._shadow: ShadowScorer | None = None
+        self._shadow_lock = threading.Lock()
         self._model_locks_held: set[str] = set()  # guarded by each model's registry lock
         self.live_cache = SnapshotCache(ttl_seconds=1.0)
         #: HTTP transport for AI providers; ``None`` is the network. Tests put a fake here.
@@ -111,6 +114,17 @@ class AppContext:
         return self._serving
 
     @property
+    def shadow(self) -> ShadowScorer:
+        """The per-process background scorer of shadow tests (threads start on first use)."""
+        if self._shadow is None:
+            with self._shadow_lock:
+                if self._shadow is None:
+                    from driftwise.services.shadow import ShadowScorer
+
+                    self._shadow = ShadowScorer(self)
+        return self._shadow
+
+    @property
     def uptime_s(self) -> float:
         return round(time.time() - self.started_at, 3)
 
@@ -120,4 +134,6 @@ class AppContext:
         migrate.upgrade(self.db.engine)
 
     def close(self) -> None:
+        if self._shadow is not None:
+            self._shadow.stop()
         self.db.dispose()

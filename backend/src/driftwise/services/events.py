@@ -48,6 +48,9 @@ EVENT_TYPES = (
     "feature.changed",
     "data_checks.failed",
     "demo.started",
+    "shadow.started",
+    "shadow.stopped",
+    "shadow.completed",
 )
 
 

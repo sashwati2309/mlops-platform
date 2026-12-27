@@ -42,6 +42,7 @@ from driftwise.api.routers import (
     monitoring,
     overview,
     predictions,
+    shadow,
     system,
 )
 from driftwise.config import Settings, get_settings
@@ -89,6 +90,10 @@ TAGS = [
     {"name": "experiments", "description": "MLflow experiments and runs."},
     {"name": "datasets", "description": "CSV uploads, profiles and reference data."},
     {"name": "policies", "description": "Per-model automation policies."},
+    {
+        "name": "shadow",
+        "description": "Shadow tests: a challenger scores live requests before it is approved.",
+    },
     {"name": "events", "description": "Audit and activity log."},
     {"name": "alerts", "description": "Outgoing webhooks for events (admin only)."},
     {
@@ -178,6 +183,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         models,
         predictions,
         batch,
+        shadow,
         monitoring,
         accuracy,
         demo,

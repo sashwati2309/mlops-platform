@@ -18,6 +18,7 @@ from driftwise.core.promotion import (
     PromotionPolicy,
 )
 from driftwise.core.quality import ACTIONS as ACCURACY_ACTIONS
+from driftwise.core.shadow import ShadowRule
 from driftwise.db.models import MLModel, Policy
 from driftwise.errors import NotFoundError, ValidationFailedError
 from driftwise.services import events
@@ -47,6 +48,10 @@ RANGES: dict[str, Range] = {
     "accuracy_drop": Range(0.0, 0.5),
     "accuracy_window_hours": Range(1, 24 * 90),
     "accuracy_min_labels": Range(1, 1_000_000),
+    "shadow_min_samples": Range(10, 1_000_000),
+    "shadow_min_agreement": Range(0.0, 1.0),
+    "shadow_min_labeled": Range(0, 1_000_000),
+    "shadow_min_accuracy_delta": Range(-1.0, 1.0),
 }
 
 #: Settings of the optional part ``accuracy_alerts``: changing them needs the part switched on.
@@ -78,6 +83,11 @@ EDITABLE_FIELDS = (
     "include_feedback",
     *ACCURACY_FIELDS,
     "data_check_policy",
+    "require_shadow",
+    "shadow_min_samples",
+    "shadow_min_agreement",
+    "shadow_min_labeled",
+    "shadow_min_accuracy_delta",
 )
 
 
@@ -105,12 +115,28 @@ def default_policy(model_name: str, actor: str | None = None) -> Policy:
         accuracy_min_labels=30,
         accuracy_action="alert",
         data_check_policy="warn",
+        require_shadow=False,
+        shadow_min_samples=200,
+        shadow_min_agreement=0.9,
+        shadow_min_labeled=0,
+        shadow_min_accuracy_delta=0.0,
         updated_by=actor,
     )
 
 
+def shadow_rule(policy: Policy) -> ShadowRule:
+    """What a shadow test of this model must show (used by the gate and the comparison panel)."""
+    return ShadowRule(
+        min_samples=int(policy.shadow_min_samples),
+        min_agreement=float(policy.shadow_min_agreement),
+        min_labeled=int(policy.shadow_min_labeled),
+        min_accuracy_delta=float(policy.shadow_min_accuracy_delta),
+    )
+
+
 def promotion_policy(policy: Policy) -> PromotionPolicy:
-    """The core gate for a stored policy: primary metric, required delta and guardrails."""
+    """The core gate for a stored policy: primary metric, required delta, guardrails and, when
+    the policy asks for it, a passed shadow test."""
     return PromotionPolicy.for_metric(
         policy.promotion_metric,
         min_delta=policy.promotion_min_delta,
@@ -118,6 +144,7 @@ def promotion_policy(policy: Policy) -> PromotionPolicy:
             Guardrail.for_metric(metric, policy.guardrail_tolerance)
             for metric in policy.guardrail_metrics or ()
         ),
+        shadow=shadow_rule(policy) if policy.require_shadow else None,
     )
 
 

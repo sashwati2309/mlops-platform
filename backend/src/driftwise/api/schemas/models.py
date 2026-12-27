@@ -116,6 +116,28 @@ class Policy(Schema):
         description="What problems found by the data checks before training do: `warn` lets "
         "the training go on, `block` fails the job (feature `data_checks`).",
     )
+    require_shadow: bool = Field(
+        default=False,
+        description="The gate also wants a passed shadow test against the champion (decision "
+        "`shadow_not_passed` otherwise). A candidate that waits for one stays the challenger.",
+    )
+    shadow_min_samples: int = Field(
+        default=200, description="Rows a shadow test must score with both versions."
+    )
+    shadow_min_agreement: float = Field(
+        default=0.9,
+        description="Lowest share of rows where both versions predict the same class; 0 does "
+        "not check it.",
+    )
+    shadow_min_labeled: int = Field(
+        default=0,
+        description="Labelled rows needed to compare accuracy; 0 does not check accuracy.",
+    )
+    shadow_min_accuracy_delta: float = Field(
+        default=0.0,
+        description="Shadow accuracy minus champion accuracy on labelled rows must be at least "
+        "this (0: at least as accurate; -0.01: at most one point worse).",
+    )
     updated_at: datetime
     updated_by: str | None = None
 
@@ -154,6 +176,11 @@ class PolicyUpdate(Schema):
     accuracy_min_labels: int | None = Field(default=None, ge=1, le=1_000_000)
     accuracy_action: Literal["alert", "retrain", "both"] | None = None
     data_check_policy: Literal["warn", "block"] | None = None
+    require_shadow: bool | None = None
+    shadow_min_samples: int | None = Field(default=None, ge=10, le=1_000_000)
+    shadow_min_agreement: float | None = Field(default=None, ge=0.0, le=1.0)
+    shadow_min_labeled: int | None = Field(default=None, ge=0, le=1_000_000)
+    shadow_min_accuracy_delta: float | None = Field(default=None, ge=-1.0, le=1.0)
 
 
 class ModelDetail(ModelSummary):

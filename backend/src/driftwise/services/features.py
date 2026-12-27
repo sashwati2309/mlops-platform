@@ -111,7 +111,6 @@ FEATURES: dict[str, Feature] = {
             "shadow",
             "Shadow testing",
             "A challenger scores live requests in the background before it is approved.",
-            available=False,
         ),
         Feature(
             "notebooks",

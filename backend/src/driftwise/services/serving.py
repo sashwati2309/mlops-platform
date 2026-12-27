@@ -115,12 +115,17 @@ class LoadedModel:
 
 @dataclass(frozen=True)
 class PredictionOutcome:
-    """Result of one predict call (rows are already persisted)."""
+    """Result of one predict call (rows are already persisted).
+
+    ``features`` and ``schema`` travel along so a shadow test can score the same rows later.
+    """
 
     model_name: str
     model_version: int
     rows: list[Prediction]
     latency_ms: float
+    features: pd.DataFrame | None = None
+    schema: DatasetSchema | None = None
 
 
 class PredictionService:
@@ -357,7 +362,11 @@ class PredictionService:
         created_at: datetime | None = None,
         commit: bool = True,
     ) -> PredictionOutcome:
-        """Validate, run the champion, persist one ``Prediction`` per row and record metrics."""
+        """Validate, run the champion, persist one ``Prediction`` per row and record metrics.
+
+        With ``commit`` the request is then offered to a running shadow test (in memory, without
+        waiting); a caller that commits itself calls ``ctx.shadow.offer`` after its commit.
+        """
         from driftwise.services.models import schema_of
 
         if source not in PREDICTION_SOURCES:
@@ -395,4 +404,9 @@ class PredictionService:
 
         metrics.PREDICTIONS.labels(model=model.name, version=str(loaded.version)).inc(len(rows))
         metrics.PREDICTION_LATENCY.labels(model=model.name).observe(latency_s)
-        return PredictionOutcome(model.name, loaded.version, rows, round(latency_ms, 4))
+        outcome = PredictionOutcome(
+            model.name, loaded.version, rows, round(latency_ms, 4), features, schema
+        )
+        if commit:
+            self._ctx.shadow.offer(model, outcome)
+        return outcome

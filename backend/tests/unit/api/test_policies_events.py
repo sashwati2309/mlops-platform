@@ -33,6 +33,49 @@ def test_update_policy_validates_ranges(session: Any) -> None:
     assert set(fields) == {"window_hours", "psi_threshold", "promotion_metric", "bogus"}
 
 
+def test_shadow_requirement_is_off_by_default_and_feeds_the_gate(session: Any) -> None:
+    from driftwise.core.shadow import ShadowRule
+
+    policy = policies.get_policy(session, "m")
+    assert policy.require_shadow is False
+    assert policies.promotion_policy(policy).shadow is None
+    assert policies.shadow_rule(policy) == ShadowRule(200, 0.9, 0, 0.0)
+    policy = policies.update_policy(
+        session,
+        "m",
+        {
+            "require_shadow": True,
+            "shadow_min_samples": 50,
+            "shadow_min_agreement": 0.0,
+            "shadow_min_labeled": 20,
+            "shadow_min_accuracy_delta": -0.02,
+        },
+        actor="a",
+    )
+    assert policies.promotion_policy(policy).shadow == ShadowRule(50, 0.0, 20, -0.02)
+
+
+def test_shadow_fields_are_range_checked(session: Any) -> None:
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(
+            session,
+            "m",
+            {
+                "shadow_min_samples": 5,
+                "shadow_min_agreement": 1.2,
+                "shadow_min_labeled": -1,
+                "shadow_min_accuracy_delta": 1.5,
+            },
+            actor="a",
+        )
+    assert set(info.value.details["fields"]) == {
+        "shadow_min_samples",
+        "shadow_min_agreement",
+        "shadow_min_labeled",
+        "shadow_min_accuracy_delta",
+    }
+
+
 def test_update_policy_emits_event_with_diff(session: Any) -> None:
     policy = policies.update_policy(
         session, "m", {"window_hours": 6, "auto_retrain": False, "enabled": None}, actor="dana"
