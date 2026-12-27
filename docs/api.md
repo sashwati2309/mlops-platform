@@ -644,6 +644,54 @@ curl -s $B/monitoring/summary -H "$H"
 
 `drift.detected` and `drift.cleared` events are emitted only when a model's drift state changes.
 
+### Live accuracy
+
+Feature `accuracy_alerts` (on by default; `403 feature_disabled` while it is off).
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/models/{name}/accuracy?days=14` | viewer | State, the rule as it applies now, and the checks of the last `days` (1–365) |
+| POST | `/jobs` with `{"type": "accuracy_check", "model_name": …}` | editor | Check now (`params`: `window_hours?`, `min_labels?`) |
+
+A check counts the labelled predictions of the **current champion** made in the policy's
+`accuracy_window_hours` and compares the share that was right with a threshold: the higher of
+`accuracy_floor` and the champion's hold-out accuracy minus `accuracy_drop`. With fewer than
+`accuracy_min_labels` labels the check decides nothing (`insufficient_labels`). Scheduled checks
+run with the drift checks (`drift_check_interval_minutes`), while `accuracy_enabled` is on.
+
+```bash
+curl -s "$B/models/wine-cultivar-classifier/accuracy?days=1" -H "$H"
+```
+
+```json
+{"model_name": "wine-cultivar-classifier", "state": "low", "state_since": "2026-12-26T12:00:02Z",
+ "state_version": 2, "enabled": true, "action": "alert", "floor": null, "drop": 0.05,
+ "window_hours": 48, "min_labels": 30, "champion_version": 2, "baseline": 0.9722, "threshold": 0.9222,
+ "latest": {"id": 48, "model_name": "wine-cultivar-classifier", "model_version": 2, "job_id": 131,
+            "created_at": "2026-12-27T12:00:02Z", "window_start": "2026-12-25T12:00:02Z",
+            "window_end": "2026-12-27T12:00:02Z", "n_labeled": 105, "n_correct": 96,
+            "accuracy": 0.9143, "baseline": 0.9722, "threshold": 0.9222, "status": "low"},
+ "checks": ["…oldest first…"]}
+```
+
+| `status` of a check | Meaning |
+|---|---|
+| `ok` / `low` | At or above / below the threshold. These two decide the `state`. |
+| `insufficient_labels` | Fewer labels than `min_labels`; the state stays as it was. |
+| `no_threshold` | No rule applies (only `accuracy_drop`, and the champion has no recorded accuracy). |
+| `no_champion` | The model has no champion yet. |
+
+`accuracy.dropped` is emitted when the state turns `low`, `accuracy.recovered` when it turns `ok`
+again; never twice in a row. Their payload is `{check_id, model_version, accuracy, threshold,
+baseline, n_labeled, window_hours}`. `accuracy.dropped` is a `warning` when `accuracy_action` is
+`alert` or `both`, and `info` for `retrain`, so alert channels with the default minimum severity
+only page for the first two. With `retrain` or `both`, a low check queues a `retrain_pipeline` with
+the trigger `accuracy` and `params: {"accuracy_check_id": …}` unless a `train` or
+`retrain_pipeline` of the model is queued or running, or a drift or accuracy retrain succeeded
+within `accuracy_window_hours`. Such a retrain skips the drift check; its result has `reason:
+"accuracy"`, `live_accuracy`, `accuracy_threshold` and `n_labeled` next to the training result, and
+the new version's `trigger` is `accuracy`.
+
 ## 7. Jobs
 
 | Method | Path | Role | Purpose |
@@ -657,13 +705,14 @@ curl -s $B/monitoring/summary -H "$H"
 |---|---|---|
 | `train` | `algorithm?` (`random_forest`, `gradient_boosting`, `logistic_regression`), `hyperparams?`, `include_feedback?`, `auto_promote?`, `seed?` | `version`, `metrics`, `champion_metrics`, `decision`, `promoted`, `n_production_rows`, … |
 | `drift_check` | `window_hours?`, `min_samples?` | `report_id`, `dataset_drift`, `drift_share`, `retrain_job_id` |
-| `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` |
+| `retrain_pipeline` | train params + `force?`, `window_hours?`, `min_samples?` | drift result merged with the train result, `retrained` (an accuracy retrain: `reason`, `live_accuracy`, `accuracy_threshold` instead of the drift result) |
+| `accuracy_check` (feature `accuracy_alerts`) | `window_hours?`, `min_labels?` | `check_id`, `status`, `model_version`, `accuracy`, `threshold`, `baseline`, `n_labeled`, `transition`, `retrain_job_id` |
 | `simulate_traffic` | `n` (200), `drift` (0–1), `drift_features?`, `label_fraction` (0.5), `noise?`, `seed?` | `n`, `labeled` |
 | `seed_demo` (admin) | — | seed summary |
 | `batch_predict` (not through `POST /jobs`, see [§5](#batch-predictions)) | `file`, `filename`, `n_rows`, `version` | `model_version`, `n_rows`, `n_failed`, `expires_at` |
 
 `status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
-`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict` (one value or a comma list); an
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check` (one value or a comma list); an
 unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
 empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
 
@@ -809,7 +858,10 @@ histogram is simply empty.
 ## 9. Policies
 
 `GET /models/{name}/policy` (viewer) and `PUT /models/{name}/policy` (editor). `PUT` accepts any
-subset of the fields; omitted fields keep their value. Ranges are validated (422).
+subset of the fields; omitted fields keep their value, and so does `null`, except for
+`accuracy_floor` and `accuracy_drop`, which `null` clears. Ranges are validated (422
+`invalid_policy` with `details.fields`). Changing an `accuracy_*` field while the feature
+`accuracy_alerts` is off answers `403 feature_disabled`; sending their current values is fine.
 
 ```bash
 curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: application/json' \
@@ -821,7 +873,9 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
  "min_samples": 100, "drift_share_threshold": 0.5, "ks_pvalue_threshold": 0.01, "psi_threshold": 0.25,
  "auto_retrain": true, "auto_promote": true, "promotion_metric": "accuracy", "promotion_min_delta": 0.01,
  "guardrail_metrics": ["log_loss", "roc_auc_ovr"], "guardrail_tolerance": 0.05,
- "include_feedback": true, "updated_at": "2026-12-20T16:33:08.181034Z", "updated_by": "admin@driftwise.dev"}
+ "include_feedback": true, "accuracy_enabled": true, "accuracy_floor": null, "accuracy_drop": 0.05,
+ "accuracy_window_hours": 24, "accuracy_min_labels": 30, "accuracy_action": "alert",
+ "updated_at": "2026-12-20T16:33:08.181034Z", "updated_by": "admin@driftwise.dev"}
 ```
 
 | Field | Meaning | Range |
@@ -839,6 +893,12 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 | `guardrail_metrics` | Secondary metrics (same names as `promotion_metric`) a candidate may not regress on while it beats the champion; `[]` turns guardrails off. Default `["log_loss", "roc_auc_ovr"]` | no repeats |
 | `guardrail_tolerance` | Largest allowed regression of each guardrail metric, in its own units (log loss may rise, ROC AUC may drop, by at most this much). Default `0.05` | 0 – 1 |
 | `include_feedback` | Train on labelled production rows as well as the reference | — |
+| `accuracy_enabled` | Scheduler runs live accuracy checks for this model (feature `accuracy_alerts`) | — |
+| `accuracy_floor` | Lowest acceptable live accuracy; `null` = no absolute floor. Default `null` | 0 – 1 |
+| `accuracy_drop` | Largest allowed fall below the champion's hold-out accuracy, in accuracy points; `null` = only the floor. Default `0.05`. At least one of the two must be set; with both, the higher threshold counts | 0 – 0.5 |
+| `accuracy_window_hours` | Labelled predictions made in this time are counted (also the accuracy-retrain cooldown). Default `24` | 1 – 2160 |
+| `accuracy_min_labels` | Fewer labels decide nothing. Default `30` | 1 – 1 000 000 |
+| `accuracy_action` | `alert`, `retrain` or `both`. Default `alert` | — |
 
 ## 10. Overview, events, experiments
 
@@ -873,7 +933,7 @@ stored. `/metrics` counts failed requests.
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
 `model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `model.card_updated`, `drift.detected`,
-`drift.cleared`, `retrain.triggered`,
+`drift.cleared`, `accuracy.dropped`, `accuracy.recovered`, `retrain.triggered`,
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
 `alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`.

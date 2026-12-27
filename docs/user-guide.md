@@ -33,6 +33,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Asking an AI tool](#asking-an-ai-tool)
 * [AI in the console](#ai-in-the-console) · [AI connection](#ai-connection) · [Insights](#insights) · [Assistant](#assistant)
 * [Monitoring drift](#monitoring-drift)
+* [When live accuracy falls](#when-live-accuracy-falls)
 * [Automation policies](#automation-policies)
 * [Jobs and logs](#jobs-and-logs)
 * [Experiments and runs](#experiments-and-runs)
@@ -834,6 +835,61 @@ Run a check now with **Run drift check** on the model (editor), or via
 `POST /api/v1/models/{name}/drift/check`, or `driftwise drift NAME --window-hours 6`. Scheduled
 checks run according to the policy.
 
+## When live accuracy falls
+
+Drift says that the *inputs* changed. It does not say whether the *answers* got worse: a model can
+cope with a shift, and it can also get worse while every input still looks familiar. When the
+predictions get ground-truth labels ([feedback](#sending-ground-truth-feedback)), Driftwise also
+checks how often the champion was right, and alerts or retrains when that falls. This is the part
+**Accuracy alerts** (`accuracy_alerts`, on by default) under [Features](#features).
+
+**How a check decides.** On the same schedule as the drift checks, an `accuracy_check` job counts
+the labelled predictions **of the current champion** made in the last *accuracy window* (24 hours
+by default) and the share that was right: the live accuracy. It is **low** when it falls below the
+threshold, which is the stricter of two rules:
+
+* **Allowed drop** (on by default, 5 points): at most this far below the accuracy the champion
+  reached on its hold-out data when it was trained. A champion with 96 % offline is low below 91 %.
+* **Absolute floor** (off by default): never below this value, whatever the champion reached
+  offline.
+
+With both rules on, the higher threshold counts. **Too few labels decide nothing:** with fewer than
+the *minimum labels* (30) the check is recorded as "too few labels" and the state stays as it was.
+Predictions of older versions do not count, so a new champion starts with a clean slate instead of
+carrying the mistakes of the version it replaced.
+
+**What happens.** Driftwise records `accuracy.dropped` when the state turns low, and
+`accuracy.recovered` when a later check is at or above the threshold again; nothing in between, so
+a model that stays low does not alert at every check. The policy's **When it falls** setting
+decides the rest:
+
+| Choice | Effect |
+|---|---|
+| **Alert** (default) | `accuracy.dropped` is a *warning*: [alert channels](#alerts) with the default filter send it. |
+| **Retrain** | A `retrain_pipeline` job with the trigger `accuracy` is queued; the event is recorded as *info*, so nobody is paged. |
+| **Alert and retrain** | Both. |
+
+An accuracy retrain trains without a drift check first (the fall in accuracy is the reason), and the
+new version shows *Accuracy* as its trigger. It goes through the [promotion gate](#promotion-gate-promote-and-rollback)
+like any other version. No retrain is queued while a training or retrain of the model is queued or
+running, nor within one accuracy window after a drift or accuracy retrain succeeded: the labels of
+the window mostly came before that retrain, so retraining again would learn nothing new.
+
+**Where to see it.**
+
+* The model page shows **Accuracy OK**, **Accuracy low** or **Accuracy unknown** next to the drift
+  status; hover it for what it means.
+* The model's **Monitoring** tab has a **Live accuracy** card: the latest check, the threshold, the
+  labels counted and how many are needed, and a chart of every check against its threshold.
+  Hollow points had too few labels. **Check now** (editors) queues a check at once.
+* The **Live accuracy** chart on the model's **Overview** tab draws the threshold as a red dashed
+  line.
+* The settings are on the **Policy** tab, card **Live accuracy** (see
+  [Automation policies](#automation-policies)).
+
+In the demo, the wine model's live accuracy has been below its threshold for about a day, and the
+iris model shows a dip during its drift episode and the recovery after the retrain.
+
 ## Automation policies
 
 Each model's **Policy** tab (editor to change; read-only for viewers) controls its automation.
@@ -855,6 +911,12 @@ Changes are validated, saved with who changed them, and logged as `policy.update
 | **Guardrail metrics** | log loss, ROC AUC | Metrics that may not get worse while the primary metric improves (the primary metric itself is not offered). Clear them all to switch guardrails off. |
 | **Allowed regression** | 0.05 | How much each guardrail may regress, in the metric's own units (a rise for log loss, a drop otherwise); beyond it the decision is `guardrail_failed`. |
 | **Learn from production** | on | Include labelled production predictions in training data. |
+| **Scheduled accuracy checks** | on | Check the champion's live accuracy on the drift schedule (part *Accuracy alerts*). |
+| **Absolute floor** | off | Live accuracy may never fall below this (50–99 %). |
+| **Allowed drop** | 5 pp | How far live accuracy may fall below the champion's hold-out accuracy. At least one of the two rules must be on; with both, the higher threshold counts. |
+| **Accuracy window (hours)** | 24 | Labelled predictions made in this time are counted (1 to 2,160). |
+| **Minimum labels** | 30 | Fewer labels decide nothing. |
+| **When it falls** | Alert | Alert, Retrain, or Alert and retrain. See [When live accuracy falls](#when-live-accuracy-falls). |
 
 Two safeguards are built in: only one retrain per model is queued or running at a time, and after
 a drift-triggered retrain succeeds no new one is queued for the length of the window — the
@@ -1013,6 +1075,7 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Model cards | `model_cards` | on | A one-page summary per version, see [Model cards](#model-cards). |
 | Insights | `ai_insights` | off | Short notes next to key charts, rule-based or written by the connected AI. See [Insights](#insights). |
 | AI assistant | `ai_assistant` | off | Questions about the workspace in a side panel. See [Assistant](#assistant). |
+| Accuracy alerts | `accuracy_alerts` | on | Alerts or retrains when live accuracy falls, see [When live accuracy falls](#when-live-accuracy-falls). While it is off, no accuracy checks run and its policy settings cannot be changed; drift checks go on. |
 
 ## Alerts
 
@@ -1039,7 +1102,9 @@ Good to know:
 
 * The URL and the signing secret are not shown again after saving, because anyone who has a chat
   webhook URL can post with it. To change one, enter a new value; an empty field keeps the old one.
-* Drift is announced once, when it starts, and again when it clears; not at every check.
+* Drift is announced once, when it starts, and again when it clears; not at every check. The same
+  holds for live accuracy (`accuracy.dropped`, `accuracy.recovered`); tick **Live accuracy** under
+  **Only about** to get only those.
 * If the other side is down or answers with a server error, Driftwise tries again after 30 seconds,
   2 minutes, 10 minutes and 1 hour, and then gives up. Other refusals, such as `404`, are final.
 * Switching a channel off drops alerts that are still waiting, so nothing stale arrives when you

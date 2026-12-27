@@ -196,6 +196,21 @@ and Toaster. The `/__ui` route renders all of them in both themes.
   only list checked models.
 * Charts keep ≥ 8 px top margin so the highest tick label is never clipped.
 
+### Live accuracy (feature `accuracy_alerts`)
+
+`components/models/accuracy-card.tsx` holds the pieces: `AccuracyBadge` (state `ok`/`low`/`unknown`
+as a status badge, with what it means in a tooltip), `ModelAccuracyBadge` (the model header; nothing
+while the part is off) and `AccuracyCard` (Monitoring tab: latest check, threshold, labels, "Check
+now", and `charts/accuracy-check-chart.tsx`, which draws each check against the threshold it used as
+a step line; checks with too few labels are hollow). The Overview tab passes the current threshold
+to `AccuracyChart` as a red dashed line. `useAccuracy(name, days, enabled)` is called with
+`enabled: false` while the part is off, so no request is made that would answer `403`. The policy
+form shows its **Live accuracy** card only when the part is on and the policy has `accuracy_*`
+fields, and leaves those fields out of a save while the part is off. Floor and drop are a checkbox
+plus a slider each, because `null` means "rule off". The mock (`mocks/db.ts`) builds checks every
+six hours from the story's expected accuracy, so the demo's state follows the story instead of
+flickering around the threshold: wine is low, iris shows a dip and the recovery.
+
 ### Promotion gate decisions
 
 `components/models/gate-decision.tsx` renders the gate's verdict everywhere it appears (job

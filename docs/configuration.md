@@ -70,7 +70,7 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_MLFLOW_REGISTRY_URI` | `http://mlflow:5000` | = tracking URI | Model registry location. |
 | `DRIFTWISE_MLFLOW_ARTIFACT_ROOT` | not set (the MLflow server stores artifacts in S3) | `./.driftwise/mlartifacts` | Used only with a local sqlite/file tracking store. |
 | `DRIFTWISE_PUBLIC_URL` | `http://localhost:3000` (follows `DRIFTWISE_WEB_PORT`) | empty | Address people open the console at. Alerts link to the job or model there; empty = alerts without links. |
-| `DRIFTWISE_FEATURES` | empty | empty | Fixes optional parts on or off, for example `playground=off,experiments=on`. A part named here can't be changed in the console; the others are chosen under **Settings → Features**. An unknown name stops the start. Names: [Features](user-guide.md#features). |
+| `DRIFTWISE_FEATURES` | empty | empty | Fixes optional parts on or off, for example `playground=off,experiments=on`. A part named here can't be changed in the console; the others are chosen under **Settings → Features**. An unknown name stops the start. Names: [Features](user-guide.md#features). `accuracy_alerts=off` stops the scheduler from queueing accuracy checks; drift checks go on. |
 | `DRIFTWISE_MLFLOW_UI_URL` | `http://localhost:5000` | `http://localhost:5000` | Link to the MLflow UI shown in the console. Set your public URL (or leave it pointing at an SSH tunnel). Empty = no link. |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | same | Link to the object storage web console shown on the console's System page. The pre-1.0 name `DRIFTWISE_MINIO_CONSOLE_URL` is still read as a deprecated alias (the new name wins when both are set). Empty = no link. |
 | `DRIFTWISE_DATA_DIR` | `/data/datasets` (volume `driftwise-data`, shared by api and worker) | `./.driftwise/data` | Uploaded datasets, reference CSVs and the files of batch predictions. |
@@ -78,7 +78,7 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | same | Comma-separated origins allowed to call the API from a browser. The console on port 3000 is same-origin through nginx and does not need CORS; list only other front-ends. Never `*`. |
 | `DRIFTWISE_RUN_WORKER_IN_PROCESS` | `false` (fixed: the `worker` service does the work) | `false` | `driftwise dev` sets it to `true`. |
 | `DRIFTWISE_WORKER_POLL_SECONDS` | `2.0` | `2.0` | How often the worker looks for queued jobs. |
-| `DRIFTWISE_SCHEDULER_TICK_SECONDS` | `30` | `30` | How often the scheduler evaluates drift-check policies. |
+| `DRIFTWISE_SCHEDULER_TICK_SECONDS` | `30` | `30` | How often the scheduler evaluates the policies and queues due drift and [live accuracy](user-guide.md#when-live-accuracy-falls) checks. The checks themselves follow each model's `drift_check_interval_minutes`. |
 | `DRIFTWISE_MODEL_CACHE_TTL_SECONDS` | `15` | `15` | How quickly serving notices a newly promoted champion. |
 | `DRIFTWISE_MODEL_REFRESH_WAIT_SECONDS` | `1.0` | `1.0` | Longest a prediction waits for that re-check before serving the cached model (the check finishes in the background), so a slow MLflow never stalls serving for long. |
 | `DRIFTWISE_MAX_UPLOAD_MB` | `50` | `50` | Largest CSV upload. Enforced while the body streams (limit + 1 MB of multipart framing → `413 payload_too_large`) and on the file (`422 file_too_large`). The web container's nginx follows it ([§4](#4-web-console-container-nginx)). |

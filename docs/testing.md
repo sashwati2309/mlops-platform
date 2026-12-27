@@ -116,6 +116,7 @@ against a Postgres 16 service with this variable set.
 |---|---|
 | `tests/integration/test_closed_loop.py` | The closed loop with the ML core alone: train → drifted traffic → drift detected → retrain on feedback → `beats_champion` → new champion is better on drifted data. |
 | `tests/integration/test_closed_loop_api.py` | The same loop through the HTTP API and the worker, including the cooldown and serving switching to the new champion. |
+| `tests/integration/test_accuracy.py` | Live accuracy alerts end to end: scheduler → accuracy check → `accuracy.dropped` → a real webhook receives it → retrain with the trigger `accuracy` → a version with that trigger. Also: events only on a change of state, too few labels, the retrain cooldown, and the feature switch. |
 | `tests/integration/test_api_rbac.py` | The 401/403 matrix for every role over every endpoint. |
 | `tests/integration/test_security_auth.py` | Every OpenAPI operation refuses anonymous requests (except the documented public routes) and enforces SPEC §7's minimum role; token revocation and login rate limiting. |
 | `tests/integration/test_registry_trust.py` | Pickle artifacts, bundled code and artifacts that whitelist extra types are refused; models trained by Driftwise still load. |

@@ -699,3 +699,71 @@ request and answer shapes only). Caddy's `encode` in front of the stream was not
 - Helm: `DRIFTWISE_ENCRYPTION_KEY` is not wired into the chart's Secret yet (the derived key from
   `secret-key` works meanwhile).
 - The usage limit is checked before each call; a running answer can end slightly above it.
+
+### X-10b — Alert or retrain when live accuracy falls  (2026-12-27, branch `duet/17-accuracy-alerts`)
+**What:** feature `accuracy_alerts` (on by default). `core/quality.py` (the rule, pure functions),
+`services/accuracy.py`, job type `accuracy_check`, job trigger `accuracy`, table `accuracy_checks` and
+six policy fields `accuracy_enabled`, `accuracy_floor`, `accuracy_drop`, `accuracy_window_hours`,
+`accuracy_min_labels`, `accuracy_action` (migration `0011`, `down_revision` `0009`), events
+`accuracy.dropped` / `accuracy.recovered`, `GET /models/{name}/accuracy`, `POST /jobs` with type
+`accuracy_check`. Console: status badge in the model header, a **Live accuracy** card on the
+Monitoring tab (chart of checks against their threshold, "Check now"), the threshold as a red dashed
+line on the Overview tab's accuracy chart, a **Live accuracy** card on the Policy tab, an alert-channel
+filter "Live accuracy". The demo seed writes an accuracy check with every daily drift check; the mock
+API builds checks every six hours.
+**Why:** drift only says that the inputs moved. With labels, the model's real quality can be watched,
+which is what SageMaker's model quality monitoring does (PLAN §X-10).
+**Decisions:**
+- Threshold = the stricter of an absolute floor and "at most `drop` points under the champion's
+  hold-out accuracy"; default only the drop (5 points), because one fixed floor does not fit every
+  model. At least one rule must stay set (422), and `null` clears either through `PUT /policy`
+  (only these two fields: elsewhere `null` still means "keep").
+- Only the **current champion's** labelled predictions count (by prediction time). A newly promoted
+  champion therefore starts at "too few labels" instead of inheriting the old version's mistakes,
+  and a retrain that promoted cannot trigger itself again.
+- The state is the result of the last check that decided something (`ok`/`low`). Checks with too few
+  labels, no threshold or no champion keep it. Events fire only when it changes.
+- The action only changes the severity and the retrain: `alert` → `accuracy.dropped` as `warning`
+  (default alert channels send it), `retrain` → `info` plus a retrain, `both` → both. Notifications go
+  through the existing alert channels (release 08); no second notification path.
+- Retrain cooldown: none while a `train` or `retrain_pipeline` of the model is active, and none within
+  `accuracy_window_hours` after a drift or accuracy retrain **succeeded**. A low check queues a retrain
+  at every check after that (like drift), alerts only once.
+- Accuracy checks are their own job type next to `drift_check`, on the same interval
+  (`drift_check_interval_minutes`), so they show in Jobs and Live, can be started by hand and never
+  duplicate (a queued check or a retrain blocks the next). `scheduler.tick` now takes `settings`
+  to read the switch; without it, it reads `get_settings()`.
+- An accuracy retrain skips the drift check: `retrain_pipeline` with `accuracy_check_id` trains
+  directly; the version's trigger tag is `accuracy`.
+- Switch off: the scheduler stops queueing accuracy checks, a check queued before fails with
+  `feature_disabled`, the route and `POST /jobs` answer `403 feature_disabled`, and changing an
+  `accuracy_*` policy field answers 403 (sending the unchanged values is accepted, so a form that sends
+  the whole policy still saves; the console leaves them out anyway).
+- The migration's downgrade deletes `accuracy_check` jobs, because the older code cannot list a job type
+  it does not know. Retrains with the trigger `accuracy` stay (trigger is free text there).
+- Seed: accuracy checks are paused with the drift checks while the history is written, and the seed
+  ends with an accuracy check too, so the first scheduled one waits one interval (R-16).
+**Fixed on the way (own commit):** drift events of *live* checks were emitted with the report's time,
+which `events.emit` treats as replayed history, so `drift.detected`, `drift.cleared` and the
+`retrain.triggered` they cause never reached an alert channel. Only replayed checks (`now=`) pass a
+time now. Test `test_a_live_drift_check_alerts_but_replayed_history_does_not`.
+**Tests:** `tests/unit/core/test_quality.py` (thresholds, rounding, too few labels, transitions),
+`tests/unit/api/test_policies_events.py` (defaults, validation, clearing), `tests/unit/api/test_db.py`
+(migration 0011 up/down with data), `tests/integration/test_accuracy.py` (scheduler → check → event →
+real webhook → retrain → version trigger; state changes; cooldown; champion-only counting; switch;
+API), `test_seed.py`, `test_worker.py`, `test_alerts.py`; frontend `pages/__tests__/accuracy.test.tsx`,
+`mocks/handlers.test.ts` ("live accuracy"), `e2e/monitoring.spec.ts` (new test, not run here).
+**Ran:** backend full suite 922 passed, 2 skipped (Postgres URL, Evidently extra) on SQLite with
+`/home/claude/venvs/verify`; ruff, ruff format, mypy clean. Frontend: vitest 36 files, 314 passed;
+eslint, prettier, `tsc -b` clean except `e2e/a11y.spec.ts`, which cannot find `@axe-core/playwright` in
+the borrowed `node_modules` (not caused by this change).
+**Not run:** Playwright (no runs allowed here), Postgres, Docker. Migration tested on SQLite only.
+**Next / caveats:** the coordinator re-chains `0011` after the other 1.1 migrations. Shared files
+touched: `services/features.py` (switch available), `db/models.py`, `services/events.py`,
+`services/policies.py`, `services/monitoring.py` (fix), `services/seed.py`, `worker/scheduler.py`,
+`worker/runner.py`, `worker/handlers.py`, `api/app.py`, `api/routers/jobs.py`, `api/routers/models.py`,
+`api/schemas/jobs.py`, `api/schemas/models.py`, `docs/api/openapi.json`; console `lib/api/types.ts`,
+`hooks.ts`, `endpoints.ts`, `lib/format.ts`, `lib/system-map.ts`, `mocks/db.ts`, `mocks/handlers.ts`,
+`mocks/data/story.ts`, `components/common/event-item.tsx`, `pages/settings/alerts.tsx`,
+`pages/jobs/jobs-list.tsx`, `components/jobs/launch-job-dialog.tsx`, the model tabs. Live accuracy
+needs labels; a model without feedback stays "Accuracy unknown".

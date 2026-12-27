@@ -385,14 +385,15 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | `ai_insights` | scope PK (`overview`, `model:<name>`, `drift_report:<id>`), fingerprint, notes JSON, model, created_at (cache of AI notes) |
 | `ai_conversations` | id PK, user_id FK users (cascade), title, created_at, updated_at |
 | `ai_messages` | id PK, conversation_id FK (cascade), role, content, sources JSON, tools JSON, input_tokens, output_tokens, error, created_at |
+| `accuracy_checks` | id PK, model_name, model_version nullable (the champion counted), job_id nullable, window_start, window_end, n_labeled, n_correct, accuracy nullable, baseline nullable, threshold nullable, status (`ok`/`low`/`insufficient_labels`/`no_threshold`/`no_champion`), created_at; index (model_name, created_at) (migration `0011`) |
 | `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, created_by, created_at |
 | `predictions` | id (uuid str) PK, model_name idx, model_version, features JSON, prediction (class name), class_index, probabilities JSON, latency_ms, request_id, source (`api`/`ui`/`simulator`), created_at idx, label nullable, label_at nullable |
-| `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at |
+| `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`accuracy`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at |
 | `drift_reports` | id PK, model_name idx, model_version, job_id, window_start, window_end, n_reference, n_current, dataset_drift, drift_share, n_drifted, n_features, result JSON (full DriftResult), created_at |
 | `events` | id PK, type, severity (`info`/`success`/`warning`/`error`), model_name nullable, title, message, payload JSON, actor, created_at idx |
-| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, updated_at, updated_by |
+| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor nullable, accuracy_drop nullable, accuracy_window_hours, accuracy_min_labels, accuracy_action (`alert`/`retrain`/`both`), updated_at, updated_by |
 
-Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`.
+Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`.
 The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works on SQLite and Postgres).
 
 ---
@@ -528,6 +529,7 @@ Job params:
 * `retrain_pipeline`: drift check → (if drift or `force`) train on reference + feedback → decide → promote. result merges both.
 * `simulate_traffic`: `{n: 200, drift: 0.0..1.0, drift_features?: [], label_fraction: 0.5}` → result `{n, labeled}`
 * `batch_predict` (only through `POST /batch-predictions`): `{file, filename, n_rows, version}` → result `{model_version, n_rows, n_failed, expires_at}`
+* `accuracy_check` (feature `accuracy_alerts`, else `403 feature_disabled`): `{window_hours?, min_labels?}` → result `{check_id, status, model_version, accuracy, threshold, baseline, n_labeled, transition, retrain_job_id}`. A `retrain_pipeline` it queues has `params: {accuracy_check_id}`, trigger `accuracy`, and trains without a drift check.
 
 ### 7.7 Serving, predictions & feedback
 | POST | `/models/{name}/predict` | editor or API key | `{instances: [{feature: value}], return_probabilities?: true}` → `{model_name, model_version, predictions:[{id, prediction, class_index, probabilities}], latency_ms}` |
@@ -559,9 +561,12 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 | POST | `/models/{name}/drift/check` | editor | `{window_hours?, min_samples?}` → `Job` |
 | GET | `/models/{name}/drift/timeline?days=30` | viewer | `[{report_id, created_at, drift_share, dataset_drift, features: {name: psi}}]` |
 | GET | `/monitoring/summary` | viewer | `[{model_name, display_name, drift_status, drift_share, last_check_at, n_drifted, n_features}]` |
+| GET | `/models/{name}/accuracy?days=14` | viewer | `AccuracyStatus` (feature `accuracy_alerts`) |
 
 `DriftReportSummary = {id, model_name, model_version, created_at, window_start, window_end, n_reference, n_current, dataset_drift, drift_share, n_drifted, n_features}`
 `DriftReport = DriftReportSummary & {features: FeatureDrift[], prediction_drift: FeatureDrift|null, thresholds}`
+`AccuracyCheck = {id, model_name, model_version, job_id, created_at, window_start, window_end, n_labeled, n_correct, accuracy, baseline, threshold, status}`
+`AccuracyStatus = {model_name, state: ok|low|unknown, state_since, state_version, enabled, action, floor, drop, window_hours, min_labels, champion_version, baseline, threshold, latest: AccuracyCheck|null, checks: AccuracyCheck[]}`
 
 ### 7.9 Datasets
 | GET | `/datasets?model=` | viewer | `Dataset[]` |
@@ -578,16 +583,17 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 | PUT | `/models/{name}/policy` | editor | `Policy` fields → `Policy` |
 | GET | `/events?model=&severity=&type=&limit=&offset=` | viewer | `{items: Event[], total}` |
 
-`Policy = {model_name, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, updated_at, updated_by}`
+`Policy = {model_name, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor, accuracy_drop, accuracy_window_hours, accuracy_min_labels, accuracy_action, updated_at, updated_by}`
+(`PUT`: `null` keeps a field, except `accuracy_floor` and `accuracy_drop`, which it clears; at least one of them must stay set; changing an `accuracy_*` field needs the feature `accuracy_alerts`.)
 `Event = {id, type, severity, model_name, title, message, payload, actor, created_at}`
 
 Event types: `model.created`, `model.trained`, `model.promoted`, `model.rejected`, `model.rolled_back`,
 `model.archived`, `model.restored`, `model.card_updated`,
-`drift.detected`, `drift.cleared`, `retrain.triggered`, `job.failed`, `dataset.uploaded`,
-`dataset.deleted`, `reference.changed`, `policy.updated`, `api_key.created`, `api_key.revoked`,
-`user.created`, `user.password_changed` (the last four lifecycle types added in wave 4, see §11),
-`ai.settings_changed` (payload: provider, model and the names of the changed fields, never values),
-`ai.disconnected`.
+`drift.detected`, `drift.cleared`, `accuracy.dropped`, `accuracy.recovered`, `retrain.triggered`,
+`job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
+`api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed` (the last four
+lifecycle types added in wave 4, see §11), `ai.settings_changed` (payload: provider, model and the
+names of the changed fields, never values), `ai.disconnected`.
 `reference.changed` (severity `info`, payload `{dataset_id, previous_dataset_id}`) is emitted when
 a model's reference dataset changes; it used to be logged as `dataset.uploaded`.
 
@@ -621,6 +627,13 @@ The monthly limit answers `429 ai_limit_reached`; no connection `409 ai_not_conf
    the last `window_hours` (needs `min_samples`), stores a `drift_reports` row, emits
    `drift.detected` / `drift.cleared`, and when `auto_retrain` is on and drift is found, enqueues a
    `retrain_pipeline` job (trigger `drift`) unless one is already queued/running for that model.
+   With the feature `accuracy_alerts` and `accuracy_enabled`, the scheduler also enqueues an
+   `accuracy_check` at the same interval: the labelled predictions of the current champion in the last
+   `accuracy_window_hours` (needs `accuracy_min_labels`) against the stricter of `accuracy_floor` and
+   the champion's hold-out accuracy minus `accuracy_drop` (`core/quality.py`). It stores an
+   `accuracy_checks` row, emits `accuracy.dropped` / `accuracy.recovered` on a change of state, and
+   with `accuracy_action` `retrain` or `both` enqueues a `retrain_pipeline` (trigger `accuracy`) unless
+   a training or retrain is active or a drift/accuracy retrain succeeded within the window.
 4. **Learn**: the retrain uses labeled production data, so the new candidate learns the drifted
    distribution; the promotion gate protects production if it does not improve.
 5. **Rollback**: one call/click points `champion` back to the `previous` version.

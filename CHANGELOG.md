@@ -20,6 +20,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   result (`POST /models/{name}/explain`).
 - **Batch predictions:** upload a CSV and download it with predictions (console and
   `POST /batch-predictions`). Files are deleted after `DRIFTWISE_BATCH_RETENTION_DAYS`.
+- **Accuracy alerts:** a scheduled check of the champion's live accuracy on labelled predictions,
+  next to the drift check. Below an absolute floor or a set distance under the champion's hold-out
+  accuracy, Driftwise records `accuracy.dropped` for the alert channels, queues a retrain with the
+  trigger `accuracy`, or both; `accuracy.recovered` follows when it is back. Too few labels decide
+  nothing. Policy fields `accuracy_*`, `GET /models/{name}/accuracy`, job type `accuracy_check`, a
+  status badge, a card on the Monitoring tab and a threshold line on the accuracy chart. Feature
+  switch `accuracy_alerts`. Database version 0011.
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for
@@ -62,6 +69,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Alerts:** drift events of live drift checks (`drift.detected`, `drift.cleared` and the
+  `retrain.triggered` they cause) never reached alert channels, because they were stored like the
+  demo's back-dated history.
 - The content security policy blocked the script that applies the saved theme, so every page logged
   an error and could flash in the wrong theme. The script is now a file of its own.
 - **Promotion gate:** two trainings of one model on different workers, or a promotion or rollback
