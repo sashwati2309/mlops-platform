@@ -386,14 +386,14 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | `ai_conversations` | id PK, user_id FK users (cascade), title, created_at, updated_at |
 | `ai_messages` | id PK, conversation_id FK (cascade), role, content, sources JSON, tools JSON, input_tokens, output_tokens, error, created_at |
 | `accuracy_checks` | id PK, model_name, model_version nullable (the champion counted), job_id nullable, window_start, window_end, n_labeled, n_correct, accuracy nullable, baseline nullable, threshold nullable, status (`ok`/`low`/`insufficient_labels`/`no_threshold`/`no_champion`), created_at; index (model_name, created_at) (migration `0011`) |
-| `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, created_by, created_at |
+| `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, checks JSON nullable (newest data check, migration `0012`), created_by, created_at |
 | `predictions` | id (uuid str) PK, model_name idx, model_version, features JSON, prediction (class name), class_index, probabilities JSON, latency_ms, request_id, source (`api`/`ui`/`simulator`), created_at idx, label nullable, label_at nullable |
-| `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`accuracy`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at |
+| `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`accuracy`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at, data_checks JSON nullable (migration `0012`) |
 | `drift_reports` | id PK, model_name idx, model_version, job_id, window_start, window_end, n_reference, n_current, dataset_drift, drift_share, n_drifted, n_features, result JSON (full DriftResult), created_at |
 | `events` | id PK, type, severity (`info`/`success`/`warning`/`error`), model_name nullable, title, message, payload JSON, actor, created_at idx |
-| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor nullable, accuracy_drop nullable, accuracy_window_hours, accuracy_min_labels, accuracy_action (`alert`/`retrain`/`both`), updated_at, updated_by |
+| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor nullable, accuracy_drop nullable, accuracy_window_hours, accuracy_min_labels, accuracy_action (`alert`/`retrain`/`both`), data_check_policy (`warn`/`block`, migration `0012`), updated_at, updated_by |
 
-Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`.
+Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune`.
 The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works on SQLite and Postgres).
 
 ---
@@ -480,6 +480,7 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | GET | `/models/{name}/versions/{v}` | viewer | `ModelVersionDetail` |
 | GET | `/models/{name}/versions/{v}/card?format=json\|md` | viewer | `ModelCard` or a Markdown file (feature `model_cards`) |
 | PUT | `/models/{name}/card` | editor | `{purpose?, intended_use?, limitations?}` → `ModelCardText` (feature `model_cards`) |
+| GET | `/models/{name}/lineage?version=` | viewer | `LineageGraph = {model_name, version, nodes: [{id, kind, label, timestamp, link, status, details}], edges: [{source, target, kind}], truncated, generated_at}` (feature `lineage`) |
 | POST | `/models/{name}/versions/{v}/promote` | editor | `{reason?}` → `ModelVersion` |
 | POST | `/models/{name}/rollback` | editor | `{version?, reason?}` (default: version holding alias `previous`) → `ModelVersion` |
 | POST | `/models/{name}/archive` | editor | → `ModelDetail`; `409 model_busy` with unfinished jobs |
@@ -521,7 +522,7 @@ ModelCard = {model_name, display_name, description, task, version, status, train
 | GET | `/jobs/{id}` | viewer | `Job` (includes `logs`) |
 | POST | `/jobs/{id}/cancel` | editor | `Job` (only queued jobs can be cancelled; running jobs get `cancel_requested`) |
 
-`Job = {id, type, model_name, status, trigger, params, result, error, logs, progress, created_by, created_at, started_at, finished_at, duration_s}`
+`Job = {id, type, model_name, status, trigger, params, result, error, logs, progress, created_by, created_at, started_at, finished_at, duration_s, cancel_requested, data_checks: DataCheckReport | null}`
 
 Job params:
 * `train`: `{algorithm?, hyperparams?, include_feedback?: bool=true, auto_promote?: bool (default from policy)}` → result `{version, metrics, decision: PromotionDecision, promoted}`
@@ -530,6 +531,14 @@ Job params:
 * `simulate_traffic`: `{n: 200, drift: 0.0..1.0, drift_features?: [], label_fraction: 0.5}` → result `{n, labeled}`
 * `batch_predict` (only through `POST /batch-predictions`): `{file, filename, n_rows, version}` → result `{model_version, n_rows, n_failed, expires_at}`
 * `accuracy_check` (feature `accuracy_alerts`, else `403 feature_disabled`): `{window_hours?, min_labels?}` → result `{check_id, status, model_version, accuracy, threshold, baseline, n_labeled, transition, retrain_job_id}`. A `retrain_pipeline` it queues has `params: {accuracy_check_id}`, trigger `accuracy`, and trains without a drift check.
+* `tune` (feature `tuning`): `{algorithms?: all, search?: "grid"|"random", max_trials?: 4 (1–20, per algorithm), time_budget_s?: 300 (10–3600), include_feedback?, auto_promote?, seed?: 42}` → the `train` result of the winner + `tuning: {metric, search, seed, algorithms, max_trials, time_budget_s, parent_run_id, running, n_trials, n_succeeded, n_failed, n_skipped, best_index, best_run_id, notes, n_fit_rows, n_validation_rows, search_s, budget_exhausted, trials: [{index, algorithm, hyperparams, status, metrics, fit_s, error, eligible, rank, run_id}]}`
+
+`train`, `retrain_pipeline` (when it trains) and `tune` run the data checks first (feature
+`data_checks`): `DataCheckReport = {status: passed|warning|failed, policy, summary, n_issues, source:
+training|dataset, checked_at, job_id, model_name, dataset_id, reference_dataset_id, n_rows,
+n_reference_rows, n_production_rows, thresholds, checks: [{key: missing_values|types|ranges|new_categories,
+label, passed, n_issues, issues: [{message, feature, value, limit}], details}]}`. `failed` (policy
+`block`) fails the job before training; problems emit `data_checks.failed`.
 
 ### 7.7 Serving, predictions & feedback
 | POST | `/models/{name}/predict` | editor or API key | `{instances: [{feature: value}], return_probabilities?: true}` → `{model_name, model_version, predictions:[{id, prediction, class_index, probabilities}], latency_ms}` |
@@ -572,7 +581,8 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 | GET | `/datasets?model=` | viewer | `Dataset[]` |
 |---|---|---|---|
 | POST | `/datasets` (multipart: file, name, model_name?, kind?) | editor | `Dataset` (validated against model schema when model given) |
-| GET | `/datasets/{id}` | viewer | `Dataset & {profile, preview: object[]}` (first 50 rows) |
+| GET | `/datasets/{id}` | viewer | `Dataset & {profile, preview: object[], checks: DataCheckReport \| null}` (first 50 rows) |
+| POST | `/datasets/{id}/checks` | editor | `DataCheckReport` against the model's reference; `409 no_model` / `no_reference` (feature `data_checks`) |
 | POST | `/models/{name}/reference` | editor | `{dataset_id}` → `ModelDetail` |
 
 `Dataset = {id, name, model_name, kind, n_rows, n_cols, columns, created_by, created_at}`

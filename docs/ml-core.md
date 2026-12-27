@@ -16,7 +16,9 @@ frame = build_training_frame(df, feedback=None, schema=schema)
 |---|---|
 | [`schema.py`](../backend/src/driftwise/core/schema.py) | `DatasetSchema`, `FeatureSpec`, validation and label encoding |
 | [`datasets.py`](../backend/src/driftwise/core/datasets.py) | Built-in datasets, splitting, profiling, the closed-loop training frame |
-| [`training.py`](../backend/src/driftwise/core/training.py) | Deterministic scikit-learn pipelines (`train`, `TrainConfig`, `TrainResult`) |
+| [`training.py`](../backend/src/driftwise/core/training.py) | Deterministic scikit-learn pipelines (`train`, `TrainConfig`, `TrainResult`, `split_for_training`) |
+| [`data_checks.py`](../backend/src/driftwise/core/data_checks.py) | Data checks against a reference profile: missing values, types, ranges, new classes |
+| [`tuning.py`](../backend/src/driftwise/core/tuning.py) | Search spaces and the bounded, seeded "try all algorithms" search with guardrail selection |
 | [`evaluation.py`](../backend/src/driftwise/core/evaluation.py) | Metrics, confusion matrix, feature importance, probability alignment |
 | [`drift.py`](../backend/src/driftwise/core/drift.py) | Native drift engine: KS, PSI, Jensen-Shannon, histograms, prediction drift |
 | [`promotion.py`](../backend/src/driftwise/core/promotion.py) | The promotion gate (`PromotionPolicy`, `decide`) |
@@ -138,6 +140,60 @@ Hyperparameters are merged over `DEFAULT_HYPERPARAMS`; unknown names raise `Valu
 listing them, so typos never silently fall back to defaults. Tree models are scale
 invariant and get no scaler. scikit-learn 1.10 replaced logistic regression's `C` with
 `alpha = 1 / C`; Driftwise accepts either name on every supported version.
+
+`split_for_training(df, schema, test_size, seed)` is steps 1 and 2 on their own: the training and
+hold-out rows `train` will use, with encoded targets. Tuning (§5.2) calls it to keep the hold-out
+out of the search.
+
+### 5.1 Data checks
+
+`run_checks(frame, schema, reference_profile, thresholds)` compares a frame with a profile from
+`profile()` (§3) and returns four `CheckResult`s; `summarize(results, policy=…)` turns them into the
+report the API stores. Pure functions: no database, no MLflow.
+
+| Check | Problem when (defaults of `Thresholds`) |
+|---|---|
+| `missing_values` | a feature column is absent, or its share of empty cells exceeds the reference's share + `max_missing_share` (0.05). Blank text counts as empty. |
+| `types` | a present value is not a finite number (text, `inf`). Empty cells are not type errors; booleans read as 0/1, as in `validate_frame`. |
+| `ranges` | more than `max_out_of_range_share` (0.01) of a feature's present values lie outside `[min − m, max + m]` of the reference, where `m = range_margin` (0.1) × the reference's width (× \|max\| for a constant feature, at least 1). |
+| `new_categories` | a label is not one of the schema's classes, or names a class the reference profile counts zero rows of. Labels are matched like `encode_labels` (names, or indices where the schema allows them). |
+
+Without a profile only the frame itself is judged (types, absent columns, unknown labels). Each
+check lists at most 50 issues and counts them all. `summarize` gives `passed` (no issue), `warning`
+(issues, policy `warn`) or `failed` (issues, policy `block`), with one sentence such as
+"2 problems found (missing values, ranges)." The service runs the checks on the reference rows plus
+the labelled production rows that `build_training_frame` would keep (`feedback_cap`), so they judge
+exactly the rows a training uses.
+
+### 5.2 Trying every algorithm
+
+`tune(frame, schema, algorithms, max_trials, search, seed, time_budget_s, metric, guardrails)`:
+
+1. `split_for_training` sets the hold-out aside (same `seed` and `test_size` as `train`), then
+   `split` divides the remaining training rows into *fit* and *validation* rows (25 %).
+2. `candidate_params(algorithm, max_trials, search, seed)` lists the settings per algorithm: the
+   defaults first, then distinct others from `SEARCH_SPACES`. `grid` takes the whole grid when it
+   fits and a seeded sample of it otherwise; `random` draws each parameter from its range (log scale
+   for learning rate and `C`). Settings that resolve to the defaults are not repeated. The random
+   generator is seeded with `"{seed}:{algorithm}:{search}"`, so runs are reproducible.
+3. Trials run round-robin over the algorithms (every algorithm's defaults first). Each is fitted on
+   the fit rows with `random_state=seed` and scored on the validation rows with `score_encoded`. A
+   setting that fails to fit is recorded as `failed`; after `time_budget_s` the remaining trials are
+   `skipped`.
+4. `select_best(trials, metric, guardrails)`: a trial is *eligible* when each guardrail metric is
+   within its tolerance of the best trial's value for that metric. The best eligible trial by
+   `metric` wins; ties go to the guardrail metrics in order, then to the lower trial index (fit
+   times are never compared: they would make the outcome depend on the machine). When no trial is
+   eligible, the best by `metric` wins with a note.
+
+The service then trains the winner with `train` on the same frame and seed, so it is scored on the
+untouched hold-out — the rows the promotion gate re-scores the champion on.
+
+| Algorithm | Grid (search `grid`) | Ranges (search `random`) |
+|---|---|---|
+| `random_forest` | `n_estimators` 100, 300 · `max_depth` None, 4, 8 · `min_samples_leaf` 1, 3 · `max_features` sqrt, 0.6 | `n_estimators` 50–400 · `min_samples_leaf` 1–8 · others from the grid |
+| `gradient_boosting` | `n_estimators` 100, 200 · `learning_rate` 0.05, 0.1, 0.2 · `max_depth` 2, 3, 4 · `subsample` 1.0, 0.8 | 50–300 · 0.02–0.3 (log) · 2–5 · 0.6–1.0 |
+| `logistic_regression` | `C` 0.1, 0.3, 1, 3, 10 · `class_weight` None, balanced | `C` 0.01–100 (log) · `class_weight` from the grid |
 
 ## 6. Evaluation
 
@@ -361,6 +417,11 @@ and trusts the skops allow-list stored *inside* the artifact). It downloads the 
 `skops.io.load` with Driftwise's own `SKOPS_TRUSTED_TYPES`; anything else raises
 `UntrustedModelError` (the API answers `500 untrusted_model` and logs the reason). Keep MLflow
 and the object store on a private network anyway: they also hold your training data and metrics.
+
+Runs without a model — the parent run of a tune job and each of its trials — use
+`start_run(model_name, run_name, tags, params, parent_run_id)` and `finish_run(run_id, status,
+metrics, tags)`. They use the client API only (safe from several threads); `parent_run_id` sets
+MLflow's `mlflow.parentRunId` tag, which nests the trials under their parent in the MLflow UI.
 
 ### 9.3 Lifecycle operations
 

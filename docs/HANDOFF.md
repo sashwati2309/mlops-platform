@@ -767,3 +767,68 @@ touched: `services/features.py` (switch available), `db/models.py`, `services/ev
 `mocks/data/story.ts`, `components/common/event-item.tsx`, `pages/settings/alerts.tsx`,
 `pages/jobs/jobs-list.tsx`, `components/jobs/launch-job-dialog.tsx`, the model tabs. Live accuracy
 needs labels; a model without feedback stays "Accuracy unknown".
+
+### X-08 — Lineage, data checks, "try all algorithms"  (2026-12-27, branch `duet/18-lineage-tuning`)
+**What:** three optional parts, each with a switch (all on by default), and migration `0012`
+(`down_revision` `0009`; the coordinator re-chains it).
+- `lineage`: `services/lineage.py`, `GET /models/{name}/lineage[?version=]` → nodes (dataset,
+  labelled predictions, job, MLflow run, version, predictions, drift reports) and edges, each node
+  with id, kind, label, timestamp, status and a console link. Console: a **Lineage** card on the
+  version page (`components/lineage/lineage-view.tsx`, lanes from `lib/lineage.ts`) and a
+  **Lineage layer** switch on the system map (`?layer=lineage`); boxes from `md` up, a list below
+  and on demand.
+- `data_checks`: `core/data_checks.py` (pure), `services/data_checks.py`. Train, retrain (when it
+  trains) and tune jobs check the reference rows plus the labelled production rows that training
+  keeps, against the reference profile: missing values, types, ranges, new classes. Report on
+  `jobs.data_checks` and `datasets.checks`; policy field `data_check_policy` (`warn`/`block`);
+  `block` fails the job before training with "Data checks failed and the policy blocks training: …".
+  Event `data_checks.failed`. `POST /datasets/{id}/checks`; uploads with a model are checked on
+  arrival. Console: card on job and dataset pages, select in the policy tab.
+- `tuning`: job type `tune` (`core/tuning.py`, `services/tuning.py`, `handle_tune`). Trials per
+  algorithm from a small grid or random ranges, round-robin, seeded, bounded (1–20 per algorithm,
+  10–3600 s budget). Each trial is an MLflow run nested under a parent run of the job
+  (`driftwise.kind`, `driftwise.job_id`, `val_*` metrics). The winner is trained by `run_training`
+  on the same frame → candidate → normal gate. The running job publishes its leaderboard in
+  `result.tuning` (`jobs.set_partial_result`). Console: launch dialog option, leaderboard card.
+**Why:** PLAN X-08 (Databricks lineage, data quality, AutoML) and the tuning line of X-10.
+**Decisions:**
+- Tuning never scores on the hold-out: `split_for_training` sets it aside exactly as `train` does,
+  trials use a second split of the training rows (25 % validation). The gate's comparison with the
+  champion therefore stays fair after a search.
+- The winner: best policy metric among trials within `guardrail_tolerance` of the best trial on each
+  guardrail metric; ties by guardrail metrics, then trial order. Fit time is never a tie-breaker,
+  so the same data and seed always give the same winner (also on another machine).
+- The time budget only stops new trials; the final training and the gate always run.
+- Data checks judge the rows training really uses (`feedback_cap` was extracted from
+  `build_training_frame`), not all labelled rows. Thresholds are constants (`Thresholds`: 5 %
+  more empty than the reference, 1 % outside the range widened by 10 %); only warn/block is a policy
+  field. Features are numeric only, so "new categories" applies to the target classes.
+- Versions are now tagged `driftwise.job_id` (also MLflow runs); lineage falls back to the job whose
+  result names the version for older ones. Model cards also find tune jobs.
+- The downgrade of `0012` turns tune jobs into train jobs (same result fields) because the older
+  API cannot list an unknown type.
+- The demo seed loads and checks the data itself so seeded jobs carry checks with backdated events.
+- The old "Lineage" card of the version page (run, trigger, rows) is now called "Training data".
+**Tests / dry run:** see the two commit messages. Backend: whole suite on SQLite 923 passed,
+2 skipped; ruff, mypy clean; new `test_tuning.py` (end to end on iris with a small budget, MLflow
+nesting, determinism, budget, switch, 422s), `test_data_checks.py`, `test_lineage.py`, unit tests
+`core/test_data_checks.py`, `core/test_tuning.py`, the `0012` migration up/down with rows. Frontend:
+vitest 320 passed, lint, prettier, `vite build` (also demo). Docs link check: 0 broken.
+**Not run:** Postgres 16 (no server here); Playwright (`e2e/lineage-tuning.spec.ts` is new, and the
+a11y and console specs gained the lineage routes); `tsc -b` on `e2e/` fails here only because the
+borrowed `node_modules` lacks `@axe-core/playwright`.
+**Docs updated:** user guide (Try all algorithms, Data checks before training, Lineage, system map,
+policy table, jobs, datasets, Features table), API guide, `ml-core.md` (§5.1, §5.2, run helpers),
+SPEC, frontend guide, glossary, `CHANGELOG.md`, OpenAPI.
+**Shared files touched (merge with care):** `services/features.py` (three entries now available),
+`db/models.py` (`JOB_TYPES` + `tune`, three columns), `services/events.py` (`data_checks.failed`),
+`services/policies.py` (`data_check_policy`), `services/training.py` (`load_training_data`,
+`job_id`, `data`), `services/seed.py`, `worker/handlers.py`, `api/schemas/jobs.py`,
+`api/routers/jobs.py`, `core/registry.py` (`start_run`/`finish_run`, tag constants),
+`core/training.py`, `core/datasets.py`; frontend `lib/api/types.ts`, `hooks.ts`, `endpoints.ts`,
+`mocks/db.ts`, `mocks/handlers.ts`, `launch-job-dialog.tsx`, `system-map.tsx`, `live-controls.tsx`;
+`docs/api/openapi.json` (regenerate after stacking); the RBAC and route-guard lists in
+`test_api_rbac.py` and `test_security_auth.py`.
+**Next / caveats:** the MCP server has no lineage tool yet; trial runs appear on the Experiments
+page next to training runs (they carry `driftwise.kind`, so a filter could hide them later). The
+mock API keeps no MLflow runs for trials, so its leaderboard shows no run links.

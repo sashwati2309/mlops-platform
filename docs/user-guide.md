@@ -20,8 +20,9 @@ takes you around the whole closed loop in about ten minutes.
 * [Overview](#overview)
 * [System map](#system-map) · [Live](#live)
 * [Models](#models) · [Registering a model](#registering-a-model) · [Model detail](#model-detail)
-* [Training a version](#training-a-version)
-* [Reading a version](#reading-a-version)
+* [Training a version](#training-a-version) · [Try all algorithms](#try-all-algorithms)
+* [Data checks before training](#data-checks-before-training)
+* [Reading a version](#reading-a-version) · [Lineage](#lineage)
 * [Model cards](#model-cards)
 * [Comparing versions](#comparing-versions)
 * [Promotion gate, promote and rollback](#promotion-gate-promote-and-rollback)
@@ -226,6 +227,8 @@ show the product to someone.
 3. Select a box to open its page. While a job runs, its box opens that job.
 4. Pick a model at the top right to see only that one. The choice is in the address, so you can share
    the link.
+5. Switch on **Lineage layer** (when the feature `lineage` is on) to trace that model's versions from
+   their data to their drift reports, see [Lineage](#lineage).
 
 A line between two boxes moves only while something really moves: a job runs, predictions arrive, or a
 version was trained or promoted in the last minute. Lines stand still when you press **Pause** or when
@@ -354,6 +357,65 @@ and recall, log loss, ROC AUC), logs the run to MLflow, registers a new version 
 From a terminal: `driftwise train iris-classifier --algorithm gradient_boosting --no-promote`.
 Through the API: `POST /api/v1/jobs` with `{"type": "train", "model_name": "...", "params": {...}}`.
 
+## Try all algorithms
+
+Not sure which algorithm or settings fit your data? Let Driftwise try them (feature `tuning`).
+
+1. **Jobs → Launch job → Try all algorithms** (editor), and pick the model.
+2. Choose the algorithms (all three by default), how many **settings per algorithm** to try (4 by
+   default, at most 20), a **time budget** and the **search**: *Grid* combines values of a small
+   grid per algorithm, *Random* draws values from ranges.
+3. Launch. The job page shows a **leaderboard** that grows while the trials run.
+
+How it works:
+
+* Each algorithm starts with its default settings, and the algorithms take turns, so a short budget
+  still compares all of them. No new trial starts after the budget; the final training and the gate
+  come after it.
+* Trials are scored on part of the training rows. The hold-out rows, on which the gate compares a
+  candidate with the champion, are never used for the search, so the gate's comparison stays fair.
+* The winner has the best value of the policy's **gate metric**, among the trials whose guardrail
+  metrics are within the policy's allowed regression of the best trial. Ties go to the better
+  guardrail metrics, then to the earlier trial. The same data and seed give the same trials and the
+  same winner.
+* The winner is trained again on all training rows, registered as a new version and judged by the
+  [promotion gate](#promotion-gate-promote-and-rollback) like any training. Auto-promote follows the
+  model's policy unless you override it.
+* Every trial is an MLflow run, nested under one parent run in the model's experiment; its scores
+  are named `val_accuracy`, `val_log_loss` and so on, because they come from validation rows.
+
+Through the API: `POST /api/v1/jobs` with `{"type": "tune", "model_name": "...", "params":
+{"algorithms": ["random_forest", "logistic_regression"], "max_trials": 4, "search": "grid",
+"time_budget_s": 300, "seed": 42}}`. All parameters are optional.
+
+## Data checks before training
+
+Before a training uses data, Driftwise checks it (feature `data_checks`): the reference rows and the
+labelled production rows the training will use are compared with the stored profile of the model's
+reference dataset.
+
+| Check | Reports a problem when |
+|---|---|
+| **Missing values** | A feature column is absent, or more than 5 % more of its values are empty than in the reference. |
+| **Types** | A feature holds values that are not numbers (text, infinity). |
+| **Ranges** | More than 1 % of a feature's values lie outside the reference's range, widened by 10 % of its width on both sides. |
+| **New categories** | A row is labelled with a class the reference has no rows of, or with a label that is not a class of the model. |
+
+What happens next is the model's **data check policy** (Policy tab → Autopilot → *Data checks before
+training*):
+
+* **Warn and train** (default): the training goes on; the job page shows the warnings and the
+  activity log gets a `data_checks.failed` warning.
+* **Block the training**: the job fails before anything is trained, with the reason ("Data checks
+  failed and the policy blocks training: …") and the full report on the job page.
+
+Train, retrain pipeline and try-all-algorithms jobs are checked. The latest report also appears on
+the reference dataset's page. A drift retrain often warns about ranges: production data that moved
+is exactly what drift is. Block when a training must never see such data unreviewed.
+
+You can also check a stored dataset of a model by hand: open it under **Datasets** and press **Check
+against the reference** (editor). Uploads that belong to a model are checked when they arrive.
+
 ## Reading a version
 
 <picture>
@@ -376,9 +438,33 @@ Open a version from the Versions tab.
 * **Feature importance** — normalised to sum to 1 (impurity importance for tree models, absolute
   coefficients for logistic regression). After a drift retrain, importance often moves toward
   the features that drifted.
-* **Lineage** — the MLflow run, the trigger, and how many **reference** and **production** rows
-  the version learned from.
+* **Lineage** — see [Lineage](#lineage) below (feature `lineage`).
+* **Training data** — the MLflow run, the trigger, and how many **reference** and **production**
+  rows the version learned from.
 * **Parameters** and the **promotion trail** (who promoted or rejected it, when, and why).
+
+## Lineage
+
+Lineage answers "where did this version come from, and what did it do since?" (feature `lineage`).
+On a version page, the **Lineage** card shows one row:
+
+**Data → Training job → MLflow run → Version → Predictions → Drift reports**
+
+* **Data** is the reference dataset, with the result of its latest data check, and the labelled
+  predictions the version learned from.
+* **Training job** links to the job; *Started by drift report #…* appears when a drift check started
+  the retrain.
+* **Predictions** counts what the version served, and how many were labelled.
+* **Drift reports** are the checks of this version's traffic (the newest ten).
+
+Every box opens its page. On a phone the same facts are a list; on a wide screen **List** switches to
+it too, which also reads more easily with a screen reader. A fact that was not recorded says so.
+
+On the [System map](#system-map), pick a model and switch on **Lineage layer** to see the rows of its
+newest versions below the map. The choice is kept in the address (`?layer=lineage`).
+
+Through the API: `GET /api/v1/models/{name}/lineage?version=3` (or without `version` for the newest
+20 versions) returns the nodes and edges.
 
 ## Model cards
 
@@ -917,6 +1003,7 @@ Changes are validated, saved with who changed them, and logged as `policy.update
 | **Accuracy window (hours)** | 24 | Labelled predictions made in this time are counted (1 to 2,160). |
 | **Minimum labels** | 30 | Fewer labels decide nothing. |
 | **When it falls** | Alert | Alert, Retrain, or Alert and retrain. See [When live accuracy falls](#when-live-accuracy-falls). |
+| **Data checks before training** | warn | *Warn and train* or *Block the training* when the [data checks](#data-checks-before-training) find a problem (feature `data_checks`). |
 
 Two safeguards are built in: only one retrain per model is queued or running at a time, and after
 a drift-triggered retrain succeeds no new one is queued for the length of the window — the
@@ -936,7 +1023,8 @@ auto-promote off where a human must approve every model change. More guidance pe
 
 Everything that takes time is a **job**: `train`, `drift_check`, `retrain_pipeline` (drift check,
 then train and gate if drift is found or *Force retrain* is set), `simulate_traffic`,
-`seed_demo` and `batch_predict` (see [Batch predictions](#batch-predictions)). The jobs table refreshes every two seconds while jobs are active and filters by
+`seed_demo`, `batch_predict` (see [Batch predictions](#batch-predictions)) and `tune` (see
+[Try all algorithms](#try-all-algorithms)). The jobs table refreshes every two seconds while jobs are active and filters by
 status, type and model. Each job records its **trigger**: `manual` (console), `api`,
 `schedule` (policy scheduler), `drift` (queued by a drift check) or `seed`.
 
@@ -951,7 +1039,9 @@ realistic drift.
 </picture>
 
 A job page shows progress, **live logs** in a terminal view (follow mode, copy, colour-coded
-levels), the result summary, the promotion-gate decision for training jobs, and the parameters.
+levels), the [data checks](#data-checks-before-training) and the promotion-gate decision for
+training jobs, the leaderboard of a [tune job](#try-all-algorithms), the result summary and the
+parameters.
 **Cancel** removes a queued job immediately; a running job is asked to stop at its next safe
 point. A failed job keeps a one-line error (exception type and message, without server paths;
 the full traceback goes to the server log only) and emits a `job.failed` event. Training
@@ -1000,7 +1090,10 @@ repeated column names (`422 duplicate_columns`); the size limit is 50 MB by defa
 </picture>
 
 A dataset page shows its **profile** — target class balance, per-feature histograms and
-statistics (mean, standard deviation, quartiles, missing values) — and a 50-row preview.
+statistics (mean, standard deviation, quartiles, missing values) — and a 50-row preview. With the
+feature `data_checks` on, it also shows the latest [data check](#data-checks-before-training) of the
+file: the last training that used it as reference, or a check you ran with **Check against the
+reference**.
 
 **Set as reference** (editor) makes a dataset the model's new reference data, after a
 confirmation. Do this deliberately, for example after you have validated a new data collection
@@ -1076,6 +1169,9 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Insights | `ai_insights` | off | Short notes next to key charts, rule-based or written by the connected AI. See [Insights](#insights). |
 | AI assistant | `ai_assistant` | off | Questions about the workspace in a side panel. See [Assistant](#assistant). |
 | Accuracy alerts | `accuracy_alerts` | on | Alerts or retrains when live accuracy falls, see [When live accuracy falls](#when-live-accuracy-falls). While it is off, no accuracy checks run and its policy settings cannot be changed; drift checks go on. |
+| Lineage | `lineage` | on | From data and job to predictions and drift reports, see [Lineage](#lineage). |
+| Data checks | `data_checks` | on | Checks training data against the reference, see [Data checks before training](#data-checks-before-training). Off: trainings run unchecked. |
+| Try all algorithms | `tuning` | on | One job that tries every algorithm with several settings, see [Try all algorithms](#try-all-algorithms). |
 
 ## Alerts
 

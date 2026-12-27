@@ -27,6 +27,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   nothing. Policy fields `accuracy_*`, `GET /models/{name}/accuracy`, job type `accuracy_check`, a
   status badge, a card on the Monitoring tab and a threshold line on the accuracy chart. Feature
   switch `accuracy_alerts`. Database version 0011.
+- **Lineage:** each version traced from its dataset and training job through its MLflow run to the
+  predictions it served and the drift reports about them, on the version page and as a layer on the
+  system map, with a list view for phones and screen readers (`GET /models/{name}/lineage`).
+- **Data checks before training:** missing values, types, ranges and new classes, compared with the
+  reference's profile. Results show on the job and dataset pages; the policy field
+  `data_check_policy` decides whether problems warn or block the training. Datasets can be checked by
+  hand (`POST /datasets/{id}/checks`). Migration `0012`.
+- **Try all algorithms:** a `tune` job trains every algorithm over a small grid or random search
+  (bounded, seeded, with a time budget), logs each trial as a nested MLflow run, registers the best
+  as a candidate and runs the normal promotion gate. The job page shows a leaderboard.
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for

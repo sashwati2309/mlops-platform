@@ -55,6 +55,7 @@ flowchart TB
 | `/models/:name/versions/:version`, `/models/:name/compare?versions=3,4` | Version detail, version compare |
 | `/models/:name/versions/:version/card` | Model card: print layout and Markdown download (feature `model_cards`) |
 | `/models/:name/batch` | Batch predictions: upload, progress, download (feature `batch_scoring`) |
+| `/map?layer=lineage` | System map with the lineage layer of the chosen model (feature `lineage`) |
 | `/experiments`, `/runs/:runId` | Experiments & runs |
 | `/jobs`, `/jobs/:id` | Jobs list, job detail (live logs) |
 | `/monitoring`, `/monitoring/reports/:id` | Fleet monitoring, drift report |
@@ -238,6 +239,24 @@ APIs keep working.
 * Admins can delete a dataset (`DELETE /datasets/{id}`, capability `delete_datasets`) after a
   confirm dialog; `409 dataset_in_use` (still a model's reference) is explained by the error map.
 * The upload dialog's size check uses `/system/info.max_upload_mb` (contract §4), else 50 MB.
+
+### Lineage, data checks and tuning
+
+* `lib/lineage.ts` turns `GET /models/{name}/lineage` into one **lane** per version (data → job →
+  run → version → predictions → drift reports). `components/lineage/lineage-view.tsx` draws the
+  lanes as rows of linked boxes from `md` up and as ordered lists below it; a *Boxes / List* toggle
+  switches on wide screens. Only one of the two is displayed, so screen readers never read both.
+  The version page shows it in a **Lineage** card; the system map adds it under the loop with the
+  **Lineage layer** switch (`?layer=lineage`, kept next to `?model=`). Both need `lineage`.
+* `components/data-checks/data-checks-card.tsx` shows a `DataCheckReport` on the job page (failed
+  jobs too) and on the dataset page, where editors can run `POST /datasets/{id}/checks`. The policy
+  tab offers `data_check_policy` when the API sends it. All behind `data_checks`.
+* The launch dialog offers **Try all algorithms** (`tune`, behind `tuning`).
+  `components/jobs/tuning-leaderboard.tsx` renders `result.tuning`: trials in run order while the
+  job runs (the job polls every 1.5 s), ranked when it ends, with the winner marked.
+* The mock API mirrors all three: `mocks/data-checks.ts` is a port of `core/data_checks.py`, and
+  `MockDb.lineage()`, `planTuning()` and `planChecks()` build graphs, trials and reports from the
+  demo story (a drift retrain warns about ranges; `block` fails the job early).
 
 ## 6. Mock mode
 

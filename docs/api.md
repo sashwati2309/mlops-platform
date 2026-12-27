@@ -244,6 +244,7 @@ histograms.
 | GET | `/models/{name}/versions/{v}` | viewer | Version + confusion matrix + feature importance |
 | GET | `/models/{name}/versions/{v}/card?format=json` | viewer | Model card of a version; `format=md` downloads it as Markdown |
 | PUT | `/models/{name}/card` | editor | Change the card's texts: `purpose`, `intended_use`, `limitations` (5,000 characters each; send only what changes) |
+| GET | `/models/{name}/lineage?version=` | viewer | Lineage graph of one version, or of the newest 20 versions without `version` |
 | POST | `/models/{name}/versions/{v}/promote` | editor | Make a version the champion |
 | POST | `/models/{name}/rollback` | editor | Return to the `previous` champion (or a given version) |
 | POST | `/models/{name}/archive` | editor | Put the model away; predictions, jobs and promotions then answer `409 model_archived` |
@@ -253,6 +254,49 @@ histograms.
 
 In a model card, `null` means that the fact was not recorded (Markdown says "not recorded"). Both card
 routes answer `403 feature_disabled` when the `model_cards` part is off.
+
+### Lineage
+
+`GET /models/{name}/lineage?version=3` traces a version: dataset → training job → MLflow run →
+version → predictions → drift reports, and a drift report that started a retrain → that job. Without
+`version` the graph holds the newest 20 versions (`truncated: true` when there are more), with at
+most 3 drift reports per version instead of 10; older ones are summed up in one node. The route
+answers `403 feature_disabled` while the `lineage` part is off, and `404` for an unknown version.
+
+```json
+{"model_name": "iris-classifier", "version": 4, "truncated": false, "generated_at": "2026-12-27T15:02:11Z",
+ "nodes": [
+  {"id": "dataset:1", "kind": "dataset", "label": "iris-reference", "timestamp": "2026-12-13T09:00:00Z",
+   "link": "/datasets/1", "status": "warning", "details": {"rows": 120, "role": "reference"}},
+  {"id": "feedback:4", "kind": "feedback", "label": "Labelled predictions", "timestamp": null,
+   "link": "/models/iris-classifier/predictions", "status": null, "details": {"rows": 219}},
+  {"id": "job:38", "kind": "job", "label": "Retrain pipeline job #38", "timestamp": "2026-12-17T23:31:20Z",
+   "link": "/jobs/38", "status": "succeeded", "details": {"type": "retrain_pipeline", "trigger": "drift", "data_checks": "warning"}},
+  {"id": "run:f671b547…", "kind": "run", "label": "MLflow run f671b547", "link": "/runs/f671b547…", "…": "…"},
+  {"id": "version:4", "kind": "version", "label": "v4", "link": "/models/iris-classifier/versions/4",
+   "status": "champion", "details": {"algorithm": "random_forest", "trigger": "drift", "metrics": {"accuracy": 0.9}}},
+  {"id": "predictions:4", "kind": "predictions", "label": "1,208 predictions",
+   "details": {"count": 1208, "labelled": 604, "first": "…", "last": "…"}, "…": "…"},
+  {"id": "drift_report:30", "kind": "drift_report", "label": "Drift report #30", "status": "drift", "…": "…"}
+ ],
+ "edges": [
+  {"source": "dataset:1", "target": "job:38", "kind": "trained"},
+  {"source": "feedback:4", "target": "job:38", "kind": "trained"},
+  {"source": "drift_report:30", "target": "job:38", "kind": "triggered"},
+  {"source": "job:38", "target": "run:f671b547…", "kind": "logged"},
+  {"source": "run:f671b547…", "target": "version:4", "kind": "registered"},
+  {"source": "version:4", "target": "predictions:4", "kind": "served"},
+  {"source": "predictions:4", "target": "drift_report:31", "kind": "checked"}
+ ]}
+```
+
+Node kinds: `dataset`, `feedback` (labelled predictions a version learned from), `job`, `run`,
+`version`, `predictions` (what the version served), `drift_report`. Edge kinds: `trained`,
+`logged`, `produced` (a job straight to a version, when no run is known), `registered`, `served`,
+`checked`, `triggered`. `link` is the node's page in the console. Ids are stable between calls.
+Facts that were not recorded are left out: a version that never served has no `predictions` node.
+Versions trained from 1.1 on carry the tag `driftwise.job_id`; older ones are matched with the job
+whose result names them.
 
 ```bash
 curl -s $B/models -H "$H"          # first item shown
@@ -709,10 +753,11 @@ the new version's `trigger` is `accuracy`.
 | `accuracy_check` (feature `accuracy_alerts`) | `window_hours?`, `min_labels?` | `check_id`, `status`, `model_version`, `accuracy`, `threshold`, `baseline`, `n_labeled`, `transition`, `retrain_job_id` |
 | `simulate_traffic` | `n` (200), `drift` (0–1), `drift_features?`, `label_fraction` (0.5), `noise?`, `seed?` | `n`, `labeled` |
 | `seed_demo` (admin) | — | seed summary |
+| `tune` (feature `tuning`) | `algorithms?` (all three), `search?` (`grid` or `random`), `max_trials?` per algorithm (4, 1–20), `time_budget_s?` (300, 10–3600), `include_feedback?`, `auto_promote?`, `seed?` (42) | the `train` result of the winner + `tuning` (every trial, ranks, the winner, the budget) |
 | `batch_predict` (not through `POST /jobs`, see [§5](#batch-predictions)) | `file`, `filename`, `n_rows`, `version` | `model_version`, `n_rows`, `n_failed`, `expires_at` |
 
 `status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
-`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check` (one value or a comma list); an
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune` (one value or a comma list); an
 unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
 empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
 
@@ -720,6 +765,60 @@ empty page. `GET /events?severity=` is validated the same way (`422 validation_e
 scikit-learn's own parameter validation for the chosen algorithm (default `random_forest`):
 unknown names (`{"foo": 1}`) and bad values (`{"n_estimators": -5}`) answer
 `422 invalid_params` with `details: {algorithm, errors: [{loc, msg}]}` and nothing is queued.
+
+**Data checks** (feature `data_checks`). `train`, `retrain_pipeline` (when it trains) and `tune`
+jobs check the rows they will use against the reference profile before training, and store the
+report in the job's `data_checks` (also when the job fails on it; `null` when the part is off):
+
+```json
+{"status": "warning", "policy": "warn", "summary": "2 problems found (missing values, ranges).",
+ "n_issues": 2, "source": "training", "checked_at": "2026-12-27T15:01:02+00:00", "job_id": 41,
+ "model_name": "iris-classifier", "dataset_id": 1, "reference_dataset_id": 1,
+ "n_rows": 160, "n_reference_rows": 120, "n_production_rows": 40,
+ "thresholds": {"max_missing_share": 0.05, "max_out_of_range_share": 0.01, "range_margin": 0.1},
+ "checks": [
+  {"key": "missing_values", "label": "Missing values", "passed": false, "n_issues": 1,
+   "issues": [{"message": "6.2% of sepal_width is empty (the reference has 0.0%)", "feature": "sepal_width", "value": 0.0625, "limit": 0.05}],
+   "details": {"shares": {"sepal_length": 0.0, "sepal_width": 0.0625, "…": "…"}}},
+  {"key": "types", "label": "Types", "passed": true, "n_issues": 0, "issues": [], "details": {}},
+  {"key": "ranges", "label": "Ranges", "passed": false, "n_issues": 1,
+   "issues": [{"message": "40 value(s) of petal_length (25.0%) lie outside 0.41 … 7.49", "feature": "petal_length", "value": 0.25, "limit": 0.01}],
+   "details": {"bounds": {"petal_length": {"low": 0.41, "high": 7.49, "observed_min": 1.0, "observed_max": 40.0}, "…": "…"}}},
+  {"key": "new_categories", "label": "New categories", "passed": true, "n_issues": 0, "issues": [], "details": {"checked": true}}
+ ]}
+```
+
+`status` is `passed`, `warning` (problems; policy `warn`, the job goes on) or `failed` (problems;
+policy `block`): the job then fails before training with `error` "Data checks failed and the policy
+blocks training: …". Either outcome with problems records a `data_checks.failed` event (severity
+`warning` or `error`). `issues` lists at most 50 problems per check; `n_issues` counts all.
+
+**Tuning** (`tune`, feature `tuning`; `POST /jobs` answers `403 feature_disabled` while it is off,
+and a queued job fails if the part is switched off before it runs). The result holds the winner's
+training (`version`, `decision`, …) and `tuning`:
+
+```json
+{"metric": "accuracy", "search": "grid", "seed": 42, "algorithms": ["random_forest", "logistic_regression"],
+ "max_trials": 2, "time_budget_s": 300, "parent_run_id": "8c1e…", "running": false,
+ "n_trials": 4, "n_succeeded": 4, "n_failed": 0, "n_skipped": 0, "best_index": 2, "best_run_id": "51d0…",
+ "notes": [], "n_fit_rows": 72, "n_validation_rows": 24, "search_s": 0.84, "budget_exhausted": false,
+ "trials": [
+  {"index": 0, "algorithm": "random_forest", "hyperparams": {}, "status": "ok",
+   "metrics": {"accuracy": 0.9167, "log_loss": 0.21, "…": "…"}, "fit_s": 0.31, "error": null,
+   "eligible": true, "rank": 2, "run_id": "a3f2…"},
+  "…"
+ ]}
+```
+
+Trials are fitted on part of the training rows and scored on the rest (`metrics` are validation
+scores); the hold-out the gate uses is never part of the search. `hyperparams` holds what differs
+from the algorithm's defaults (`{}` = the defaults). The winner has the best `metric` (the policy's
+`promotion_metric`) among the trials within `guardrail_tolerance` of the best trial on every
+guardrail metric (`eligible`); ties go to the guardrail metrics, then to the lower `index`. While
+the job runs, `result.tuning` already lists the finished trials with `running: true` and no ranks.
+Each trial is an MLflow run tagged `driftwise.kind=tuning_trial` and `driftwise.job_id`, nested
+(`mlflow.parentRunId`) under a parent run tagged `driftwise.kind=tuning`, with metrics named
+`val_<metric>` and `fit_seconds`. The registered version is tagged `driftwise.tuning_run_id`.
 
 A failed job's `error` and `logs` hold a one-line summary (`Error: ValueError: …`, install paths
 shown as `<python>`); the full traceback is written to the server log only, since every viewer
@@ -786,7 +885,8 @@ checks `schedule`, automatic retrains `drift`.
 |---|---|---|---|
 | GET | `/datasets?model=` | viewer | Datasets, newest first |
 | POST | `/datasets` (multipart: `file`, `name?`, `model_name?`, `kind?`) | editor | Upload a CSV |
-| GET | `/datasets/{id}` | viewer | Metadata + profile + first 50 rows |
+| GET | `/datasets/{id}` | viewer | Metadata + profile + first 50 rows + `checks` (the newest data check) |
+| POST | `/datasets/{id}/checks` | editor | Check the file against its model's reference → `DataCheckReport` (feature `data_checks`) |
 | DELETE | `/datasets/{id}` | admin | Delete the dataset and its file → 204 (`409 dataset_in_use` while it is a model's reference) |
 | POST | `/models/{name}/reference` | editor | Make a dataset the model's reference (`{dataset_id}`) |
 
@@ -810,6 +910,13 @@ need a valid target column):
   "details": {"missing": ["sepal_width", "petal_width"], "non_numeric": ["sepal_length"], "invalid_labels": [],
               "expected_columns": ["sepal_length", "sepal_width", "petal_length", "petal_width"]}}}
 ```
+
+`checks` in `GET /datasets/{id}` is the newest data check of the file (the report shape is in
+[§7](#7-jobs)): a training that used it as reference (`source: "training"`, with `job_id`), or
+`POST /datasets/{id}/checks` (`source: "dataset"`), which compares the file with the profile of its
+model's reference and stores the result. An upload with `model_name` (kind `upload` or `training`)
+is checked on arrival. A dataset without a model answers `409 no_model`, a model without a
+reference `409 no_reference`. Both are `null` / `403 feature_disabled` while `data_checks` is off.
 
 Files are stored under `DATA_DIR` with generated names; nothing is ever overwritten, and an upload
 that fails at any step leaves no file behind. A model's reference data only changes through
@@ -899,6 +1006,7 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 | `accuracy_window_hours` | Labelled predictions made in this time are counted (also the accuracy-retrain cooldown). Default `24` | 1 – 2160 |
 | `accuracy_min_labels` | Fewer labels decide nothing. Default `30` | 1 – 1 000 000 |
 | `accuracy_action` | `alert`, `retrain` or `both`. Default `alert` | — |
+| `data_check_policy` | `warn` (default) or `block`: what problems found by the data checks before training do | — |
 
 ## 10. Overview, events, experiments
 
