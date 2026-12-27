@@ -141,6 +141,39 @@ export interface SystemInfo {
   max_upload_mb?: number;
 }
 
+/** Optional parts of the console and API (`services/features.py`). */
+export type FeatureKey =
+  | "experiments"
+  | "playground"
+  | "system_map"
+  | "live"
+  | "simulate_drift"
+  | "connect"
+  | "mcp"
+  | "model_cards"
+  | "explanations"
+  | "batch_scoring"
+  | "lineage"
+  | "data_checks"
+  | "tuning"
+  | "accuracy_alerts"
+  | "shadow"
+  | "notebooks"
+  | "ai_insights"
+  | "ai_assistant";
+
+export interface Feature {
+  key: FeatureKey;
+  label: string;
+  description: string;
+  enabled: boolean;
+  default: boolean;
+  /** Fixed by the server setting `DRIFTWISE_FEATURES`. */
+  locked: boolean;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
 export type ComponentStatus = "up" | "down";
 export type OverallHealth = "healthy" | "degraded" | "down";
 
@@ -712,7 +745,8 @@ export type EventType =
   | "user.password_changed"
   | "alert_channel.created"
   | "alert_channel.updated"
-  | "alert_channel.deleted";
+  | "alert_channel.deleted"
+  | "feature.changed";
 
 export interface Event {
   id: number;

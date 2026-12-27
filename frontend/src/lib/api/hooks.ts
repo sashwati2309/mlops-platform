@@ -19,6 +19,7 @@ import type * as T from "./types";
 export const qk = {
   me: ["auth", "me"] as const,
   systemInfo: ["system", "info"] as const,
+  features: ["system", "features"] as const,
   systemHealth: ["system", "health"] as const,
   overview: ["overview"] as const,
   models: ["models"] as const,
@@ -57,6 +58,32 @@ const MINUTE = 60_000;
 
 export function useSystemInfo() {
   return useQuery({ queryKey: qk.systemInfo, queryFn: api.systemInfo, staleTime: 10 * MINUTE });
+}
+
+export function useFeatures() {
+  return useQuery({ queryKey: qk.features, queryFn: api.listFeatures, staleTime: MINUTE });
+}
+
+/**
+ * Whether an optional part is switched on. `undefined` while loading, and also when the list
+ * can't be read: callers then show the part and let the API decide.
+ */
+export function useFeature(key: T.FeatureKey): boolean | undefined {
+  const { data } = useFeatures();
+  return data && (data.find((f) => f.key === key)?.enabled ?? false);
+}
+
+export function useUpdateFeature() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, enabled }: { key: T.FeatureKey; enabled: boolean }) =>
+      api.updateFeature(key, enabled),
+    onSuccess: (feature) =>
+      qc.setQueryData<T.Feature[]>(qk.features, (list) =>
+        list?.map((f) => (f.key === feature.key ? feature : f)),
+      ),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.features }),
+  });
 }
 
 export function useSystemHealth(enabled = true) {

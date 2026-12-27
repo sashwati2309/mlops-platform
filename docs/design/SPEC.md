@@ -410,6 +410,8 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | GET | `/api-keys` | editor | → `ApiKey[]` (own keys; admin sees all) |
 | POST | `/api-keys` | editor | `{name}` → `ApiKey & {key}` (plaintext shown once) |
 | DELETE | `/api-keys/{id}` | editor | → 204 (revoke) |
+| GET | `/system/features` | viewer | → `Feature[]`: optional parts and their state |
+| PATCH | `/system/features/{key}` | admin (session) | `{enabled}` → `Feature`; `404` unknown, `409 feature_locked` |
 | GET | `/alert-channels` | admin | → `AlertChannel[]` (never the URL or the secret) |
 | POST | `/alert-channels` | admin | `{name, url, kind?, secret?, min_severity?, event_types?, enabled?}` → `AlertChannel` |
 | PATCH | `/alert-channels/{id}` | admin | any of the fields above → `AlertChannel` |

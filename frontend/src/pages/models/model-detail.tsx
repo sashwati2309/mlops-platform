@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { LaunchJobDialog } from "@/components/jobs/launch-job-dialog";
 import { ArchiveDialog } from "@/components/models/archive-dialog";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
+import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -177,11 +178,13 @@ export default function ModelDetailPage() {
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {!archived && (
                 <>
-                  <Button variant="secondary" size="sm" asChild>
-                    <Link to={`/playground?model=${m.name}`}>
-                      <SquareTerminal className="max-sm:hidden" /> Try it
-                    </Link>
-                  </Button>
+                  <IfFeature feature="playground">
+                    <Button variant="secondary" size="sm" asChild>
+                      <Link to={`/playground?model=${m.name}`}>
+                        <SquareTerminal className="max-sm:hidden" /> Try it
+                      </Link>
+                    </Button>
+                  </IfFeature>
                   <PermissionGate capability="train">
                     <Button
                       variant="secondary"

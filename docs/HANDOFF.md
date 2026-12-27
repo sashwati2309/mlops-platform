@@ -479,3 +479,22 @@ scripts; a unit test fails when one is added to `index.html`.
 The full list of `testing.md` ran on this branch.
 
 **Next.** X-02a, feature switches.
+
+### X-02a — Feature switches, stepping the database back  (2026-12-27, branch `release/12-switches`)
+
+**What:** optional parts can be switched off. `services/features.py` holds the list, table
+`feature_switches` (migration `0007`) the admin's choices, `DRIFTWISE_FEATURES` fixes them.
+`GET /system/features`, `PATCH /system/features/{key}`, event `feature.changed`, page Settings →
+Features. `require_feature` guards routes, `gated` and `IfFeature` guard pages and buttons. Parts of
+1.1 that are not built yet are in the list with `available=False` and are not shown.
+`driftwise migrate --to <version>` moves the database to one version, also backwards.
+**Why:** the owner wants to switch off whatever is not needed, and to be able to return to any
+earlier working version.
+**Decisions:** the switches for the Experiments page and the Playground hide only the pages, because
+their API is also used by the model pages and by clients. When the list cannot be read, the console
+shows everything and the API decides. Changing a switch needs a signed-in admin, not an API key.
+**Tests / dry run:** the full list of `testing.md` passed on this branch; numbers are in the commit
+message.
+**Docs updated:** user guide, API guide, SPEC, configuration, deployment, frontend guide, changelog,
+status page, OpenAPI.
+**Next / caveats:** the parallel work on rows 3, 4, 5, 7, 8 and 11 starts from this branch.

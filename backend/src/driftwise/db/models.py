@@ -78,6 +78,17 @@ class ApiKey(Base):
     user: Mapped[User] = relationship(back_populates="api_keys")
 
 
+class FeatureSwitch(Base):
+    """An admin's choice for an optional part (see ``services/features.py``); absent = default."""
+
+    __tablename__ = "feature_switches"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+
 class Dataset(Base):
     """A CSV stored under ``DATA_DIR`` (reference data, training data or a plain upload)."""
 

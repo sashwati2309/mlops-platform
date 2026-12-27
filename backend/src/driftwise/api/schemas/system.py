@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import Field
@@ -20,6 +21,23 @@ class SystemInfo(Schema):
         description="Largest dataset upload accepted (`MAX_UPLOAD_MB`), for client-side checks.",
         examples=[50],
     )
+
+
+class Feature(Schema):
+    """An optional part of Driftwise."""
+
+    key: str = Field(examples=["live"])
+    label: str = Field(examples=["Live page"])
+    description: str
+    enabled: bool
+    default: bool
+    locked: bool = Field(description="Fixed by the server setting `DRIFTWISE_FEATURES`.")
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+
+class FeatureUpdate(Schema):
+    enabled: bool
 
 
 class ComponentHealth(Schema):

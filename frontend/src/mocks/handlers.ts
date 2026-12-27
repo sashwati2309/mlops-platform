@@ -259,6 +259,40 @@ export const handlers = [
     ),
   ),
   http.get(
+    `${API}/system/features`,
+    route("viewer", ({ db }) => HttpResponse.json(db.features)),
+  ),
+  http.patch(
+    `${API}/system/features/:key`,
+    route<PathParams, { enabled: boolean }>("admin", ({ db, params, body, user }) => {
+      const f = db.features.find((x) => x.key === params.key);
+      if (!f) return error(404, "not_found", `Feature '${String(params.key)}' not found`);
+      if (f.locked)
+        return error(
+          409,
+          "feature_locked",
+          `${f.label} is fixed by the server setting DRIFTWISE_FEATURES`,
+        );
+      if (f.enabled !== body.enabled) {
+        Object.assign(f, {
+          enabled: body.enabled,
+          updated_at: new Date().toISOString(),
+          updated_by: user.email,
+        });
+        db.addEvent({
+          type: "feature.changed",
+          severity: "info",
+          model_name: null,
+          title: `${f.label} switched ${f.enabled ? "on" : "off"}`,
+          message: "",
+          payload: { feature: f.key, enabled: f.enabled },
+          actor: user.email,
+        });
+      }
+      return HttpResponse.json(f);
+    }),
+  ),
+  http.get(
     `${API}/system/health`,
     route("viewer", ({ db }) => {
       const running = db.jobs.find((j) => j.status === "running");

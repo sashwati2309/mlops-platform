@@ -24,6 +24,7 @@ const PAGES: [string, string][] = [
   ["settings · API keys", "/settings/api-keys"],
   ["settings · users", "/settings/users"],
   ["settings · alerts", "/settings/alerts"],
+  ["settings · features", "/settings/features"],
 ];
 
 async function audit(page: Page, name: string) {

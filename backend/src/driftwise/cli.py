@@ -201,12 +201,39 @@ def dev(
 
 # ----------------------------------------------------------------------------- operations
 @app.command()
-def migrate() -> None:
-    """Apply database migrations (also done automatically on start-up when AUTO_MIGRATE=true)."""
+def migrate(
+    to: Annotated[
+        str | None,
+        typer.Option(help="Go to this database version instead, also backwards, e.g. 0006."),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", help="Do not ask before going backwards.")] = False,
+) -> None:
+    """Apply database migrations (also done automatically on start-up when AUTO_MIGRATE=true).
+
+    Before you return to an older Driftwise version, stop the API and the worker and use --to with
+    this newer version: older code cannot open a newer database.
+    """
     from driftwise.config import get_settings
+    from driftwise.db import migrate as migrations
     from driftwise.services.context import AppContext
 
     ctx = AppContext(get_settings())
+    if to is not None:
+        try:
+            backwards = migrations.is_backwards(ctx.db.engine, to)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--to") from exc
+        if backwards:
+            if not yes:
+                typer.confirm(
+                    f"Going back to {to} deletes data that only newer versions know. Continue?",
+                    abort=True,
+                )
+            migrations.downgrade(ctx.db.engine, to)
+        else:
+            migrations.upgrade(ctx.db.engine, to)
+        typer.echo(f"Database is at version {to}")
+        return
     ctx.migrate()
     typer.echo("Database is up to date")
 

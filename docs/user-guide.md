@@ -32,6 +32,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Datasets](#datasets)
 * [Activity log](#activity-log)
 * [Settings](#settings)
+* [Features](#features)
 * [Keyboard shortcuts](#keyboard-shortcuts)
 
 ---
@@ -655,6 +656,7 @@ available from `GET /api/v1/events`, and [alert channels](#alerts) push events t
 | **API keys** | Create a key (editor) — it is shown once in a dialog that cannot be dismissed by accident — see prefix, creation and last-used times, and revoke. Admins see everyone's keys. |
 | **Users** | (admin) Add users, change roles, deactivate, and **Reset password** for someone else (your own row links to the profile form instead). You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
 | **Alerts** | (admin) Send events to a chat or your own service, see [Alerts](#alerts). |
+| **Features** | (admin) Switch optional parts on and off, see [Features](#features). |
 | **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console and the Swagger UI. For Prometheus, scrape `/metrics` on the API port; the web container does not serve it (see [Monitoring and logs](deployment.md#monitoring-and-logs)). |
 
 <picture>
@@ -666,6 +668,23 @@ available from `GET /api/v1/events`, and [alert channels](#alerts) push events t
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-system-dark.png">
   <img src="assets/screenshots/settings-system-light.png" alt="System settings with component health and platform links">
 </picture>
+
+## Features
+
+Admins choose which optional parts the workspace has, under **Settings → Features**.
+
+* A part that is **off** disappears from the menu and the command palette for everyone. Its page
+  says that it is off, and API routes that belong only to this part answer `403 feature_disabled`. Nothing is deleted: switch it on
+  again and everything is back.
+* Every change is written to the activity log.
+* **Fixed by the server** means that the operator set the part with `DRIFTWISE_FEATURES`
+  (see [Configuration](configuration.md)); the switch is then read-only.
+* Models, jobs, monitoring, datasets, the activity log and sign-in are always on.
+
+| Part | Name for `DRIFTWISE_FEATURES` | Starts | What it adds |
+|---|---|---|---|
+| Experiments page | `experiments` | on | Browse and compare MLflow runs. Training keeps logging runs when the page is off. |
+| Playground | `playground` | on | Try a model by hand. The prediction API stays on. |
 
 ## Alerts
 

@@ -10,6 +10,8 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
+import { useFeatures } from "@/lib/api/hooks";
+import type { FeatureKey } from "@/lib/api/types";
 
 export interface NavItem {
   to: string;
@@ -18,6 +20,8 @@ export interface NavItem {
   /** Extra search terms for the command palette. */
   keywords?: string[];
   end?: boolean;
+  /** Hidden while this optional part is switched off (Settings → Features). */
+  feature?: FeatureKey;
 }
 
 export interface NavGroup {
@@ -51,6 +55,7 @@ export const NAV: NavGroup[] = [
         to: "/experiments",
         label: "Experiments",
         icon: FlaskConical,
+        feature: "experiments",
         keywords: ["runs", "mlflow"],
       },
       {
@@ -70,6 +75,7 @@ export const NAV: NavGroup[] = [
         to: "/playground",
         label: "Playground",
         icon: SquareTerminal,
+        feature: "playground",
         keywords: ["predict", "inference", "serve"],
       },
     ],
@@ -87,3 +93,11 @@ export const NAV: NavGroup[] = [
     ],
   },
 ];
+
+/** The navigation without the parts that are switched off. */
+export function useNav(): NavGroup[] {
+  const { data } = useFeatures();
+  const shown = (i: NavItem) =>
+    !i.feature || !data || data.some((f) => f.key === i.feature && f.enabled);
+  return NAV.map((g) => ({ ...g, items: g.items.filter(shown) })).filter((g) => g.items.length);
+}

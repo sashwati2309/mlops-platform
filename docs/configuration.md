@@ -68,6 +68,7 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_MLFLOW_REGISTRY_URI` | `http://mlflow:5000` | = tracking URI | Model registry location. |
 | `DRIFTWISE_MLFLOW_ARTIFACT_ROOT` | not set (the MLflow server stores artifacts in S3) | `./.driftwise/mlartifacts` | Used only with a local sqlite/file tracking store. |
 | `DRIFTWISE_PUBLIC_URL` | `http://localhost:3000` (follows `DRIFTWISE_WEB_PORT`) | empty | Address people open the console at. Alerts link to the job or model there; empty = alerts without links. |
+| `DRIFTWISE_FEATURES` | empty | empty | Fixes optional parts on or off, for example `playground=off,experiments=on`. A part named here can't be changed in the console; the others are chosen under **Settings → Features**. An unknown name stops the start. Names: [Features](user-guide.md#features). |
 | `DRIFTWISE_MLFLOW_UI_URL` | `http://localhost:5000` | `http://localhost:5000` | Link to the MLflow UI shown in the console. Set your public URL (or leave it pointing at an SSH tunnel). Empty = no link. |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | same | Link to the object storage web console shown on the console's System page. The pre-1.0 name `DRIFTWISE_MINIO_CONSOLE_URL` is still read as a deprecated alias (the new name wins when both are set). Empty = no link. |
 | `DRIFTWISE_DATA_DIR` | `/data/datasets` (volume `driftwise-data`, shared by api and worker) | `./.driftwise/data` | Uploaded datasets and reference CSVs. |

@@ -85,6 +85,12 @@ class Settings(BaseSettings):
         description="Address of the web console, used for links in alerts (empty = no links).",
     )
 
+    features: str = Field(
+        default="",
+        description="Fixes optional parts on or off, e.g. ``mcp=off,live=on``. The rest is "
+        "chosen by an admin in the console.",
+    )
+
     data_dir: Path = Path("./.driftwise/data")
 
     secret_key: str | None = None
@@ -124,6 +130,14 @@ class Settings(BaseSettings):
     login_window_seconds: int = Field(
         default=300, ge=1, description="Sliding window (and lock-out length) for failed logins."
     )
+
+    @field_validator("features")
+    @classmethod
+    def _known_features(cls, value: str) -> str:
+        from driftwise.services.features import parse_overrides  # avoids an import cycle
+
+        parse_overrides(value)
+        return value
 
     @field_validator("log_level")
     @classmethod

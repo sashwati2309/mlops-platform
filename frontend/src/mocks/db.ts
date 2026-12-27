@@ -328,6 +328,33 @@ function decisionFor(opts: {
   };
 }
 
+/** Mirrors the parts that are built in `services/features.py`. */
+const FEATURES: T.Feature[] = (
+  [
+    [
+      "experiments",
+      "Experiments page",
+      "Browse and compare MLflow runs. Training keeps logging runs when the page is off.",
+      true,
+    ],
+    [
+      "playground",
+      "Playground",
+      "Try a model by hand in the console. The prediction API stays on.",
+      true,
+    ],
+  ] as [T.FeatureKey, string, string, boolean][]
+).map(([key, label, description, on]) => ({
+  key,
+  label,
+  description,
+  enabled: on,
+  default: on,
+  locked: false,
+  updated_at: null,
+  updated_by: null,
+}));
+
 // ---------------------------------------------------------------------------
 // Database
 // ---------------------------------------------------------------------------
@@ -338,6 +365,7 @@ export class MockDb {
   users: UserRec[] = [];
   apiKeys: ApiKeyRec[] = [];
   alertChannels: AlertChannelRec[] = [];
+  features: T.Feature[] = structuredClone(FEATURES);
   models: ModelRec[] = [];
   jobs: JobRec[] = [];
   reports: ReportRec[] = [];

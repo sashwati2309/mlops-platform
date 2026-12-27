@@ -66,7 +66,7 @@ Every command reads the same settings as the API and has `--help`.
 | `driftwise dev [--host] [--port] [--demo]` | Zero-config local mode (API + in-process worker, SQLite, local MLflow) |
 | `driftwise api [--host] [--port] [--reload] [--workers] [--forwarded-allow-ips]` | Run the HTTP API with uvicorn (binds `127.0.0.1` unless `--host` is given; containers pass `--host 0.0.0.0`). Proxy headers are honoured only from `--forwarded-allow-ips` (env `FORWARDED_ALLOW_IPS`, default `127.0.0.1`) |
 | `driftwise worker [--no-scheduler] [--once]` | Run the job worker; `--once` drains the queue and exits. Run the scheduler in one worker only |
-| `driftwise migrate` | Apply database migrations (also automatic on start-up while `AUTO_MIGRATE=true`) |
+| `driftwise migrate` | Apply database migrations (also automatic on start-up while `AUTO_MIGRATE=true`). `--to 0006` goes to one version, also backwards |
 | `driftwise seed [--demo]` | Create the bootstrap admin; `--demo` adds demo users, models and history (idempotent, ~15 s) |
 | `driftwise train MODEL [--algorithm] [--promote/--no-promote] [--feedback/--no-feedback]` | Train a version now (inline) and apply the promotion gate |
 | `driftwise promote MODEL VERSION [--reason]` | Point the `champion` alias at a version |

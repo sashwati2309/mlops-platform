@@ -25,7 +25,8 @@ Found by opening every screen on the running demo at 1440 px (dark and light) an
 
 ## Rule for everything new: it can be switched off
 
-Agreed with the owner. Built first in X-02, then used by every later row.
+Built in X-02a and used by every later row. How to add a part:
+[`frontend.md`](frontend.md#optional-parts-feature-switches).
 
 * **Settings → Features** (admins) lists one switch per part, with a sentence on what it does.
 * Off means: not in the menu or the command palette, its page says that it is off, and its API

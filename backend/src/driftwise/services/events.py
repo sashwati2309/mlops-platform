@@ -42,6 +42,7 @@ EVENT_TYPES = (
     "alert_channel.created",
     "alert_channel.updated",
     "alert_channel.deleted",
+    "feature.changed",
 )
 
 

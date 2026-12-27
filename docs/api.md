@@ -50,7 +50,7 @@ Roles are ordered **viewer < editor < admin**:
 
 An API key acts with the role of the user who created it, with one exception: keys are machine
 credentials, so the **session-only** routes — `/api-keys`, `/users` and `/alert-channels`
-(all methods) and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
+(all methods), `PATCH /system/features/{key}` and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
 A leaked key can therefore never mint its own successor or touch accounts.
 
 ```bash
@@ -828,6 +828,8 @@ model version they registered; `GET /runs/{run_id}` adds `metric_history` and th
 | PATCH / DELETE | `/users/{id}` | admin |
 | GET / POST | `/api-keys` | editor (own keys; admins see all) |
 | DELETE | `/api-keys/{id}` | editor (revoke) |
+| GET | `/system/features` | viewer |
+| PATCH | `/system/features/{key}` | admin, session only |
 | GET / POST | `/alert-channels` | admin |
 | PATCH / DELETE | `/alert-channels/{id}` | admin |
 | POST | `/alert-channels/{id}/test` | admin |

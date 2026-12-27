@@ -32,6 +32,9 @@ export const api = {
 
   // 7.2 system
   systemInfo: () => http.get<T.SystemInfo>("/system/info"),
+  listFeatures: () => http.get<T.Feature[]>("/system/features"),
+  updateFeature: (key: T.FeatureKey, enabled: boolean) =>
+    http.patch<T.Feature>(`/system/features/${key}`, { enabled }),
   systemHealth: () => http.get<T.SystemHealth>("/system/health"),
 
   // 7.3 overview

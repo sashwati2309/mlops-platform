@@ -18,6 +18,7 @@ import { Link } from "react-router";
 import { Sparkline } from "@/components/charts/sparkline";
 import { TrafficCharts } from "@/components/charts/traffic-charts";
 import { EventItem } from "@/components/common/event-item";
+import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -298,11 +299,13 @@ export default function OverviewPage() {
         description="Fleet health at a glance: traffic, live accuracy against ground truth, drift and the state of the closed loop."
         actions={
           <>
-            <Button variant="secondary" size="sm" asChild>
-              <Link to="/playground">
-                <SquareTerminal /> Playground
-              </Link>
-            </Button>
+            <IfFeature feature="playground">
+              <Button variant="secondary" size="sm" asChild>
+                <Link to="/playground">
+                  <SquareTerminal /> Playground
+                </Link>
+              </Button>
+            </IfFeature>
             <PermissionGate capability="train">
               <Button variant="primary" size="sm" asChild>
                 <Link to="/jobs?launch=train">

@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { ConfusionMatrix } from "@/components/charts/confusion-matrix";
 import { ImportanceBars } from "@/components/charts/importance-bars";
 import { formatActor } from "@/components/common/event-item";
+import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -258,12 +259,17 @@ export default function VersionDetailPage() {
                 <span className="text-muted-foreground">MLflow run</span>
                 {v.run_id ? (
                   <span className="flex items-center gap-1">
-                    <Link
-                      to={`/runs/${v.run_id}`}
-                      className="font-mono text-xs text-brand hover:underline"
+                    <IfFeature
+                      feature="experiments"
+                      fallback={<span className="font-mono text-xs">{v.run_id.slice(0, 12)}…</span>}
                     >
-                      {v.run_id.slice(0, 12)}…
-                    </Link>
+                      <Link
+                        to={`/runs/${v.run_id}`}
+                        className="font-mono text-xs text-brand hover:underline"
+                      >
+                        {v.run_id.slice(0, 12)}…
+                      </Link>
+                    </IfFeature>
                     <CopyButton value={v.run_id} label="Copy run id" />
                   </span>
                 ) : (

@@ -314,3 +314,14 @@ story stays coherent.
 
 `npm run test:coverage` enforces global thresholds (lines/statements 70 %, functions 65 %,
 branches 60 %).
+
+## Optional parts (feature switches)
+
+The list lives in `backend/src/driftwise/services/features.py`. To add a part:
+
+1. Backend: set `available=True` for its entry and put `dependencies=[require_feature("key")]` on its
+   router or routes.
+2. Console: wrap its routes with `gated("key", …)` in `router.tsx`, set `feature: "key"` on its entry in
+   `nav.ts`, and wrap buttons, cards and tabs elsewhere in `<IfFeature feature="key">`.
+3. Mock API: add it to `FEATURES` in `src/mocks/db.ts`.
+4. Docs: add a row to the table in the user guide under *Features*.

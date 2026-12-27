@@ -316,6 +316,8 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("DELETE", f"{API}/alert-channels/{{channel_id}}"): "admin",
     ("POST", f"{API}/alert-channels/{{channel_id}}/test"): "admin",
     ("GET", f"{API}/system/health"): "viewer",
+    ("GET", f"{API}/system/features"): "viewer",
+    ("PATCH", f"{API}/system/features/{{key}}"): "admin",
     ("POST", f"{API}/auth/password"): "viewer",
     ("GET", f"{API}/events"): "viewer",
     ("GET", f"{API}/overview"): "viewer",

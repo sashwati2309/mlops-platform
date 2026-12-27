@@ -50,6 +50,7 @@ const ROUTES: { path: string; as?: Role }[] = [
   { path: "/settings/api-keys" },
   { path: "/settings/users" },
   { path: "/settings/alerts" },
+  { path: "/settings/features" },
   { path: "/settings/system" },
   // Viewers: read-only pages must not provoke 403s (e.g. listing API keys).
   { path: "/", as: "viewer" },

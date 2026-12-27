@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import jwt
 from fastapi import Depends, Request, Security
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from driftwise.db.models import User
 from driftwise.errors import AuthenticationError, PermissionDeniedError
-from driftwise.services import security, users
+from driftwise.services import features, security, users
 from driftwise.services.context import AppContext
 
 bearer_scheme = HTTPBearer(
@@ -140,3 +140,17 @@ Admin = Annotated[Principal, Depends(require_role("admin"))]
 ViewerSession = Annotated[Principal, Depends(require_session("viewer"))]
 EditorSession = Annotated[Principal, Depends(require_session("editor"))]
 AdminSession = Annotated[Principal, Depends(require_session("admin"))]
+
+
+def require_feature(key: str) -> Any:
+    """Route dependency: ``403 feature_disabled`` while an optional part is switched off.
+
+    Put it on the router or in ``dependencies=[...]`` of a route. The caller is authenticated
+    first, so an anonymous request still gets a 401.
+    """
+
+    def dependency(_: Viewer, ctx: CtxDep, session: SessionDep) -> None:
+        features.ensure_enabled(session, ctx.settings, key)
+
+    dependency.__name__ = f"require_feature_{key}"
+    return Depends(dependency)

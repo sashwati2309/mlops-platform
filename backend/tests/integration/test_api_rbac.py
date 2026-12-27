@@ -66,6 +66,7 @@ ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("PATCH", "/alert-channels/999", {"enabled": False}, "admin"),
     ("DELETE", "/alert-channels/999", None, "admin"),
     ("POST", "/alert-channels/999/test", None, "admin"),
+    ("PATCH", "/system/features/playground", {"enabled": True}, "admin"),
 ]
 
 
@@ -103,6 +104,7 @@ SESSION_ONLY: list[tuple[str, str, dict[str, Any] | None]] = [
     ("PATCH", "/alert-channels/999", {"enabled": False}),
     ("DELETE", "/alert-channels/999", None),
     ("POST", "/alert-channels/999/test", None),
+    ("PATCH", "/system/features/playground", {"enabled": True}),
     ("POST", "/auth/password", {"current_password": "x", "new_password": "longenough"}),
 ]
 

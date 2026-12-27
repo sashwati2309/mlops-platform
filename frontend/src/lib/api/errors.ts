@@ -100,6 +100,8 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
     "This account is disabled. Ask a workspace admin to reactivate it.",
   ),
   forbidden: keep("Not allowed"),
+  feature_disabled: keep("Switched off"),
+  feature_locked: keep("Fixed by the server"),
   session_required: fixed(
     "Sign in to do this",
     "API keys can't manage API keys, users, alert channels or passwords. Sign in to the console with your account and try again.",

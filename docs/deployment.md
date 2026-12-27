@@ -296,6 +296,15 @@ docker compose up -d --wait
    schema in the `mlflow` database the same way.
 4. **Rollback:** check out the previous tag (or image tag), restore the backup taken in step 2,
    and `docker compose up -d`. Restoring is required if the new version migrated the database.
+   Without a backup, step the database back *before* you check out the older version. The older
+   version's number is in the table in [`STATUS.md`](STATUS.md#branches):
+
+   ```bash
+   docker compose stop api worker
+   docker compose run --rm api migrate --to 0006 --yes
+   ```
+
+   Data that only the newer version knows, such as saved feature switches, is deleted.
 
 Base images (`postgres:16-alpine`, `rustfs/rustfs:1.1.0`) are pinned by tag; `docker compose pull` picks up their
 patch releases. Major Postgres upgrades (16 → 17) need a dump and restore.
