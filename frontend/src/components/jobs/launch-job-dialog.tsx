@@ -29,7 +29,8 @@ import { useCreateJob, useModel, useModels } from "@/lib/api/hooks";
 import type { Algorithm, JobParams, LaunchableJobType } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
-export type LaunchableJob = Exclude<LaunchableJobType, "seed_demo">;
+/** Accuracy checks start from the model's monitoring tab: they take no settings. */
+export type LaunchableJob = Exclude<LaunchableJobType, "seed_demo" | "accuracy_check">;
 
 const TYPES: { value: LaunchableJob; label: string; description: string; icon: LucideIcon }[] = [
   {

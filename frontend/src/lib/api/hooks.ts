@@ -40,6 +40,7 @@ export const qk = {
   driftTimeline: (name: string, days: number) =>
     ["models", name, "drift", "timeline", days] as const,
   driftReport: (id: number) => ["drift", "reports", id] as const,
+  accuracy: (name: string, days: number) => ["models", name, "accuracy", days] as const,
   monitoring: ["monitoring", "summary"] as const,
   policy: (name: string) => ["models", name, "policy"] as const,
   experiments: ["experiments"] as const,
@@ -355,6 +356,28 @@ export function useRunDriftCheck(name: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: T.DriftCheckJobParams = {}) => api.runDriftCheck(name, body),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+}
+
+/**
+ * Live accuracy state and checks (part `accuracy_alerts`). Pass `enabled: false` while the part
+ * is off, so a switched-off workspace makes no request that is bound to fail.
+ */
+export function useAccuracy(name: string | undefined, days = 14, enabled = true) {
+  return useQuery({
+    queryKey: qk.accuracy(name ?? "", days),
+    queryFn: () => api.accuracy(name!, days),
+    enabled: !!name && enabled,
+    staleTime: MINUTE,
+  });
+}
+
+/** Queue an accuracy check of the champion now. */
+export function useRunAccuracyCheck(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.createJob({ type: "accuracy_check", model_name: name, params: {} }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["jobs"] }),
   });
 }

@@ -338,6 +338,30 @@ const EMPTY_CARD: T.ModelCardText = {
   updated_by: null,
 };
 
+const pct = (v: number | null) => (v === null ? "n/a" : `${(v * 100).toFixed(1)}%`);
+
+/** `AccuracyRule.threshold` in `core/quality.py`: the stricter rule wins, rounded. */
+export function accuracyThreshold(
+  floor: number | null,
+  drop: number | null,
+  baseline: number | null,
+): number | null {
+  const candidates: number[] = [];
+  if (floor !== null) candidates.push(floor);
+  if (drop !== null && baseline !== null) candidates.push(Math.max(0, baseline - drop));
+  return candidates.length ? round(Math.max(...candidates), 6) : null;
+}
+
+/** `transition` in `core/quality.py`: events only when the decided state changes. */
+export function accuracyTransition(
+  previous: T.AccuracyCheckStatus | null,
+  current: T.AccuracyCheckStatus,
+): "dropped" | "recovered" | null {
+  if (current === "low" && previous !== "low") return "dropped";
+  if (current === "ok" && previous === "low") return "recovered";
+  return null;
+}
+
 /** Mirrors the parts that are built in `services/features.py`. */
 const FEATURES: T.Feature[] = (
   [
@@ -386,6 +410,12 @@ const FEATURES: T.Feature[] = (
       true,
     ],
     [
+      "accuracy_alerts",
+      "Accuracy alerts",
+      "Alerts or retrains when live accuracy falls, not only when the input data drifts.",
+      true,
+    ],
+    [
       "ai_insights",
       "Insights",
       "Short notes next to key charts and tables. Rule-based without an AI service; with one, they send summary numbers (never prediction rows) to it.",
@@ -430,12 +460,14 @@ export class MockDb {
   private loggedProbabilities = new Map<string, number[]>();
   jobs: JobRec[] = [];
   reports: ReportRec[] = [];
+  /** Live accuracy checks of every model, oldest first (part `accuracy_alerts`). */
+  accuracyChecks: T.AccuracyCheck[] = [];
   events: T.Event[] = [];
   runs: RunRec[] = [];
   datasets: DatasetRec[] = [];
   /** Failed sign-in timestamps per lower-cased email (login rate limiting). */
   loginFailures: Record<string, number[]> = {};
-  private seq = { job: 0, report: 0, event: 0, user: 0, key: 0, dataset: 0 };
+  private seq = { job: 0, report: 0, event: 0, user: 0, key: 0, dataset: 0, accuracy: 0 };
   private pendingEvents: Omit<T.Event, "id">[] = [];
 
   constructor(now = Date.now()) {
@@ -573,6 +605,12 @@ export class MockDb {
       guardrail_metrics: DEFAULT_GUARDRAILS.metrics,
       guardrail_tolerance: DEFAULT_GUARDRAILS.tolerance,
       include_feedback: true,
+      accuracy_enabled: true,
+      accuracy_floor: null,
+      accuracy_drop: 0.05,
+      accuracy_window_hours: 24,
+      accuracy_min_labels: 30,
+      accuracy_action: "alert",
       updated_at: iso(createdMs + 10 * MIN),
       updated_by: ADMIN,
       ...story.policy,
@@ -778,6 +816,224 @@ export class MockDb {
       }
     }
     m.updatedMs = Math.max(m.createdMs, ...m.versions.map((v) => v.promotedMs ?? v.createdMs));
+    this.buildAccuracyHistory(m, reportTimes);
+  }
+
+  /** Scheduled accuracy checks alongside the drift checks, with their state-change events. */
+  private buildAccuracyHistory(m: ModelRec, times: number[]) {
+    let state: T.AccuracyCheckStatus | null = null;
+    for (const t of times) {
+      const version = this.versionAt(m, t);
+      const check = this.judgeAccuracy(m, {
+        at: t + 2500,
+        version,
+        ...this.labelCounts(m, t - m.policy.accuracy_window_hours! * H, t),
+      });
+      this.accuracyChecks.push(check);
+      const change = accuracyTransition(state, check.status);
+      if (change) this.event({ ...this.accuracyEvent(m, check, change), at: t + 3500 });
+      if (check.status === "ok" || check.status === "low") state = check.status;
+    }
+  }
+
+  /** The champion at a time: the version promoted last before it. */
+  private versionAt(m: ModelRec, t: number): VersionRec | null {
+    let best: VersionRec | null = null;
+    for (const v of m.versions)
+      if (v.promotedMs !== null && v.promotedMs <= t && (!best || v.promotedMs > best.promotedMs!))
+        best = v;
+    return best;
+  }
+
+  /**
+   * Labelled and correct predictions made in `[from, to)`. The generated history counts right
+   * answers at the story's expected accuracy rather than the sampled one, so that the demo's
+   * accuracy state follows the story instead of flickering around the threshold.
+   */
+  private labelCounts(m: ModelRec, from: number, to: number) {
+    let n = 0;
+    let expected = 0;
+    for (const b of m.buckets)
+      if (b.t >= from && b.t < to) {
+        n += b.labeled;
+        expected += m.story
+          ? b.labeled * m.story.accuracy((this.bootMs - b.t - H / 2) / H, m.retrainedHoursAgo)
+          : b.correct;
+      }
+    let ok = Math.round(expected);
+    for (const p of m.live) {
+      const pt = Date.parse(p.created_at);
+      if (p.label && pt >= from && pt < to) {
+        n++;
+        if (p.correct) ok++;
+      }
+    }
+    return { n, ok };
+  }
+
+  /** Same rule as `core/quality.py`: the stricter of floor and drop, too few labels decide nothing. */
+  private judgeAccuracy(
+    m: ModelRec,
+    c: { at: number; version: VersionRec | null; n: number; ok: number; jobId?: number },
+  ): T.AccuracyCheck {
+    const p = m.policy;
+    const baseline = c.version?.metrics.accuracy ?? null;
+    const threshold = accuracyThreshold(
+      p.accuracy_floor ?? null,
+      p.accuracy_drop ?? null,
+      baseline,
+    );
+    const accuracy = c.n ? round(c.ok / c.n, 4) : null;
+    const status: T.AccuracyCheckStatus = !c.version
+      ? "no_champion"
+      : threshold === null
+        ? "no_threshold"
+        : c.n < (p.accuracy_min_labels ?? 30)
+          ? "insufficient_labels"
+          : accuracy! < threshold
+            ? "low"
+            : "ok";
+    const windowMs = (p.accuracy_window_hours ?? 24) * H;
+    return {
+      id: ++this.seq.accuracy,
+      model_name: m.name,
+      model_version: c.version?.version ?? null,
+      job_id: c.jobId ?? null,
+      created_at: iso(c.at),
+      window_start: iso(c.at - windowMs),
+      window_end: iso(c.at),
+      n_labeled: c.version ? c.n : 0,
+      n_correct: c.version ? c.ok : 0,
+      accuracy: c.version ? accuracy : null,
+      baseline,
+      threshold,
+      status,
+    };
+  }
+
+  private accuracyEvent(
+    m: ModelRec,
+    c: T.AccuracyCheck,
+    change: "dropped" | "recovered",
+  ): Omit<T.Event, "id" | "created_at"> {
+    const alert = m.policy.accuracy_action !== "retrain";
+    const why = `${pct(c.accuracy)} of ${c.n_labeled} labelled predictions of v${c.model_version} in the last ${m.policy.accuracy_window_hours} h were right`;
+    return {
+      type: change === "dropped" ? "accuracy.dropped" : "accuracy.recovered",
+      severity: change === "dropped" ? (alert ? "warning" : "info") : "success",
+      model_name: m.name,
+      title:
+        change === "dropped"
+          ? `Live accuracy fell on ${m.displayName}`
+          : `Live accuracy recovered on ${m.displayName}`,
+      message:
+        change === "dropped"
+          ? `${why}, below the threshold of ${pct(c.threshold)}`
+          : `${why}, at or above the threshold of ${pct(c.threshold)}`,
+      payload: {
+        check_id: c.id,
+        model_version: c.model_version,
+        accuracy: c.accuracy,
+        threshold: c.threshold,
+        baseline: c.baseline,
+        n_labeled: c.n_labeled,
+      },
+      actor: SCHEDULER,
+    };
+  }
+
+  /** A live `accuracy_check` job: judge the last window, record, alert, maybe retrain. */
+  private applyAccuracyCheck(m: ModelRec, job: JobRec): T.JobResult {
+    const params = job.params as T.AccuracyCheckJobParams;
+    const now = Date.now();
+    const hours = params.window_hours ?? m.policy.accuracy_window_hours ?? 24;
+    const version = m.versions.find((v) => v.aliases.includes("champion")) ?? null;
+    const previous = [...this.accuracyChecks]
+      .reverse()
+      .find((c) => c.model_name === m.name && (c.status === "ok" || c.status === "low"));
+    const counts = this.labelCounts(m, now - hours * H, now + 1);
+    const policy = m.policy;
+    const check = this.judgeAccuracy(
+      params.min_labels
+        ? { ...m, policy: { ...policy, accuracy_min_labels: params.min_labels } }
+        : m,
+      { at: now, version, ...counts, jobId: job.id },
+    );
+    this.accuracyChecks.push(check);
+    const change = accuracyTransition(previous?.status ?? null, check.status);
+    if (change) this.addEvent({ ...this.accuracyEvent(m, check, change), actor: job.created_by });
+    let retrainJobId: number | null = null;
+    const busy = this.jobs.some(
+      (j) =>
+        j.model_name === m.name &&
+        (j.type === "retrain_pipeline" || j.type === "train") &&
+        (j.status === "queued" || j.status === "running"),
+    );
+    if (check.status === "low" && policy.accuracy_action !== "alert" && !busy) {
+      const rj = this.enqueue({
+        type: "retrain_pipeline",
+        model: m,
+        params: { accuracy_check_id: check.id, include_feedback: policy.include_feedback },
+        createdBy: AUTOPILOT,
+        trigger: "accuracy",
+      });
+      retrainJobId = rj.id;
+      this.addEvent({
+        type: "retrain.triggered",
+        severity: "info",
+        model_name: m.name,
+        title: `Retraining triggered for ${m.displayName}`,
+        message: `Live accuracy ${pct(check.accuracy)} fell below ${pct(check.threshold)}`,
+        payload: { job_id: rj.id, check_id: check.id, reason: "accuracy" },
+        actor: AUTOPILOT,
+      });
+    }
+    return {
+      check_id: check.id,
+      status: check.status,
+      model_version: check.model_version ?? undefined,
+      accuracy: check.accuracy,
+      threshold: check.threshold,
+      n_labeled: check.n_labeled,
+      transition: change,
+      retrain_job_id: retrainJobId,
+    };
+  }
+
+  /** GET /models/{name}/accuracy */
+  accuracyStatus(m: ModelRec, days: number): T.AccuracyStatus {
+    const mine = this.accuracyChecks.filter((c) => c.model_name === m.name);
+    const since = Date.now() - days * 24 * H;
+    const decisive = [...mine].reverse().find((c) => c.status === "ok" || c.status === "low");
+    let since_: string | null = null;
+    if (decisive) {
+      since_ = decisive.created_at;
+      for (let i = mine.indexOf(decisive); i >= 0; i--) {
+        const c = mine[i]!;
+        if (c.status === decisive.status) since_ = c.created_at;
+        else if (c.status === "ok" || c.status === "low") break;
+      }
+    }
+    const champ = m.versions.find((v) => v.aliases.includes("champion")) ?? null;
+    const baseline = champ?.metrics.accuracy ?? null;
+    const p = m.policy;
+    return {
+      model_name: m.name,
+      state: decisive ? (decisive.status as "ok" | "low") : "unknown",
+      state_since: since_,
+      state_version: decisive?.model_version ?? null,
+      enabled: p.accuracy_enabled ?? true,
+      action: p.accuracy_action ?? "alert",
+      floor: p.accuracy_floor ?? null,
+      drop: p.accuracy_drop ?? null,
+      window_hours: p.accuracy_window_hours ?? 24,
+      min_labels: p.accuracy_min_labels ?? 30,
+      champion_version: champ?.version ?? null,
+      baseline,
+      threshold: accuracyThreshold(p.accuracy_floor ?? null, p.accuracy_drop ?? null, baseline),
+      latest: mine.at(-1) ?? null,
+      checks: mine.filter((c) => Date.parse(c.created_at) >= since),
+    };
   }
 
   private buildVersion(m: ModelRec, spec: VersionSpec, retrainAt: number | null) {
@@ -1693,6 +1949,7 @@ export class MockDb {
       simulate_traffic: 7_000,
       seed_demo: 9_000,
       batch_predict: 6_000,
+      accuracy_check: 3_000,
     };
     const job: JobRec = {
       id: ++this.seq.job,
@@ -1796,7 +2053,11 @@ export class MockDb {
       const { shifts, windowHours } = driftPlan();
       const preview = this.makeReport(m, Date.now(), shifts, windowHours);
       this.seq.report--; // preview only; real id assigned on completion
-      const force = job.type === "retrain_pipeline" && !!(job.params as T.RetrainJobParams).force;
+      const retrainParams = job.params as T.RetrainJobParams;
+      // A retrain queued by an accuracy check trains whatever the drift check finds.
+      const force =
+        job.type === "retrain_pipeline" &&
+        (!!retrainParams.force || retrainParams.accuracy_check_id !== undefined);
       const willTrain = job.type === "retrain_pipeline" && (preview.datasetDrift || force);
       const plan = willTrain ? trainPlan(0.35) : null;
       const driftLines = this.driftLogs(
@@ -1866,6 +2127,12 @@ export class MockDb {
       const lf = Number(p.label_fraction ?? 0.5);
       job.plannedLogs = this.simulateLogs(m, n, drift, feats, lf);
       job.effect = () => this.applySimulate(m, n, drift, feats, lf);
+    } else if (job.type === "accuracy_check") {
+      job.plannedLogs = [
+        [0, `INFO  Counting labelled predictions of the champion of ${m.name}`],
+        [1, "INFO  job finished"],
+      ];
+      job.effect = () => this.applyAccuracyCheck(m, job);
     } else if (job.type === "batch_predict") {
       const p = job.params as T.BatchPredictJobParams;
       job.plannedLogs = [

@@ -378,7 +378,7 @@ export interface UpdateModelRequest {
   description?: string;
 }
 
-export type JobTrigger = "manual" | "schedule" | "drift" | "api" | "seed";
+export type JobTrigger = "manual" | "schedule" | "drift" | "accuracy" | "api" | "seed";
 
 export interface ModelVersion {
   version: number;
@@ -522,7 +522,13 @@ export interface RunDetail extends Run {
 // ---------------------------------------------------------------------------
 
 export type JobType =
-  "train" | "drift_check" | "retrain_pipeline" | "simulate_traffic" | "seed_demo" | "batch_predict";
+  | "train"
+  | "drift_check"
+  | "retrain_pipeline"
+  | "simulate_traffic"
+  | "seed_demo"
+  | "batch_predict"
+  | "accuracy_check";
 /** What POST /jobs accepts; a batch starts with an upload instead. */
 export type LaunchableJobType = Exclude<JobType, "batch_predict">;
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -574,6 +580,13 @@ export interface DriftCheckJobParams {
 
 export interface RetrainJobParams extends DriftCheckJobParams, TrainJobParams {
   force?: boolean;
+  /** Set when an accuracy check queued the retrain. */
+  accuracy_check_id?: number;
+}
+
+export interface AccuracyCheckJobParams {
+  window_hours?: number;
+  min_labels?: number;
 }
 
 export interface SimulateTrafficJobParams {
@@ -596,6 +609,7 @@ export type JobParams =
   | TrainJobParams
   | DriftCheckJobParams
   | RetrainJobParams
+  | AccuracyCheckJobParams
   | SimulateTrafficJobParams
   | BatchPredictJobParams
   | Record<string, unknown>;
@@ -612,6 +626,11 @@ export interface JobResult {
   drift_share?: number;
   retrain_job_id?: number | null;
   skipped?: boolean;
+  // accuracy_check (also `retrain_job_id`)
+  check_id?: number;
+  status?: AccuracyCheckStatus;
+  accuracy?: number | null;
+  threshold?: number | null;
   // simulate_traffic
   n?: number;
   labeled?: number;
@@ -876,11 +895,67 @@ export interface Policy {
   guardrail_metrics?: string[];
   guardrail_tolerance?: number;
   include_feedback: boolean;
+  /** Live accuracy checks (part `accuracy_alerts`); absent from older APIs. */
+  accuracy_enabled?: boolean;
+  /** Lowest acceptable live accuracy (0–1); null = no absolute floor. */
+  accuracy_floor?: number | null;
+  /** Largest allowed fall below the champion's hold-out accuracy, in accuracy points. */
+  accuracy_drop?: number | null;
+  accuracy_window_hours?: number;
+  accuracy_min_labels?: number;
+  accuracy_action?: AccuracyAction;
   updated_at: ISODateString | null;
   updated_by: string | null;
 }
 
 export type PolicyUpdate = Omit<Policy, "model_name" | "updated_at" | "updated_by">;
+
+// --- live accuracy checks (X-10b) -------------------------------------------
+
+export type AccuracyAction = "alert" | "retrain" | "both";
+export type AccuracyCheckStatus =
+  "ok" | "low" | "insufficient_labels" | "no_threshold" | "no_champion";
+export type AccuracyState = "ok" | "low" | "unknown";
+
+/** GET /models/{name}/accuracy → checks */
+export interface AccuracyCheck {
+  id: number;
+  model_name: string;
+  /** The champion whose labelled predictions were counted. */
+  model_version: number | null;
+  job_id: number | null;
+  created_at: ISODateString;
+  window_start: ISODateString;
+  window_end: ISODateString;
+  n_labeled: number;
+  n_correct: number;
+  accuracy: number | null;
+  /** The version's accuracy on its hold-out data. */
+  baseline: number | null;
+  /** Below this the check is `low` (the stricter of floor and drop). */
+  threshold: number | null;
+  status: AccuracyCheckStatus;
+}
+
+/** GET /models/{name}/accuracy */
+export interface AccuracyStatus {
+  model_name: string;
+  state: AccuracyState;
+  state_since: ISODateString | null;
+  state_version: number | null;
+  enabled: boolean;
+  action: AccuracyAction;
+  floor: number | null;
+  drop: number | null;
+  window_hours: number;
+  min_labels: number;
+  champion_version: number | null;
+  baseline: number | null;
+  threshold: number | null;
+  latest: AccuracyCheck | null;
+  /** Oldest first. */
+  checks: AccuracyCheck[];
+}
 
 export type EventSeverity = "info" | "success" | "warning" | "error";
 
@@ -895,6 +970,8 @@ export type EventType =
   | "model.card_updated"
   | "drift.detected"
   | "drift.cleared"
+  | "accuracy.dropped"
+  | "accuracy.recovered"
   | "retrain.triggered"
   | "job.failed"
   | "dataset.uploaded"

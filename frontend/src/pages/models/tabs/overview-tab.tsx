@@ -14,7 +14,7 @@ import { ErrorState } from "@/components/common/states";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { usePerformance, useTraffic } from "@/lib/api/hooks";
+import { useAccuracy, useFeature, usePerformance, useTraffic } from "@/lib/api/hooks";
 import type { ModelDetail } from "@/lib/api/types";
 import {
   formatDate,
@@ -41,7 +41,11 @@ const METRICS = [
 export function OverviewTab({ model }: { model: ModelDetail }) {
   const perf = usePerformance(model.name, 14);
   const traffic = useTraffic(model.name, 24, 60);
+  const accuracyOn = useFeature("accuracy_alerts") === true;
+  const accuracy = useAccuracy(model.name, 1, accuracyOn);
   const champ = model.champion;
+  // The line shows the threshold the next check of the current champion will use.
+  const threshold = accuracyOn && accuracy.data?.enabled ? accuracy.data.threshold : null;
 
   const classTotals = model.class_names.map((c) => ({
     c,
@@ -119,7 +123,11 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
             ) : perf.isPending ? (
               <Skeleton className="h-[220px]" />
             ) : perf.data.some((p) => p.accuracy !== null) ? (
-              <AccuracyChart data={perf.data} offline={champ?.metrics.accuracy} />
+              <AccuracyChart
+                data={perf.data}
+                offline={champ?.metrics.accuracy}
+                threshold={threshold}
+              />
             ) : (
               <EmptyState
                 compact

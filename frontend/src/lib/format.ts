@@ -172,6 +172,7 @@ const JOB_TYPE_LABELS: Record<string, string> = {
   simulate_traffic: "Simulate traffic",
   seed_demo: "Seed demo",
   batch_predict: "Batch predictions",
+  accuracy_check: "Accuracy check",
 };
 
 export function humanizeJobType(type: string): string {
@@ -181,8 +182,13 @@ export function humanizeJobType(type: string): string {
 export function humanizeTrigger(trigger: string | null | undefined): string {
   if (!trigger) return EM_DASH;
   return (
-    { manual: "Manual", schedule: "Scheduled", drift: "Drift", api: "API", seed: "Seed" }[
-      trigger
-    ] ?? trigger
+    {
+      manual: "Manual",
+      schedule: "Scheduled",
+      drift: "Drift",
+      accuracy: "Accuracy",
+      api: "API",
+      seed: "Seed",
+    }[trigger] ?? trigger
   );
 }

@@ -988,9 +988,14 @@ export const handlers = [
         "retrain_pipeline",
         "simulate_traffic",
         "seed_demo",
+        "accuracy_check",
       ];
       if (!body || !valid.includes(body.type))
         return error(422, "validation_error", "Unknown job type.", { field: "type" });
+      if (body.type === "accuracy_check") {
+        const off = featureOff(db, "accuracy_alerts");
+        if (off) return off;
+      }
       const m = db.model(body.model_name);
       if (!m) return notFound(`Model '${body.model_name}'`);
       if (m.archivedMs !== null) return modelArchived(m.name);
@@ -1212,6 +1217,18 @@ export const handlers = [
   ),
 
   // --- monitoring ------------------------------------------------------------
+  http.get(
+    `${API}/models/:name/accuracy`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "accuracy_alerts");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      return HttpResponse.json(
+        db.accuracyStatus(m, intParam(new URL(request.url), "days", 14, 365)),
+      );
+    }),
+  ),
   http.get(
     `${API}/models/:name/drift/reports`,
     route<{ name: string }>("viewer", ({ db, params, request }) => {
@@ -1455,6 +1472,41 @@ export const handlers = [
         (body.guardrail_tolerance < 0 || body.guardrail_tolerance > 1)
       )
         errs.guardrail_tolerance = "Must be between 0 and 1.";
+      // Live accuracy rule (part `accuracy_alerts`), as `services/policies.py` checks it.
+      const accuracyKeys = [
+        "accuracy_enabled",
+        "accuracy_floor",
+        "accuracy_drop",
+        "accuracy_window_hours",
+        "accuracy_min_labels",
+        "accuracy_action",
+      ] as const;
+      const current = m.policy as unknown as Record<string, unknown>;
+      if (
+        accuracyKeys.some((k) => body[k] !== undefined && body[k] !== current[k]) &&
+        featureOff(db, "accuracy_alerts")
+      )
+        return featureOff(db, "accuracy_alerts")!;
+      const { accuracy_floor: floor, accuracy_drop: drop } = body;
+      if (floor != null && (floor < 0 || floor > 1))
+        errs.accuracy_floor = "Must be between 0 and 1.";
+      if (drop != null && (drop < 0 || drop > 0.5))
+        errs.accuracy_drop = "Must be between 0 and 0.5.";
+      const win = body.accuracy_window_hours;
+      if (win !== undefined && (!Number.isInteger(win) || win < 1 || win > 2160))
+        errs.accuracy_window_hours = "Must be between 1 and 2160.";
+      const labels = body.accuracy_min_labels;
+      if (labels !== undefined && (!Number.isInteger(labels) || labels < 1 || labels > 1_000_000))
+        errs.accuracy_min_labels = "Must be between 1 and 1000000.";
+      if (
+        body.accuracy_action !== undefined &&
+        !["alert", "retrain", "both"].includes(body.accuracy_action)
+      )
+        errs.accuracy_action = "Must be one of alert, retrain, both.";
+      const nextFloor = floor === undefined ? m.policy.accuracy_floor : floor;
+      const nextDrop = drop === undefined ? m.policy.accuracy_drop : drop;
+      if (nextFloor === null && nextDrop === null && !errs.accuracy_floor)
+        errs.accuracy_floor = "set an absolute floor, an allowed drop or both";
       if (Object.keys(errs).length)
         return error(422, "validation_error", "Policy is invalid.", { fields: errs });
       const changed = Object.entries(body)

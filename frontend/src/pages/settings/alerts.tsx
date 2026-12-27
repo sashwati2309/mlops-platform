@@ -71,6 +71,7 @@ const SEVERITY_LABELS: Record<AlertMinSeverity, string> = {
 
 const GROUPS: { value: string; label: string }[] = [
   { value: "drift.", label: "Drift" },
+  { value: "accuracy.", label: "Live accuracy" },
   { value: "job.", label: "Job failures" },
   { value: "model.", label: "Models & versions" },
   { value: "retrain.", label: "Retraining" },

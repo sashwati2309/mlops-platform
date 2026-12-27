@@ -123,6 +123,8 @@ export const api = {
     http.post<T.Job>(`/models/${enc(name)}/drift/check`, body),
   driftTimeline: (name: string, days = 30) =>
     http.get<T.DriftTimelinePoint[]>(`/models/${enc(name)}/drift/timeline`, { days }),
+  accuracy: (name: string, days = 14) =>
+    http.get<T.AccuracyStatus>(`/models/${enc(name)}/accuracy`, { days }),
   monitoringSummary: () => http.get<T.MonitoringSummaryRow[]>("/monitoring/summary"),
 
   // 7.9 datasets

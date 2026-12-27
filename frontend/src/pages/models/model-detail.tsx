@@ -17,6 +17,7 @@ import { LaunchJobDialog } from "@/components/jobs/launch-job-dialog";
 import { ArchiveDialog } from "@/components/models/archive-dialog";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
 import { IfFeature } from "@/components/common/feature-gate";
+import { ModelAccuracyBadge } from "@/components/models/accuracy-card";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
@@ -128,7 +129,10 @@ export default function ModelDetailPage() {
                 {archived ? (
                   <Badge variant="neutral">Archived</Badge>
                 ) : (
-                  <StatusBadge status={m.drift_status} />
+                  <>
+                    <StatusBadge status={m.drift_status} />
+                    <ModelAccuracyBadge name={m.name} />
+                  </>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">

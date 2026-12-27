@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Bot, Info, Lock, Radar, Save, ShieldCheck, Undo2 } from "lucide-react";
+import { Bot, Gauge, Info, Lock, Radar, Save, ShieldCheck, Undo2 } from "lucide-react";
 import { useEffect } from "react";
 import { Controller, useForm, useWatch, type Control, type FieldPath } from "react-hook-form";
 import { toast } from "sonner";
@@ -22,33 +22,75 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { toastError } from "@/lib/notify";
-import { useUpdatePolicy } from "@/lib/api/hooks";
+import { useFeature, useUpdatePolicy } from "@/lib/api/hooks";
 import { cn } from "@/lib/utils";
-import type { ModelDetail, PolicyUpdate } from "@/lib/api/types";
+import type { AccuracyAction, ModelDetail, PolicyUpdate } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
 import { metricLabel } from "@/lib/format";
 
-const policySchema = z.object({
-  enabled: z.boolean(),
-  drift_check_interval_minutes: z
-    .number()
-    .int()
-    .min(5, "At least 5 minutes")
-    .max(10080, "At most 7 days"),
-  window_hours: z.number().int().min(1, "At least 1 hour").max(720, "At most 30 days"),
-  min_samples: z.number().int().min(2, "At least 2 samples").max(1_000_000),
-  drift_share_threshold: z.number().gt(0).max(1),
-  ks_pvalue_threshold: z.number().gt(0).max(0.5),
-  psi_threshold: z.number().gt(0).max(2),
-  auto_retrain: z.boolean(),
-  auto_promote: z.boolean(),
-  promotion_metric: z.string().min(1),
-  promotion_min_delta: z.number().min(0).max(0.2),
-  // Optional: only present when the API exposes guardrails (W4 contract §7).
-  guardrail_metrics: z.array(z.string()).optional(),
-  guardrail_tolerance: z.number().min(0).max(1).optional(),
-  include_feedback: z.boolean(),
-});
+const policySchema = z
+  .object({
+    enabled: z.boolean(),
+    drift_check_interval_minutes: z
+      .number()
+      .int()
+      .min(5, "At least 5 minutes")
+      .max(10080, "At most 7 days"),
+    window_hours: z.number().int().min(1, "At least 1 hour").max(720, "At most 30 days"),
+    min_samples: z.number().int().min(2, "At least 2 samples").max(1_000_000),
+    drift_share_threshold: z.number().gt(0).max(1),
+    ks_pvalue_threshold: z.number().gt(0).max(0.5),
+    psi_threshold: z.number().gt(0).max(2),
+    auto_retrain: z.boolean(),
+    auto_promote: z.boolean(),
+    promotion_metric: z.string().min(1),
+    promotion_min_delta: z.number().min(0).max(0.2),
+    // Optional: only present when the API exposes guardrails (W4 contract §7).
+    guardrail_metrics: z.array(z.string()).optional(),
+    guardrail_tolerance: z.number().min(0).max(1).optional(),
+    include_feedback: z.boolean(),
+    // Optional: absent from APIs without accuracy alerts (part `accuracy_alerts`).
+    accuracy_enabled: z.boolean().optional(),
+    accuracy_floor: z.number().min(0, "At least 0 %").max(1, "At most 100 %").nullable().optional(),
+    accuracy_drop: z.number().min(0).max(0.5, "At most 50 points").nullable().optional(),
+    accuracy_window_hours: z
+      .number({ message: "Enter a number of hours" })
+      .int("Whole hours only")
+      .min(1, "At least 1 hour")
+      .max(2160, "At most 90 days")
+      .optional(),
+    accuracy_min_labels: z
+      .number({ message: "Enter a number of labels" })
+      .int("Whole labels only")
+      .min(1, "At least 1 label")
+      .max(1_000_000, "At most 1,000,000")
+      .optional(),
+    accuracy_action: z.enum(["alert", "retrain", "both"]).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.accuracy_floor === null && v.accuracy_drop === null)
+      ctx.addIssue({
+        code: "custom",
+        path: ["accuracy_floor"],
+        message: "Choose a floor, an allowed drop, or both.",
+      });
+  });
+
+/** Policy fields of the part `accuracy_alerts`; left out of a save while it is off. */
+const ACCURACY_FIELDS = [
+  "accuracy_enabled",
+  "accuracy_floor",
+  "accuracy_drop",
+  "accuracy_window_hours",
+  "accuracy_min_labels",
+  "accuracy_action",
+] as const;
+
+const ACCURACY_ACTIONS: { value: AccuracyAction; label: string }[] = [
+  { value: "alert", label: "Alert" },
+  { value: "retrain", label: "Retrain" },
+  { value: "both", label: "Alert and retrain" },
+];
 
 const GATE_METRICS = [
   "accuracy",
@@ -224,6 +266,215 @@ function SliderControl({
   );
 }
 
+/** A rule that can be switched off (stored as null): a checkbox and a slider. */
+function OptionalSliderControl({
+  control,
+  name,
+  label,
+  description,
+  fallback,
+  min,
+  max,
+  step,
+  format,
+  disabled,
+}: {
+  control: Control<PolicyUpdate>;
+  name: "accuracy_floor" | "accuracy_drop";
+  label: string;
+  description: string;
+  fallback: number;
+  min: number;
+  max: number;
+  step: number;
+  format: (v: number) => string;
+  disabled?: boolean;
+}) {
+  return (
+    <Controller
+      control={control}
+      name={name}
+      render={({ field }) => {
+        const on = field.value !== null && field.value !== undefined;
+        return (
+          <div className="grid gap-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor={`policy-${name}-on`} className="flex items-center gap-2 text-[13px]">
+                <Checkbox
+                  id={`policy-${name}-on`}
+                  checked={on}
+                  disabled={disabled}
+                  onCheckedChange={(checked) => field.onChange(checked ? fallback : null)}
+                />
+                <span className="font-medium">{label}</span>
+              </label>
+              <span className="tabular rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                {on ? format(Number(field.value)) : "off"}
+              </span>
+            </div>
+            <p className="-mt-1.5 text-[13px] text-muted-foreground">{description}</p>
+            {on && (
+              <Slider
+                id={`policy-${name}`}
+                thumbLabel={label}
+                min={min}
+                max={max}
+                step={step}
+                value={[Number(field.value)]}
+                onValueChange={([v]) => field.onChange(v)}
+                disabled={disabled}
+              />
+            )}
+          </div>
+        );
+      }}
+    />
+  );
+}
+
+/** "When live accuracy falls": the rule and what happens (part `accuracy_alerts`). */
+function AccuracyPolicyCard({
+  control,
+  register,
+  errors,
+  enabled,
+  disabled,
+}: {
+  control: Control<PolicyUpdate>;
+  register: ReturnType<typeof useForm<PolicyUpdate>>["register"];
+  errors: ReturnType<typeof useForm<PolicyUpdate>>["formState"]["errors"];
+  enabled: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Card className="xl:col-span-2">
+      <CardHeader>
+        <div className="flex gap-3">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-danger-soft text-danger">
+            <Gauge className="size-4" aria-hidden />
+          </span>
+          <div>
+            <CardTitle>Live accuracy</CardTitle>
+            <CardDescription>
+              What happens when the champion's labelled predictions are right less often
+            </CardDescription>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <SwitchField
+          control={control}
+          name="accuracy_enabled"
+          label="Scheduled accuracy checks"
+          description="Checked on the same schedule as drift. Only the champion's own predictions count."
+          disabled={disabled}
+        />
+        <div
+          className={
+            enabled
+              ? "grid gap-6 lg:grid-cols-2"
+              : "pointer-events-none grid gap-6 opacity-50 lg:grid-cols-2"
+          }
+        >
+          <div className="space-y-5">
+            <OptionalSliderControl
+              control={control}
+              name="accuracy_floor"
+              label="Absolute floor"
+              description="Live accuracy may never fall below this."
+              fallback={0.8}
+              min={0.5}
+              max={0.99}
+              step={0.01}
+              format={(v) => `${Math.round(v * 100)}%`}
+              disabled={disabled}
+            />
+            <OptionalSliderControl
+              control={control}
+              name="accuracy_drop"
+              label="Allowed drop"
+              description="How far live accuracy may fall below the champion's hold-out accuracy."
+              fallback={0.05}
+              min={0.005}
+              max={0.2}
+              step={0.005}
+              format={(v) => `−${(v * 100).toFixed(1)} pp`}
+              disabled={disabled}
+            />
+            {errors.accuracy_floor?.message && (
+              <p role="alert" className="text-[13px] text-danger">
+                {errors.accuracy_floor.message}
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">With both, the higher threshold counts.</p>
+          </div>
+          <div className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                label="Accuracy window (hours)"
+                htmlFor="policy-accuracy-window"
+                error={errors.accuracy_window_hours?.message}
+                hint="Predictions made in this time."
+              >
+                <Input
+                  id="policy-accuracy-window"
+                  type="number"
+                  min={1}
+                  max={2160}
+                  {...register("accuracy_window_hours", { valueAsNumber: true })}
+                  aria-invalid={!!errors.accuracy_window_hours}
+                />
+              </Field>
+              <Field
+                label="Minimum labels"
+                htmlFor="policy-accuracy-labels"
+                error={errors.accuracy_min_labels?.message}
+                hint="Fewer decide nothing."
+              >
+                <Input
+                  id="policy-accuracy-labels"
+                  type="number"
+                  min={1}
+                  {...register("accuracy_min_labels", { valueAsNumber: true })}
+                  aria-invalid={!!errors.accuracy_min_labels}
+                />
+              </Field>
+            </div>
+            <Field label="When it falls" htmlFor="policy-accuracy-action">
+              <Controller
+                control={control}
+                name="accuracy_action"
+                render={({ field }) => (
+                  <Select
+                    value={field.value ?? "alert"}
+                    onValueChange={field.onChange}
+                    disabled={disabled}
+                  >
+                    <SelectTrigger id="policy-accuracy-action">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ACCURACY_ACTIONS.map((a) => (
+                        <SelectItem key={a.value} value={a.value}>
+                          {a.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </Field>
+            <p className="text-xs text-muted-foreground">
+              An alert goes to the alert channels under Settings → Alerts. A retrain waits while
+              another runs, and for one window after a retrain.
+            </p>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function PolicyTab({ model }: { model: ModelDetail }) {
   const { can } = useAuth();
   const update = useUpdatePolicy(model.name);
@@ -240,9 +491,15 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
     form.reset(values);
   }, [model.policy, form]);
 
+  const accuracyOn = useFeature("accuracy_alerts") === true;
+  // Older APIs have no accuracy fields; then the card is hidden and they are never sent.
+  const hasAccuracy = model.policy.accuracy_enabled !== undefined;
+
   const onSubmit = form.handleSubmit(async (values) => {
+    const body = { ...values };
+    if (!accuracyOn) for (const key of ACCURACY_FIELDS) delete body[key];
     try {
-      const saved = await update.mutateAsync(values);
+      const saved = await update.mutateAsync(body);
       const { model_name: _a, updated_at: _c, updated_by: _d, ...next } = saved;
       form.reset(next);
       toast.success("Policy saved", {
@@ -253,9 +510,9 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
     }
   });
 
-  const [enabled, autoRetrain, autoPromote, primaryMetric] = useWatch({
+  const [enabled, autoRetrain, autoPromote, primaryMetric, accuracyEnabled] = useWatch({
     control: form.control,
-    name: ["enabled", "auto_retrain", "auto_promote", "promotion_metric"],
+    name: ["enabled", "auto_retrain", "auto_promote", "promotion_metric", "accuracy_enabled"],
   });
   // Older APIs have no guardrail fields; then the settings are hidden and never sent.
   const hasGuardrails = model.policy.guardrail_metrics !== undefined;
@@ -516,6 +773,16 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
             )}
           </CardContent>
         </Card>
+
+        {accuracyOn && hasAccuracy && (
+          <AccuracyPolicyCard
+            control={form.control}
+            register={form.register}
+            errors={errors}
+            enabled={!!accuracyEnabled}
+            disabled={!editable}
+          />
+        )}
       </fieldset>
 
       <div

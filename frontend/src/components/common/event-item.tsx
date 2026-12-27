@@ -21,6 +21,8 @@ import {
   Radar,
   RefreshCcw,
   Boxes,
+  TrendingDown,
+  TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import { createElement } from "react";
@@ -41,6 +43,8 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   "model.card_updated": FileText,
   "drift.detected": Radar,
   "drift.cleared": CheckCircle2,
+  "accuracy.dropped": TrendingDown,
+  "accuracy.recovered": TrendingUp,
   "retrain.triggered": RefreshCcw,
   "job.failed": XCircle,
   "dataset.uploaded": Database,

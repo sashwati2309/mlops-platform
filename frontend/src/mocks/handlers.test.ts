@@ -639,3 +639,77 @@ describe("backend error codes", () => {
     expect(mockErrorResponse("nope").status).toBe(500);
   });
 });
+
+describe("live accuracy (X-10b)", () => {
+  it("reports the state, the rule and the checks", async () => {
+    asViewer();
+    const wine = await api.accuracy("wine-cultivar-classifier", 14);
+    expect(wine.state).toBe("low");
+    expect(wine.action).toBe("alert");
+    expect(wine.window_hours).toBe(48);
+    expect(wine.threshold).toBeCloseTo(wine.baseline! - 0.05, 6);
+    expect(wine.checks.length).toBeGreaterThan(10);
+    expect(wine.latest?.id).toBe(wine.checks.at(-1)!.id);
+    const iris = await api.accuracy("iris-classifier", 14);
+    expect(iris.state).toBe("ok");
+    expect(iris.checks.map((c) => c.status)).toContain("low"); // the dip under drift
+    const types = getDb()
+      .events.filter((e) => e.model_name === "iris-classifier" && e.type.startsWith("accuracy."))
+      .map((e) => e.type);
+    expect(types).toEqual(["accuracy.dropped", "accuracy.recovered"]);
+    await expect(api.accuracy("nope")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("runs a check job that alerts on a fall and retrains when the policy says so", async () => {
+    const db = getDb();
+    const m = db.model("iris-classifier")!;
+    m.policy.accuracy_floor = 0.99; // the champion now falls short
+    m.policy.accuracy_action = "both";
+    asEditor();
+    const job = await api.createJob({ type: "accuracy_check", model_name: m.name, params: {} });
+    const t0 = Date.now();
+    for (const t of [10, 12, 30, 32]) db.tick(t0 + t * 60_000);
+    const done = db.jobs.find((j) => j.id === job.id)!;
+    expect(done.status).toBe("succeeded");
+    expect(done.result).toMatchObject({ status: "low", transition: "dropped" });
+    const retrain = db.jobs.find((j) => j.id === done.result!.retrain_job_id)!;
+    expect(retrain).toMatchObject({ type: "retrain_pipeline", trigger: "accuracy" });
+    expect(db.events.filter((e) => e.type === "accuracy.dropped").at(-1)).toMatchObject({
+      model_name: m.name,
+      severity: "warning",
+    });
+  });
+
+  it("validates the rule and refuses everything while switched off", async () => {
+    asEditor();
+    const policy = await api.getPolicy("iris-classifier");
+    const { model_name: _m, updated_at: _u, updated_by: _b, ...body } = policy;
+    await expect(
+      api.updatePolicy("iris-classifier", { ...body, accuracy_floor: null, accuracy_drop: null }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      api.updatePolicy("iris-classifier", { ...body, accuracy_min_labels: 0 }),
+    ).rejects.toMatchObject({ status: 422 });
+    const saved = await api.updatePolicy("iris-classifier", { ...body, accuracy_floor: 0.85 });
+    expect(saved.accuracy_floor).toBe(0.85);
+
+    getDb().features.find((f) => f.key === "accuracy_alerts")!.enabled = false;
+    await expect(api.accuracy("iris-classifier")).rejects.toMatchObject({
+      status: 403,
+      code: "feature_disabled",
+    });
+    await expect(
+      api.createJob({ type: "accuracy_check", model_name: "iris-classifier", params: {} }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      api.updatePolicy("iris-classifier", { ...body, accuracy_floor: 0.7 }),
+    ).rejects.toMatchObject({ status: 403 });
+    // Unchanged values still save with the rest of the policy.
+    const again = await api.updatePolicy("iris-classifier", {
+      ...body,
+      accuracy_floor: 0.85,
+      window_hours: 12,
+    });
+    expect(again.window_hours).toBe(12);
+  });
+});

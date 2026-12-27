@@ -58,3 +58,21 @@ test.describe("monitoring", () => {
     await expect(page.getByText(/Drift check #\d+ queued/)).toBeVisible();
   });
 });
+
+test("live accuracy shows its threshold, and its rule can be changed @mobile", async ({ page }) => {
+  await startSignedIn(page, "editor", "dark");
+  await page.goto("/models/wine-cultivar-classifier/monitoring");
+  await expect(page.getByRole("button", { name: "Accuracy low" }).first()).toBeVisible();
+  await expect(
+    page.getByRole("img", { name: "Live accuracy of each check against its threshold" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /Check now/ }).click();
+  await expect(page.getByText(/Accuracy check #\d+ queued/)).toBeVisible();
+
+  await page.goto("/models/wine-cultivar-classifier/policy");
+  await page.getByRole("checkbox", { name: "Absolute floor" }).click();
+  await page.getByRole("combobox", { name: "When it falls" }).click();
+  await page.getByRole("option", { name: "Alert and retrain" }).click();
+  await page.getByRole("button", { name: /Save policy/ }).click();
+  await expect(page.getByText("Policy saved")).toBeVisible();
+});

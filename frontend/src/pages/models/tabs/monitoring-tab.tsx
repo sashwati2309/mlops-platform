@@ -2,7 +2,9 @@ import { ArrowRight, Info, Radar } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { DriftShareChart } from "@/components/charts/drift-share-chart";
 import { Heatmap } from "@/components/charts/heatmap";
+import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
+import { AccuracyCard } from "@/components/models/accuracy-card";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
 import { TimeAgo } from "@/components/common/time-ago";
@@ -200,6 +202,10 @@ export function MonitoringTab({
           </CardContent>
         </Card>
       </div>
+
+      <IfFeature feature="accuracy_alerts">
+        <AccuracyCard model={model} />
+      </IfFeature>
 
       <Card>
         <CardHeader>

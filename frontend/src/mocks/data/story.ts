@@ -9,8 +9,9 @@
  *    log-loss guardrail rejected it.
  *  - breast-cancer-screening: stable. A better challenger (v4) is waiting for human review
  *    because auto-promote is off for this clinical model.
- *  - wine-cultivar-classifier: mild ongoing drift on colour intensity and hue (warning), and a
- *    training job is running right now.
+ *  - wine-cultivar-classifier: mild ongoing drift on colour intensity and hue (warning). Live
+ *    accuracy has been below its threshold for about a day (an accuracy alert), and a training
+ *    job is running right now.
  */
 import type { Algorithm, ModelCardTexts, Policy } from "@/lib/api/types";
 import { clamp } from "@/lib/utils";
@@ -331,6 +332,8 @@ export const STORIES: ModelStory[] = [
       promotion_metric: "accuracy",
       promotion_min_delta: 0.005,
       include_feedback: true,
+      // Few labels a day: two days of them give a steadier accuracy reading.
+      accuracy_window_hours: 48,
     },
     importance: {
       proline: 0.19,
