@@ -48,6 +48,7 @@ pushed, so **each is also a safe point to go back to**. A pushed branch is never
 | 9 | `duet/18-lineage-tuning` | Lineage, data checks before training, "try all algorithms" | 0012 | ✅ tested |
 | 10 | `duet/19-demo-notebooks` | "Simulate drift" demo story, JupyterLab workspace | 0012 | ✅ tested |
 | 11 | `duet/20-shadow` | Shadow tests of a challenger before approval | 0013 | ✅ tested |
+| 12 | `duet/21-guide` | Full user guide with 1.1 screenshots; alert groups for every event, Helm encryption key, notebooks lock | 0013 | ✅ tested |
 
 **Old branches.** `polish/*`, `duet/*`, `wip/*`, `release/resume` and `release/04` to `release/10` are
 the steps that led to version 1.0. Their work is in `release/v1.0-candidate`; do not build on them.
@@ -72,7 +73,7 @@ They can be deleted after the owner merged PR 12, which also makes PRs 1 to 11 o
 | 11 | X-10c | Batch predictions from a CSV | `batch_scoring` | ✅ | `release/15-model-insight` |
 | 12 | X-06 | JupyterLab workspace, optional | `notebooks` (off) | ✅ | `duet/19-demo-notebooks` |
 | 13 | X-09 | Shadow testing of a challenger before approval | `shadow` | ✅ | `duet/20-shadow` |
-| 14 | X-11 | Full user guide: how to use it, and every feature | — | 🔨 | `duet/21-guide` |
+| 14 | X-11 | Full user guide: how to use it, and every feature | — | ✅ | `duet/21-guide` |
 
 Later, not in 1.1: MCP actions (train, promote) with confirmation; a public address for Claude on
 the web; dataset versions; a labelling queue. Not planned: Spark, a feature store, autoscaling.
