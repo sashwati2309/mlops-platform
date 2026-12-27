@@ -22,7 +22,10 @@ test.describe("live page and system map", () => {
     await page.getByRole("option", { name: "Iris Species Classifier" }).click();
     await expect(page).toHaveURL(/\/map\?model=iris-classifier$/);
     const loop = page.getByRole("list", { name: "The loop, step by step" });
-    await loop.getByRole("link", { name: "Monitoring" }).click();
+    const monitoring = loop.getByRole("link", { name: "Monitoring" });
+    // The address changes a moment before the page is drawn again.
+    await expect(monitoring).toHaveAttribute("href", /\/models\/iris-classifier\/monitoring$/);
+    await monitoring.click();
     await expect(page).toHaveURL(/\/models\/iris-classifier\/monitoring$/);
   });
 

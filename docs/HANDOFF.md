@@ -523,8 +523,6 @@ message. Pages checked on screenshots in dark and light, at 390, 1024 and 1440 p
 **Docs updated:** user guide, API guide, SPEC, frontend, performance, architecture, ADR 0007, docs index,
 `CHANGELOG.md`, OpenAPI.
 **Next / caveats:** there are no screenshots of the two pages in the docs yet (X-11).
-**Next / caveats:** run the Playwright tests (`e2e/live.spec.ts`, and the changed a11y, console and
-navigation specs). There are no screenshots of the two pages in the docs yet.
 
 ### X-03 — Limited API keys, Python client, Connect page  (2026-12-27, branch `release/14-connect-mcp`)
 **What:** API keys have an access level (`read`, `predict`, `full`) and an optional expiry (migration
@@ -547,7 +545,7 @@ level; the migration ran up and down with data on SQLite and Postgres 16; the cl
 API over HTTP.
 **Docs updated:** user guide, API guide, SPEC, frontend guide, testing guide, `SECURITY.md`,
 `CHANGELOG.md`, OpenAPI.
-**Next / caveats:** the PowerShell scripts were changed but not run.
+**Next / caveats:** the PowerShell scripts passed the PowerShell parser but were not run.
 
 ### X-04 — MCP server  (2026-12-27, branch `release/14-connect-mcp`)
 **What:** `driftwise-mcp` in the client package (extra `[mcp]`): 14 read-only tools and the prompts
@@ -567,5 +565,6 @@ API over HTTP.
 **Tests / dry run:** see the commit message.
 **Docs updated:** user guide (Asking an AI tool), configuration, API guide, SPEC, architecture, setup and
 testing guides, `SECURITY.md`, client README, `CHANGELOG.md`.
-**Next / caveats:** the image was not built here: run `docker compose --profile mcp build mcp`, then `make demo`
-and `make mcp`. The Helm chart does not contain the MCP server. Actions with confirmation are for later.
+**Next / caveats:** no real AI program was connected yet; a small MCP client checked the
+container after `make demo` and `make mcp` (key needed, limited keys, the switch, foreign hosts refused).
+The Helm chart does not contain the MCP server. Actions with confirmation are for later.
