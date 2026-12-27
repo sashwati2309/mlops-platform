@@ -912,7 +912,7 @@ needed** for full reproducibility either way. The password case of `start.py` wa
 `jupyter_server`). Not in the Helm chart.
 
 ### X-09 — Shadow testing of a challenger before approval  (2026-12-27, branch `duet/20-shadow`)
-**What:** feature `shadow` (on by default). Migration `0014` (down_revision `0009`; the integrator
+**What:** feature `shadow` (on by default). Migration `0014` (renumbered `0013` with down_revision `0012` when it was stacked on `duet/19`; built with down_revision `0009`; the integrator
 re-chains it): tables `shadow_tests`, `shadow_predictions`, five policy fields (`require_shadow`,
 `shadow_min_samples`, `shadow_min_agreement`, `shadow_min_labeled`, `shadow_min_accuracy_delta`).
 `core/shadow.py` (comparison and rule, pure), gate code `shadow_not_passed` in `core/promotion.py`,

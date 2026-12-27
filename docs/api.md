@@ -1172,7 +1172,8 @@ in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.pro
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
 `alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`, `feature.changed`,
-`demo.started`, `shadow.started`, `shadow.stopped`, `shadow.completed`.
+`ai.settings_changed`, `ai.disconnected`, `data_checks.failed`, `demo.started`, `shadow.started`,
+`shadow.stopped`, `shadow.completed`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"

@@ -316,7 +316,7 @@ class Policy(Base):
     data_check_policy: Mapped[str] = mapped_column(
         String(10), default="warn", server_default="warn"
     )
-    #: The gate also wants a passed shadow test against the champion (migration 0014).
+    #: The gate also wants a passed shadow test against the champion (migration 0013).
     require_shadow: Mapped[bool] = mapped_column(Boolean, default=False)
     shadow_min_samples: Mapped[int] = mapped_column(Integer, default=200)
     shadow_min_agreement: Mapped[float] = mapped_column(Float, default=0.9)
@@ -352,7 +352,7 @@ class AccuracyCheck(Base):
 
 
 class ShadowTest(Base):
-    """A candidate version scoring a sample of live requests next to the champion (0014).
+    """A candidate version scoring a sample of live requests next to the champion (0013).
 
     ``status`` is ``running`` until someone stops it (``stopped``) or it ends by itself
     (``completed``: request budget used, end time reached, or, for a test the gate started,
@@ -391,7 +391,7 @@ class ShadowTest(Base):
 
 
 class ShadowPrediction(Base):
-    """The candidate's answer to one logged prediction of the champion (migration 0014)."""
+    """The candidate's answer to one logged prediction of the champion (migration 0013)."""
 
     __tablename__ = "shadow_predictions"
 

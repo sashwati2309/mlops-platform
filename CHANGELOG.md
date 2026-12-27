@@ -44,7 +44,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shadow test (`require_shadow` in the policy, decision `shadow_not_passed`): the winning candidate
   then waits as the challenger, is tested and promoted or rejected by the result. Feature switch
   `shadow`; settings `DRIFTWISE_SHADOW_WORKERS`, `DRIFTWISE_SHADOW_QUEUE_SIZE`,
-  `DRIFTWISE_SHADOW_REFRESH_SECONDS`; migration `0014`.
+  `DRIFTWISE_SHADOW_REFRESH_SECONDS`; migration `0013`.
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for

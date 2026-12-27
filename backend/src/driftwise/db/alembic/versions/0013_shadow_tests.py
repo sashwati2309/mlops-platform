@@ -5,8 +5,8 @@ time, counters and the frozen result). ``shadow_predictions`` holds the candidat
 sampled prediction of the champion, linked by the prediction id. Five policy fields let the
 promotion gate require a passed shadow test; existing policies do not (``require_shadow`` false).
 
-Revision ID: 0014
-Revises: 0009
+Revision ID: 0013
+Revises: 0012
 Create Date: 2026-12-27 18:00:00
 """
 
@@ -17,8 +17,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0014"
-down_revision: str | None = "0009"
+revision: str = "0013"
+down_revision: str | None = "0012"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

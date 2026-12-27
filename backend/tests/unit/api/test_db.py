@@ -202,6 +202,54 @@ def test_data_checks_migration_keeps_jobs_and_policies(tmp_path: Path) -> None:
             database.dispose()
 
 
+def test_shadow_migration_keeps_policies_and_steps_back(tmp_path: Path) -> None:
+    """0013: old policies need no shadow test; a downgrade drops the tests and the fields."""
+    from sqlalchemy import text
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine, "0012")
+            with database.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO policies (model_name, enabled, drift_check_interval_minutes, "
+                        "window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, "
+                        "psi_threshold, auto_retrain, auto_promote, promotion_metric, "
+                        "promotion_min_delta, guardrail_metrics, guardrail_tolerance, "
+                        "include_feedback, updated_at) VALUES ('m', true, 60, 24, 50, 0.5, "
+                        "0.05, 0.2, true, true, 'accuracy', 0.005, '[]', 0.05, true, "
+                        "CURRENT_TIMESTAMP)"
+                    )
+                )
+            migrate.upgrade(database.engine)
+            with database.engine.begin() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT require_shadow, shadow_min_samples, shadow_min_agreement, "
+                        "shadow_min_labeled, shadow_min_accuracy_delta FROM policies"
+                    )
+                ).one()
+                assert tuple(row) == (False, 200, 0.9, 0, 0.0)
+                conn.execute(
+                    text(
+                        "INSERT INTO shadow_tests (id, model_name, version, status, sample_rate, "
+                        "origin, auto_promote, requests_sampled, rows_scored, dropped, errors, "
+                        "started_at) VALUES (1, 'm', 2, 'running', 0.5, 'manual', false, 0, 0, "
+                        "0, 0, CURRENT_TIMESTAMP)"
+                    )
+                )
+            migrate.downgrade(database.engine, "0012")
+            tables = inspect(database.engine).get_table_names()
+            assert "shadow_tests" not in tables
+            assert "shadow_predictions" not in tables
+            columns = {c["name"] for c in inspect(database.engine).get_columns("policies")}
+            assert not any(c.endswith("_shadow") or c.startswith("shadow_") for c in columns)
+            assert "data_check_policy" in columns  # 0012 stays
+        finally:
+            database.dispose()
+
+
 def test_offline_sql_renders_for_postgres(capsys: pytest.CaptureFixture[str]) -> None:
     from alembic import command
 
