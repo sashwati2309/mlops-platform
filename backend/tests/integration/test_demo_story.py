@@ -32,7 +32,8 @@ def test_one_click_runs_detection_retraining_and_approval(
     client: Any, auth: Any, run_jobs: Any, model_name: str
 ) -> None:
     create_trained_model(client, auth.editor, run_jobs, model_name)
-    assert error(client.get(url(model_name), headers=auth.viewer)) == (404, "no_demo_story")
+    none = client.get(url(model_name), headers=auth.viewer)
+    assert (none.status_code, none.json()) == (200, None)  # no story yet is not an error
 
     r = client.post(url(model_name), json={"seed": 7}, headers=auth.editor)
     assert r.status_code == 202, r.text

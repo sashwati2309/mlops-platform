@@ -52,16 +52,15 @@ def start_story(
 
 @router.get(
     "",
-    response_model=DemoStory,
+    response_model=DemoStory | None,
     summary="The latest demo story",
     responses=error_responses(401, 403, 404),
 )
-def latest_story(name: str, _: Viewer, ctx: CtxDep, session: SessionDep) -> DemoStory:
+def latest_story(name: str, _: Viewer, ctx: CtxDep, session: SessionDep) -> DemoStory | None:
     """Its four steps: traffic, drift check, retrain and approval gate. Poll while it runs.
 
-    `404 no_demo_story` when none has run for this model.
+    `null` when none has run for this model yet (`404` only for an unknown model).
     """
     model = model_service.get_model(session, name)
-    return DemoStory.model_validate(
-        demo_story.view(ctx, session, demo_story.latest(session, model.name))
-    )
+    story = demo_story.latest(session, model.name)
+    return None if story is None else DemoStory.model_validate(demo_story.view(ctx, session, story))

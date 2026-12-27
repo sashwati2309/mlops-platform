@@ -545,14 +545,14 @@ label, passed, n_issues, issues: [{message, feature, value, limit}], details}]}`
 
 Demo story (feature `simulate_drift`): `POST /models/{name}/demo-story` (editor) `{n?: 600, drift?: 0.7,
 drift_features?: [], retrain?: true, seed?}` → 202 `DemoStory`; `GET /models/{name}/demo-story` (viewer) →
-the latest `DemoStory = {job_id, model_name, simulated: true, status: running|finished|failed|cancelled,
+the latest `DemoStory` or `null`; `DemoStory = {job_id, model_name, simulated: true, status: running|finished|failed|cancelled,
 params, steps: [{key: traffic|check|retrain|gate, label, state: waiting|running|done|skipped|failed,
 detail, job_id}], report_id, retrain_job_id, new_version, promoted, cooldown_s}`. The story sends
 simulated traffic (source `simulator`), checks exactly that window (`run_drift_check(window_start=…,
 simulated=True)`: report `result.simulated`, events "(simulated)") and leaves the retrain to the policy;
 with `retrain` it queues one itself when the policy declined. `409 demo_story_running`,
 `429 demo_story_cooldown` (`Retry-After`, `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`), `409 no_champion`,
-`404 no_demo_story`. Event `demo.started`.
+`GET` → `null` while none ran. Event `demo.started`.
 
 ### 7.7 Serving, predictions & feedback
 | POST | `/models/{name}/predict` | editor or API key | `{instances: [{feature: value}], return_probabilities?: true}` → `{model_name, model_version, predictions:[{id, prediction, class_index, probabilities}], latency_ms}` |

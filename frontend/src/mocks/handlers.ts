@@ -1371,10 +1371,8 @@ export const handlers = [
       if (off) return off;
       const m = db.model(params.name);
       if (!m) return notFound(`Model '${params.name}'`);
-      const story = db.demoStory(m);
-      return story
-        ? HttpResponse.json(story)
-        : error(404, "no_demo_story", `No demo story has run for ${m.name}`);
+      // `null` until a story ran: not an error, like the real API.
+      return HttpResponse.json(db.demoStory(m));
     }),
   ),
   http.get(

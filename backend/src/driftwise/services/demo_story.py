@@ -32,7 +32,6 @@ from driftwise.db.base import utcnow
 from driftwise.db.models import Job, MLModel
 from driftwise.errors import (
     ConflictError,
-    NotFoundError,
     RateLimitedError,
     ValidationFailedError,
 )
@@ -304,16 +303,14 @@ def _queue_retrain(
 
 
 # --------------------------------------------------------------------------------- the view
-def latest(session: Session, model_name: str) -> Job:
-    job = session.scalar(
+def latest(session: Session, model_name: str) -> Job | None:
+    """The newest story job of the model; ``None`` when none has run (not an error)."""
+    return session.scalar(
         select(Job)
         .where(Job.model_name == model_name, Job.type == JOB_TYPE)
         .order_by(Job.id.desc())
         .limit(1)
     )
-    if job is None:
-        raise NotFoundError(f"No demo story has run for {model_name}", code="no_demo_story")
-    return job
 
 
 def view(ctx: AppContext, session: Session, story: Job) -> dict[str, Any]:

@@ -784,7 +784,7 @@ does it. A real answer of a second story, a few minutes after the first:
 The champion of the first story had already learned the shifted inputs, so the gate kept it. Errors:
 `409 demo_story_running` (with `details.job_id`) while one runs for the model, `429
 demo_story_cooldown` with `Retry-After` within `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS` (300) of the
-last one, `409 no_champion`, `409 model_archived`, `404 no_demo_story` from `GET` when none ran. The
+last one, `409 no_champion`, `409 model_archived`. `GET` answers `null` while none has run. The
 drift report of a story has `"simulated": true`, and its events say "(simulated)". The job type is
 `demo_story`; it is not accepted by `POST /jobs`.
 

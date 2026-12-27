@@ -4671,7 +4671,7 @@
           "monitoring"
         ],
         "summary": "The latest demo story",
-        "description": "Its four steps: traffic, drift check, retrain and approval gate. Poll while it runs.\n\n`404 no_demo_story` when none has run for this model.",
+        "description": "Its four steps: traffic, drift check, retrain and approval gate. Poll while it runs.\n\n`null` when none has run for this model yet (`404` only for an unknown model).",
         "operationId": "latest_story_api_v1_models__name__demo_story_get",
         "security": [
           {
@@ -4698,7 +4698,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DemoStory"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DemoStory"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Latest Story Api V1 Models  Name  Demo Story Get"
                 }
               }
             }
