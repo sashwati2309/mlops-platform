@@ -117,6 +117,7 @@ flowchart LR
 | `objectstore-init` | `docker/mlflow.Dockerfile` (boto3) | — | Creates `mlflow-artifacts` bucket, then exits |
 | `seed` (profile `demo`) | backend image | — | `driftwise seed --demo` |
 | `simulator` (profile `demo`) | backend image | — | `driftwise simulate --forever` |
+| `notebooks` (profile `notebooks`) | `docker/notebooks.Dockerfile` | 8888 (on `DRIFTWISE_NOTEBOOK_BIND_ADDRESS`, `127.0.0.1`) | JupyterLab with the Python client, MLflow and scikit-learn; never without a token or password (`docker/notebooks/start.py`); no database or storage credentials, calls `api` with an API key and `mlflow` over HTTP; no capabilities |
 | `mcp` (profile `mcp`) | `docker/mcp.Dockerfile` | 8090 | `driftwise-mcp --http`: read-only MCP server, calls `api` with the caller's API key; read-only file system, no capabilities |
 
 Dev mode without Docker: `DRIFTWISE_DATABASE_URL=sqlite:///./.driftwise/app.db`,
@@ -393,7 +394,7 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | `events` | id PK, type, severity (`info`/`success`/`warning`/`error`), model_name nullable, title, message, payload JSON, actor, created_at idx |
 | `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor nullable, accuracy_drop nullable, accuracy_window_hours, accuracy_min_labels, accuracy_action (`alert`/`retrain`/`both`), data_check_policy (`warn`/`block`, migration `0012`), updated_at, updated_by |
 
-Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune`.
+Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune`, `demo_story`.
 The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works on SQLite and Postgres).
 
 ---
@@ -424,6 +425,7 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | DELETE | `/api-keys/{id}` | editor | → 204 (revoke) |
 | GET | `/system/features` | viewer | → `Feature[]`: optional parts and their state |
 | PATCH | `/system/features/{key}` | admin (session) | `{enabled}` → `Feature`; `404` unknown, `409 feature_locked` |
+| GET | `/system/notebooks` | viewer | → `{url}`: `DRIFTWISE_NOTEBOOK_URL` or null; feature `notebooks` (off by default) |
 | GET | `/alert-channels` | admin | → `AlertChannel[]` (never the URL or the secret) |
 | POST | `/alert-channels` | admin | `{name, url, kind?, secret?, min_severity?, event_types?, enabled?}` → `AlertChannel` |
 | PATCH | `/alert-channels/{id}` | admin | any of the fields above → `AlertChannel` |
@@ -532,6 +534,7 @@ Job params:
 * `batch_predict` (only through `POST /batch-predictions`): `{file, filename, n_rows, version}` → result `{model_version, n_rows, n_failed, expires_at}`
 * `accuracy_check` (feature `accuracy_alerts`, else `403 feature_disabled`): `{window_hours?, min_labels?}` → result `{check_id, status, model_version, accuracy, threshold, baseline, n_labeled, transition, retrain_job_id}`. A `retrain_pipeline` it queues has `params: {accuracy_check_id}`, trigger `accuracy`, and trains without a drift check.
 * `tune` (feature `tuning`): `{algorithms?: all, search?: "grid"|"random", max_trials?: 4 (1–20, per algorithm), time_budget_s?: 300 (10–3600), include_feedback?, auto_promote?, seed?: 42}` → the `train` result of the winner + `tuning: {metric, search, seed, algorithms, max_trials, time_budget_s, parent_run_id, running, n_trials, n_succeeded, n_failed, n_skipped, best_index, best_run_id, notes, n_fit_rows, n_validation_rows, search_s, budget_exhausted, trials: [{index, algorithm, hyperparams, status, metrics, fit_s, error, eligible, rank, run_id}]}`
+* `demo_story` (only through `POST /models/{name}/demo-story`): `{n, drift, drift_features, retrain, simulated: true, seed?}` → result `{simulated, n, labeled, report_id, dataset_drift, drift_share, retrain_job_id, retrain_reason}`
 
 `train`, `retrain_pipeline` (when it trains) and `tune` run the data checks first (feature
 `data_checks`): `DataCheckReport = {status: passed|warning|failed, policy, summary, n_issues, source:
@@ -539,6 +542,17 @@ training|dataset, checked_at, job_id, model_name, dataset_id, reference_dataset_
 n_reference_rows, n_production_rows, thresholds, checks: [{key: missing_values|types|ranges|new_categories,
 label, passed, n_issues, issues: [{message, feature, value, limit}], details}]}`. `failed` (policy
 `block`) fails the job before training; problems emit `data_checks.failed`.
+
+Demo story (feature `simulate_drift`): `POST /models/{name}/demo-story` (editor) `{n?: 600, drift?: 0.7,
+drift_features?: [], retrain?: true, seed?}` → 202 `DemoStory`; `GET /models/{name}/demo-story` (viewer) →
+the latest `DemoStory = {job_id, model_name, simulated: true, status: running|finished|failed|cancelled,
+params, steps: [{key: traffic|check|retrain|gate, label, state: waiting|running|done|skipped|failed,
+detail, job_id}], report_id, retrain_job_id, new_version, promoted, cooldown_s}`. The story sends
+simulated traffic (source `simulator`), checks exactly that window (`run_drift_check(window_start=…,
+simulated=True)`: report `result.simulated`, events "(simulated)") and leaves the retrain to the policy;
+with `retrain` it queues one itself when the policy declined. `409 demo_story_running`,
+`429 demo_story_cooldown` (`Retry-After`, `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`), `409 no_champion`,
+`404 no_demo_story`. Event `demo.started`.
 
 ### 7.7 Serving, predictions & feedback
 | POST | `/models/{name}/predict` | editor or API key | `{instances: [{feature: value}], return_probabilities?: true}` → `{model_name, model_version, predictions:[{id, prediction, class_index, probabilities}], latency_ms}` |

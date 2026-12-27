@@ -129,6 +129,8 @@ against a Postgres 16 service with this variable set.
 | `tests/integration/test_security_proxy.py` | Login rate limiting keys on the forwarded client address only when the peer is a trusted proxy; forged `X-Forwarded-For` entries do not reset the budget. |
 | `tests/integration/test_worker.py` | Three threads racing to claim one job, cancel while running, live log streaming, scheduler de-duplication. |
 | `tests/integration/test_api_serving.py` | Hot reload after a promotion made elsewhere; serving through an MLflow outage. |
+| `tests/integration/test_demo_story.py` | "Simulate drift" end to end: simulated traffic, a check over exactly that traffic, the policy's retrain and the gate's promotion; the story's own retrain when the policy declines; one at a time, the cooldown, the switch and the roles. |
+| `tests/unit/test_notebooks_profile.py` | The example notebooks are valid, carry no outputs and compile; JupyterLab never starts without a token; the `notebooks` compose profile binds to `127.0.0.1` and holds no platform secret (`docker compose config`, skipped without Docker). |
 | `tests/integration/test_openapi_snapshot.py` | `docs/api/openapi.json` matches the code (regenerate with `driftwise export-openapi docs/api/openapi.json`). |
 | `tests/unit/core/test_drift.py` | Known shifts are detected, identical data is not flagged, JSON-safe output, PSI properties. |
 

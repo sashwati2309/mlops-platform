@@ -215,6 +215,33 @@ client that reaches the API port directly is never trusted. `*` would let anyone
 Running the API without nginx (`driftwise api`) trusts only `127.0.0.1`
 (`--forwarded-allow-ips`, env `FORWARDED_ALLOW_IPS`).
 
+## Optional JupyterLab workspace
+
+The compose profile `notebooks` ([user guide](user-guide.md#notebooks)) runs JupyterLab, which
+executes any code its users type. It is built to stay private:
+
+* It binds to `DRIFTWISE_NOTEBOOK_BIND_ADDRESS` (`127.0.0.1`), not to `DRIFTWISE_BIND_ADDRESS`.
+  Publishing the console does not publish it.
+* It never starts without a token or password (`docker/notebooks/start.py`); with neither set, every
+  start gets a new random token. JupyterLab's own host check stays on, and
+  `DRIFTWISE_NOTEBOOK_HOSTNAMES` lists extra names it may be reached under.
+* The container holds no database password, storage key or signing secret. It reaches Driftwise
+  through the API with an API key, so roles, access levels and the audit log apply, and MLflow through
+  its server. It runs as an unprivileged user with all capabilities dropped.
+* The console only links to it, in a new tab, and never shares its sign-in.
+  `DRIFTWISE_NOTEBOOK_URL` may not contain a token, password or query.
+
+What it can still do: anyone with its token can run code inside the compose network, call the API
+with the keys they paste, and write runs (and, with the MLflow client, registry entries) to MLflow,
+which has no authentication. Give access only to people you would also give an editor role and the
+MLflow UI.
+
+To reach it from other computers, keep it on `127.0.0.1` and put a TLS proxy with its own
+authentication in front (for example a second Caddy site with `basic_auth` or an SSO proxy), set
+`DRIFTWISE_NOTEBOOK_PASSWORD` or a long `DRIFTWISE_NOTEBOOK_TOKEN`, and add the public host name to
+`DRIFTWISE_NOTEBOOK_HOSTNAMES`. The proxy must pass WebSocket connections (`/api/kernels/...`). Then
+set `DRIFTWISE_NOTEBOOK_URL` to the public address.
+
 ## Using published images
 
 Tagged releases publish images to GitHub Container Registry
@@ -384,6 +411,7 @@ repository publishes the demo.
 - [ ] `.env` is `chmod 600` and not committed (it is in `.gitignore`)
 - [ ] `DRIFTWISE_BIND_ADDRESS=127.0.0.1`, HTTPS proxy in front, only ports 80/443 open (`ufw allow 80,443/tcp`)
 - [ ] MLflow and the object storage console not publicly reachable without authentication
+- [ ] `notebooks` profile not used, or JupyterLab on `127.0.0.1` behind an authenticating TLS proxy ([details](#optional-jupyterlab-workspace))
 - [ ] `DRIFTWISE_DEMO_MODE=false`, `demo` profile not used
 - [ ] Images pinned (`DRIFTWISE_IMAGE_TAG`; `DRIFTWISE_OBJECT_STORE_IMAGE` on a release tag, never `latest`)
 - [ ] Nightly backups copied off the server, and a restore tested once

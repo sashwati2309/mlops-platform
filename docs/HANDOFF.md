@@ -832,3 +832,81 @@ SPEC, frontend guide, glossary, `CHANGELOG.md`, OpenAPI.
 **Next / caveats:** the MCP server has no lineage tool yet; trial runs appear on the Experiments
 page next to training runs (they carry `driftwise.kind`, so a filter could hide them later). The
 mock API keeps no MLflow runs for trials, so its leaderboard shows no run links.
+
+### X-05 — "Simulate drift" demo story  (2026-12-27, branch `duet/19-demo-notebooks`)
+**What:** feature `simulate_drift` (on): `services/demo_story.py`, job type `demo_story`,
+`POST /models/{name}/demo-story` (editor, full key) and `GET …/demo-story` (viewer), event `demo.started`,
+setting `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS` (300). Console: `components/models/demo-story.tsx` (button,
+confirmation, steps panel) on the model page and the system map (a model menu on the fleet view), a banner on
+simulated drift reports, the job type in the job list. `scripts/demo-story.sh` and `.ps1`. No migration.
+**Why:** a viewer can follow detection, retraining, approval and recovery without waiting for real drift.
+**Decisions:**
+- The job sends the traffic (`simulation.simulate`, 60 % labelled) and checks **exactly that window**
+  (`run_drift_check(window_start=…)`), so older calm traffic cannot hide the drift. Defaults: 600 requests,
+  drift 0.7 on every input; the check's `min_samples` never exceeds `n`, and `n` is raised to the policy's.
+- It does not wait for the retrain: one worker runs one job at a time. `view()` puts the story job and the
+  retrain it led to together as four steps (`traffic`, `check`, `retrain`, `gate`); the steps of a running job
+  come from its progress (0.7 = traffic sent).
+- The normal path first: the policy queues the retrain (trigger `drift`). Only when it declined (auto-retrain
+  off, or the drift-retrain cooldown of `queue_retrain`) and `retrain` is true, the story queues one itself
+  (trigger `manual`, `params.demo_story_job_id`). The gate always decides. Viewers see this in the step text.
+- Marked as simulated everywhere: prediction source `simulator`, `result.simulated` on the drift report
+  (API field `simulated`), "(simulated)" in `drift.detected`/`drift.cleared`/`retrain.triggered` titles and
+  `payload.simulated`. The retrain and its version are real, on purpose.
+- Flood guard in the database, so it holds across API processes: one story per model (`409
+  demo_story_running`), and a cooldown per model counted from the last story (`429 demo_story_cooldown`,
+  `Retry-After`). The confirmation dialog is the console's guard; the button is behind `PermissionGate
+  capability="simulate"` (editors).
+- On the map's fleet view, the panel appears for models whose story the live snapshot shows running, and
+  stays until it is half an hour old.
+**Found and fixed on the way (own commit `fix(alerts)`):** live drift checks never alerted, because their
+events were stored with an explicit time, which `events.emit` treats as replayed history. Only checks with
+`now` (the demo seed) count as replayed now. The integrator may want this on its own.
+**Tests:** `test_demo_story.py` (the loop with promotion, the story's own retrain, cooldown, refusals),
+`test_demo_story_steps.py` (every step state), `demo-story.test.tsx`, a test in `e2e/model-tools.spec.ts`
+(not run), `test_alerts.py` (the fix). Both scripts ran against `driftwise dev --demo`.
+**Docs updated:** user guide (Simulate drift, Features), API guide, configuration, SPEC, testing, frontend,
+`SECURITY.md`, `CHANGELOG.md`, OpenAPI.
+**Next / caveats:** a second story soon after the first is often held back by the gate (the champion already
+learned the shift); the docs say so. The mock's retrain runs its own drift check instead of reusing the
+story's report. The demo story runs only through the API, not as `driftwise` CLI command.
+
+### X-06 — JupyterLab workspace  (2026-12-27, branch `duet/19-demo-notebooks`)
+**What:** compose profile `notebooks` with `docker/notebooks.Dockerfile` (python:3.12-slim) and
+`docker/notebooks/start.py`; `make notebooks`, `scripts/dev.sh notebooks`, `scripts/dev.ps1 notebooks`;
+three examples in `notebooks/`; feature `notebooks` (off); setting `DRIFTWISE_NOTEBOOK_URL`, endpoint
+`GET /system/notebooks`; compose variables `DRIFTWISE_NOTEBOOK_BIND_ADDRESS`, `_PORT`, `_TOKEN`, `_PASSWORD`,
+`_HOSTNAMES`, `_API_KEY`. Console: `components/common/notebook-link.tsx` ("Open in notebook" on models (menu)
+and datasets, a JupyterLab link under Settings → System). No migration.
+**Why:** the console operates models; exploring data and trying ideas needs a notebook.
+**Decisions:**
+- Image: `docker/notebooks/requirements.in` + `clients/python`, with `backend/requirements.lock` as
+  constraints, so MLflow, scikit-learn, pandas, NumPy and matplotlib match the platform. JupyterLab itself is
+  only ranged (`>=4.4,<5`): there is no lock for it yet (see caveats).
+- `start.py` decides the sign-in, because JupyterLab with an empty token runs open: a token, or a password
+  (hashed with `jupyter_server.auth.passwd`, token then empty), or a random token printed in the log.
+  JupyterLab's host check stays on; `DRIFTWISE_NOTEBOOK_HOSTNAMES` adds names. Examples are copied into the
+  work volume (`notebooks-work`) once and never overwritten.
+- Its own bind address variable (default `127.0.0.1`), so `DRIFTWISE_BIND_ADDRESS=0.0.0.0` for the console
+  does not publish it. No database, storage or signing secrets; API with a user's key
+  (`DRIFTWISE_NOTEBOOK_API_KEY` optional), MLflow over HTTP (artifacts go through the MLflow server).
+  `cap_drop: ALL`, `no-new-privileges`, uid 10001. Not `read_only`: JupyterLab writes runtime files.
+- The address is not in the public `/system/info`: `GET /system/notebooks` needs a sign-in and the switch.
+  A URL with userinfo, query or fragment stops the start (it would show a token to every user). The console
+  never embeds JupyterLab; links use `target="_blank" rel="noopener noreferrer"`, and the hook does not even
+  ask for the address while the switch is off.
+- The second example logs runs to the MLflow experiment `notebooks` and does not register versions, so it
+  cannot touch the registry aliases that Driftwise manages.
+**Tests:** `test_notebooks.py` (route, switch, validator), `test_notebooks_profile.py` (notebooks parse,
+carry no outputs, compile, only import what the image installs; `start.py` never runs without a token;
+compose profile private and secret-free, `docker compose --profile notebooks config`), `notebooks.test.tsx`.
+**Docs updated:** user guide (Notebooks, Features), setup guide, configuration, deployment (security section,
+checklist), API guide, SPEC, architecture, testing, `SECURITY.md`, `README.md`, `CHANGELOG.md`, OpenAPI.
+**Next / caveats:** **not built or started here** (no installs or Docker builds allowed): the end-to-end run
+must `docker compose --profile notebooks build notebooks`, `make notebooks`, open the printed address, run
+the three examples with a key, and check that `/lab` without the token asks for it. If the build fails on a
+constraint conflict between JupyterLab and `backend/requirements.lock`, compile a lock for the image
+(`uv pip compile docker/notebooks/requirements.in clients/python/pyproject.toml -c backend/requirements.lock
+--python-version 3.12 -o docker/notebooks/requirements.lock`) and use it as the constraint: **lock refresh
+needed** for full reproducibility either way. The password case of `start.py` was not run (needs
+`jupyter_server`). Not in the Helm chart.

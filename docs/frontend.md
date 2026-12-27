@@ -275,7 +275,10 @@ rendering. The same handlers run in Vitest through `msw/node` (`src/mocks/server
 * `mocks/db.ts` — `MockDb`: users, API keys, models, versions, runs, jobs, drift reports, datasets,
   events, traffic buckets. Generated predictions are derived lazily from hashes, so 14 days of
   traffic cost almost nothing. A job engine advances queued/running jobs on every request using
-  wall-clock time and applies their effects (new versions, promotions, reports, traffic).
+  wall-clock time and applies their effects (new versions, promotions, reports, traffic). A
+  `demo_story` job mirrors `services/demo_story.py` (traffic, a simulated report, the retrain), and
+  `MockDb.demoStory()` builds the same four steps as the API. `notebookUrl` is `null` (no JupyterLab in
+  the mock); tests set it.
 * `mocks/live.ts` — the answer of `GET /live`: a steady stream worked out from the clock, separate from
   the 24-hour counts, and now and then a scheduled drift check so that the static demo stays alive.
 * `mocks/handlers.ts` — auth (role checks, `X-API-Key`), validation errors with the SPEC error

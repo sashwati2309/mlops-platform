@@ -174,6 +174,7 @@ A request-validation error lists the offending fields:
 | GET | `/metrics` | public | Prometheus metrics |
 | GET | `/api/v1/system/info` | public | Product name, version, environment, demo flag, links, upload limit (`max_upload_mb`) |
 | GET | `/api/v1/system/health` | viewer | Database, MLflow and worker status |
+| GET | `/api/v1/system/notebooks` | viewer | Address of the optional JupyterLab workspace (`DRIFTWISE_NOTEBOOK_URL`) as `{"url": ...}`, `null` when not set; `403 feature_disabled` while the feature `notebooks` is off |
 
 `/readyz` and `/metrics` need no credentials on the API port, but the bundled web container
 (port 3000) answers `404` for both: readiness would tell outsiders which dependency is down, and
@@ -605,6 +606,8 @@ the prediction log.
 | GET | `/drift/reports/{id}` | viewer | Per-feature statistics and histograms |
 | GET | `/models/{name}/drift/timeline?days=30` | viewer | Drift share and PSI per feature over time |
 | GET | `/monitoring/summary` | viewer | Drift status of every model |
+| POST | `/models/{name}/demo-story` | editor | [Simulate drift](#simulate-drift): made-up drifted traffic, a check, the normal retrain → 202 `DemoStory` |
+| GET | `/models/{name}/demo-story` | viewer | The latest demo story as four steps |
 
 A drift check compares the model's reference data with the predictions of the last `window_hours`
 (policy default 24 h; at least `min_samples`). Each feature gets a Kolmogorov–Smirnov test, the
@@ -736,6 +739,55 @@ within `accuracy_window_hours`. Such a retrain skips the drift check; its result
 "accuracy"`, `live_accuracy`, `accuracy_threshold` and `n_labeled` next to the training result, and
 the new version's `trigger` is `accuracy`.
 
+### Simulate drift
+
+For demonstrations ([user guide](user-guide.md#simulate-drift)); feature `simulate_drift`. The story
+sends `n` made-up requests whose inputs moved by `drift` through the serving path (source
+`simulator`, 60 % labelled), checks exactly that window for drift, and lets the policy queue the
+retrain. With `retrain` (default `true`) it queues the retrain itself when the policy would not. The
+approval gate decides as usual.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `n` | `600` | 1–5,000 requests; raised to the policy's `min_samples` when lower |
+| `drift` | `0.7` | 0.1–1: the mean moves by `drift × 2` standard deviations and the spread grows |
+| `drift_features` | `[]` | Inputs to move; empty = every input. Unknown names → `422 invalid_params` |
+| `retrain` | `true` | Retrain even when the policy would not (auto-retrain off, or a drift retrain ran recently) |
+| `seed` | — | Repeatable traffic |
+
+```bash
+curl -s -X POST $B/models/iris-classifier/demo-story -H "$H" \
+  -H 'Content-Type: application/json' -d '{"drift":0.7}'
+```
+
+The answer (202) and every `GET /models/{name}/demo-story` have the same shape. Poll while `status`
+is `running`; each step is `waiting`, `running`, `done`, `skipped` or `failed`, and names the job that
+does it. A real answer of a second story, a few minutes after the first:
+
+```json
+{"job_id": 40, "model_name": "iris-classifier", "simulated": true, "status": "finished",
+ "created_at": "2026-12-27T15:32:40.319169Z", "created_by": "admin@driftwise.dev",
+ "params": {"n": 600, "drift": 0.7, "drift_features": [], "retrain": true},
+ "steps": [
+   {"key": "traffic", "label": "Send simulated drifted traffic", "state": "done",
+    "detail": "600 requests, 341 with the right answer", "job_id": 40},
+   {"key": "check", "label": "Run a drift check", "state": "done",
+    "detail": "Drift found: 4 of 4 inputs (100%)", "job_id": 40},
+   {"key": "retrain", "label": "Retrain on the labelled answers", "state": "done",
+    "detail": "Queued by the demo story: a drift retrain ran recently; trained v5", "job_id": 41},
+   {"key": "gate", "label": "Approval gate", "state": "done",
+    "detail": "v5 was held back: Candidate accuracy 0.8500 vs champion 0.8625: improvement -0.0125 is below the required 0.0050 (higher is better).",
+    "job_id": 41}],
+ "report_id": 32, "retrain_job_id": 41, "new_version": 5, "promoted": false, "cooldown_s": 288}
+```
+
+The champion of the first story had already learned the shifted inputs, so the gate kept it. Errors:
+`409 demo_story_running` (with `details.job_id`) while one runs for the model, `429
+demo_story_cooldown` with `Retry-After` within `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS` (300) of the
+last one, `409 no_champion`, `409 model_archived`, `404 no_demo_story` from `GET` when none ran. The
+drift report of a story has `"simulated": true`, and its events say "(simulated)". The job type is
+`demo_story`; it is not accepted by `POST /jobs`.
+
 ## 7. Jobs
 
 | Method | Path | Role | Purpose |
@@ -755,9 +807,10 @@ the new version's `trigger` is `accuracy`.
 | `seed_demo` (admin) | — | seed summary |
 | `tune` (feature `tuning`) | `algorithms?` (all three), `search?` (`grid` or `random`), `max_trials?` per algorithm (4, 1–20), `time_budget_s?` (300, 10–3600), `include_feedback?`, `auto_promote?`, `seed?` (42) | the `train` result of the winner + `tuning` (every trial, ranks, the winner, the budget) |
 | `batch_predict` (not through `POST /jobs`, see [§5](#batch-predictions)) | `file`, `filename`, `n_rows`, `version` | `model_version`, `n_rows`, `n_failed`, `expires_at` |
+| `demo_story` (not through `POST /jobs`, see [Simulate drift](#simulate-drift)) | `n`, `drift`, `drift_features`, `retrain`, `simulated`, `seed?` | `n`, `labeled`, `report_id`, `dataset_drift`, `drift_share`, `retrain_job_id`, `retrain_reason`, `simulated` |
 
 `status` takes `queued`, `running`, `succeeded`, `failed`, `cancelled` and `type` takes `train`,
-`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune` (one value or a comma list); an
+`drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune`, `demo_story` (one value or a comma list); an
 unknown value answers `422 invalid_filter` (`details: {field, invalid, allowed}`) instead of an
 empty page. `GET /events?severity=` is validated the same way (`422 validation_error`).
 
@@ -1044,7 +1097,8 @@ in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.pro
 `drift.cleared`, `accuracy.dropped`, `accuracy.recovered`, `retrain.triggered`,
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
-`alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`.
+`alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`, `feature.changed`,
+`demo.started`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"

@@ -18,7 +18,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Signing in and roles](#signing-in-and-roles)
 * [Finding your way around](#finding-your-way-around)
 * [Overview](#overview)
-* [System map](#system-map) · [Live](#live)
+* [System map](#system-map) · [Live](#live) · [Simulate drift](#simulate-drift)
 * [Models](#models) · [Registering a model](#registering-a-model) · [Model detail](#model-detail)
 * [Training a version](#training-a-version) · [Try all algorithms](#try-all-algorithms)
 * [Data checks before training](#data-checks-before-training)
@@ -33,6 +33,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Connecting your own programs](#connecting-your-own-programs)
 * [Asking an AI tool](#asking-an-ai-tool)
 * [AI in the console](#ai-in-the-console) · [AI connection](#ai-connection) · [Insights](#insights) · [Assistant](#assistant)
+* [Notebooks](#notebooks)
 * [Monitoring drift](#monitoring-drift)
 * [When live accuracy falls](#when-live-accuracy-falls)
 * [Automation policies](#automation-policies)
@@ -255,6 +256,51 @@ The Live page shows what your models are doing now. It updates every two seconds
 * Requests that failed are not stored, so the page shows no error share. Operators find failed requests
   in the [Prometheus metrics](api.md).
 * Data is two to three seconds old, more when the database is very busy.
+
+## Simulate drift
+
+For a demonstration: one click sends made-up traffic whose inputs have moved, and the audience
+watches Driftwise notice it, retrain and decide on the new version. Editors and admins can start it.
+
+1. Open the model, or the **System map**, and choose **Simulate drift**. On the map with all models,
+   pick the model from the menu; the map then shows only that model.
+2. The confirmation says what happens. Choose how far the inputs move (**Mild**, **Strong**,
+   **Extreme**) and whether to retrain even when the model's policy would not, then **Start
+   simulation**.
+3. A panel with four steps follows the story, on the model page and on the map:
+
+   | Step | What happens |
+   |---|---|
+   | Send simulated drifted traffic | 600 made-up requests go through the normal prediction path; about 60 % get the right answer as feedback |
+   | Run a drift check | Compares exactly these requests with the reference data |
+   | Retrain on the labelled answers | The model's policy queues the retrain, as it would for real drift |
+   | Approval gate | The new version is promoted, waits for a person, or is held back |
+
+   Each step links to the job that does it. The panel stays for half an hour; the drift report has
+   a link.
+
+**It is a simulation, and it says so.** The predictions have the source *simulator*, the drift report
+carries a *Simulated traffic* banner, and the events read "(simulated)". The retrain, however, is
+real: a version that passes the approval gate replaces the champion, exactly as after real drift.
+Roll back afterwards if you want the old champion back.
+
+**Good to know**
+
+* When the policy would not retrain (automatic retraining is off, or a drift retrain ran within the
+  policy window), the story queues the retrain itself, unless you untick the box. The approval gate
+  still decides.
+* One story runs per model at a time, and a new one can start 5 minutes after the last one
+  (`DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`).
+* A second story soon after the first may end with the new version held back: the champion has
+  already learned the shifted inputs, so the new version does not beat it. That is the gate working.
+* The model needs a champion. Alert channels receive the drift and retrain events, marked
+  "(simulated)".
+* From a terminal, for presenters: `scripts/demo-story.sh iris-classifier` (Windows:
+  `.\scripts\demo-story.ps1 iris-classifier`) starts the same story and prints the steps. It signs in
+  as the admin of the local stack, or uses `DRIFTWISE_API_KEY` (a key with full access). `--help`
+  lists the options.
+* Admins can remove the button under **Settings → Features → Simulate drift**. The API is
+  `POST /models/{name}/demo-story` ([API guide](api.md#simulate-drift)).
 
 ## Models
 
@@ -873,6 +919,60 @@ is reading ("Reading a drift report…") and lists the pages it used under the a
 
 AI services make mistakes: check important numbers on the linked pages before acting on them.
 
+## Notebooks
+
+The console is for operating models. For exploring data and trying ideas, Driftwise can run a
+JupyterLab workspace next to it, with the [Python client](../clients/python/README.md), MLflow,
+scikit-learn, pandas and matplotlib ready to use. It is optional and off until you start it.
+
+> A notebook can run any code. JupyterLab therefore runs in its own container without the database or
+> storage passwords, has its own token or password, never shares the console's sign-in, opens in its
+> own tab, and listens on `127.0.0.1` only. Treat its token like a password.
+
+### Start it
+
+1. With the stack running, run `make notebooks` (Windows: `.\scripts\dev.ps1 notebooks`). It builds the
+   image the first time and prints the address with its token, for example
+   `http://127.0.0.1:8888/lab?token=...`.
+2. Open that address. The folder **examples** has three notebooks:
+
+   | Notebook | What it does |
+   |---|---|
+   | `01-explore-a-drift-report` | Reads a drift report through the API: which inputs moved, by how much, histograms and history |
+   | `02-try-a-model-and-log-it` | Trains two candidates on the Iris data and logs both runs to the MLflow experiment *notebooks* |
+   | `03-call-the-api` | Lists models, predicts, sends the right answer and runs a drift check with the client |
+
+3. The examples ask for an API key the first time (Settings → API keys; **Read** is enough for the
+   first one, **Predict** or **Full** for the third). Or set `DRIFTWISE_NOTEBOOK_API_KEY` in `.env`.
+
+Your notebooks are kept in the volume `notebooks-work`. The examples are copied there once; your changes
+to them stay.
+
+### Links in the console
+
+To get a JupyterLab link under **Settings → System** and **Open in notebook** on models (in the ⌄ menu)
+and datasets:
+
+1. Set `DRIFTWISE_NOTEBOOK_URL=http://127.0.0.1:8888` in `.env` and run `make up` (or `make demo`)
+   again. Leave the token out: the console refuses to start with one in the address, because everyone
+   who can sign in would see it.
+2. An admin switches on **Notebooks** under **Settings → Features**.
+
+**Open in notebook** shows code for that model or dataset to paste into a notebook, and a button that
+opens JupyterLab in a new tab. Without the address, or with the switch off, the console shows nothing.
+
+### Good to know
+
+* Settings: `DRIFTWISE_NOTEBOOK_PORT` (8888), `DRIFTWISE_NOTEBOOK_TOKEN` (empty: a new random token
+  at each start), `DRIFTWISE_NOTEBOOK_PASSWORD` (a sign-in page instead of a token) and
+  `DRIFTWISE_NOTEBOOK_BIND_ADDRESS` ([Configuration](configuration.md#5-host-ports-and-images)).
+* Runs from notebooks go to their own MLflow experiment and are not registered as model versions:
+  Driftwise's training and approval gate decide what serves. To use a better setting, train the model
+  with it in the console.
+* To use it from another computer, put a TLS proxy with its own sign-in in front of it; see
+  [Deployment](deployment.md#optional-jupyterlab-workspace).
+* `make down` stops it with the rest; `make clean` also deletes its volume.
+
 ## Monitoring drift
 
 <picture>
@@ -1172,6 +1272,8 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Lineage | `lineage` | on | From data and job to predictions and drift reports, see [Lineage](#lineage). |
 | Data checks | `data_checks` | on | Checks training data against the reference, see [Data checks before training](#data-checks-before-training). Off: trainings run unchecked. |
 | Try all algorithms | `tuning` | on | One job that tries every algorithm with several settings, see [Try all algorithms](#try-all-algorithms). |
+| Simulate drift | `simulate_drift` | on | A button for editors that sends made-up drifted traffic, see [Simulate drift](#simulate-drift). |
+| Notebooks | `notebooks` | off | Links to a JupyterLab workspace, see [Notebooks](#notebooks). A notebook can run any code. |
 
 ## Alerts
 

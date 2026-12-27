@@ -67,6 +67,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   tools that run with the asker's rights, links to the data it used, and a chat history per user. Feature
   `ai_assistant`, off by default. New settings `DRIFTWISE_ENCRYPTION_KEY`,
   `DRIFTWISE_ENCRYPTION_OLD_KEYS` and `DRIFTWISE_AI_TIMEOUT_SECONDS`; database version `0010`.
+- **Simulate drift:** a button for editors on the model page and the system map sends made-up drifted
+  traffic, checks it and lets the normal loop retrain and decide, so an audience can watch the loop at
+  work. Clearly marked as simulated; one story per model at a time, with a cooldown
+  (`DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`). `POST /models/{name}/demo-story`, and
+  `scripts/demo-story.sh` / `.ps1` for presenters.
+- **JupyterLab workspace (optional):** `make notebooks` starts JupyterLab with the Python client,
+  MLflow and scikit-learn, and three example notebooks. It binds to `127.0.0.1`, always needs a token
+  or password and gets no platform secrets. With `DRIFTWISE_NOTEBOOK_URL` and the switch *Notebooks*
+  on, the console links to it and offers "Open in notebook" code for models and datasets.
 
 ### Changed
 
@@ -101,6 +110,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `backups/`, which the backup guide creates in the repository folder, is now ignored by git, so a
   database dump cannot be committed by accident.
 - The optional `[evidently]` extra installed a pandas version that Evidently cannot use.
+- **Drift alerts:** drift checks never sent `drift.detected`, `drift.cleared` and `retrain.triggered`
+  to alert channels, because these events were stored like replayed history. Only the demo seed's
+  history is skipped now.
 
 ## [1.0.0] - Unreleased
 

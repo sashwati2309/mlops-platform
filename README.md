@@ -222,8 +222,9 @@ Every screen, in both themes, is in the [user guide](docs/user-guide.md).
 │   ├── src/                    pages/, components/, lib/api (typed client), mocks/ (MSW)
 │   └── e2e/                    Playwright specs
 ├── docker/                     Dockerfiles, nginx templates, MLflow image, Caddy overlay, Postgres init
-├── docker-compose.yml          the full stack (+ `demo` profile)
-├── scripts/                    dev.sh / dev.ps1 (same commands), smoke.sh / smoke.ps1, docs link check
+├── docker-compose.yml          the full stack (+ `demo`, `mcp` and `notebooks` profiles)
+├── notebooks/                  example notebooks for the optional JupyterLab workspace
+├── scripts/                    dev.sh / dev.ps1 (same commands), smoke and demo-story scripts, docs link check
 ├── docs/                       guides, reference, architecture, ADRs, showcase
 ├── .github/                    CI and release workflows, issue/PR templates, Dependabot
 └── Makefile                    `make help` lists every command

@@ -196,6 +196,12 @@ create it beforehand; an existing bucket is fine). Volume `objectstore-data` is 
 | `DRIFTWISE_OBJECT_STORE_API_PORT` | `9000` | S3 API of the bundled object store. |
 | `DRIFTWISE_OBJECT_STORE_CONSOLE_PORT` | `9001` | Object storage web console (RustFS: `/rustfs/console/`). **No Driftwise authentication** — keep private. |
 | `DRIFTWISE_MCP_PORT` | `8090` | [MCP server](user-guide.md#asking-an-ai-tool) for AI tools (profile `mcp`). |
+| `DRIFTWISE_NOTEBOOK_BIND_ADDRESS` | `127.0.0.1` | Interface the optional [JupyterLab workspace](user-guide.md#notebooks) (profile `notebooks`) binds to. Separate from `DRIFTWISE_BIND_ADDRESS` on purpose: a notebook runs any code. See [Deployment](deployment.md#optional-jupyterlab-workspace) before you change it. |
+| `DRIFTWISE_NOTEBOOK_PORT` | `8888` | Host port of JupyterLab. |
+| `DRIFTWISE_NOTEBOOK_TOKEN` | empty | Token in JupyterLab's address. Empty (and no password): a new random token at each start, printed by `make notebooks` and in the container log. |
+| `DRIFTWISE_NOTEBOOK_PASSWORD` | empty | Password for JupyterLab's sign-in page instead of a token. Stored only as a hash inside the running container. |
+| `DRIFTWISE_NOTEBOOK_HOSTNAMES` | empty | Host names JupyterLab answers to besides `localhost`, comma-separated, for a proxy in front of it. |
+| `DRIFTWISE_NOTEBOOK_API_KEY` | empty | Optional API key the example notebooks use (as `DRIFTWISE_API_KEY` in the container); without one they ask for it. |
 | `DRIFTWISE_MCP_ALLOWED_HOSTS` | empty | Host names the MCP server answers to besides `localhost`, separated by commas, for example `mcp.example.com`. Other `Host` and `Origin` headers are refused. |
 | `DRIFTWISE_IMAGE_PREFIX` | `driftwise` | Image repository prefix. Set to `ghcr.io/<owner>/<repo>` to run published release images. |
 | `DRIFTWISE_IMAGE_TAG` | `local` | Image tag, e.g. `1.0.0` for a release. |

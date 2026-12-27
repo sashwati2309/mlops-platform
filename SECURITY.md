@@ -82,6 +82,17 @@ the test that covers it.
 * **AI settings** (`/api/v1/ai/settings`, `/api/v1/ai/usage`) and the **assistant**
   (`/api/v1/assistant/...`) are session-only as well: an API key gets `403 session_required`, so a
   leaked key can neither read nor change the AI connection nor spend its tokens.
+* **JupyterLab workspace** (profile `notebooks`, off unless started; console links behind the switch
+  *Notebooks*, off by default). A notebook runs any code, so the container gets no database, storage or
+  signing secret, binds to `127.0.0.1` through its own `DRIFTWISE_NOTEBOOK_BIND_ADDRESS`, never starts
+  without a token or password, keeps JupyterLab's host check, drops all capabilities and runs as a
+  non-root user. The console opens it in a new tab (`noopener`) and never shares its sign-in;
+  `DRIFTWISE_NOTEBOOK_URL` is refused when it holds a token or password, and only signed-in users get
+  it. Anyone with its token can still call the API with keys they paste and write to MLflow, which has
+  no authentication: see [Deployment](docs/deployment.md#optional-jupyterlab-workspace).
+* **Simulated drift** (`simulate_drift`): editors only, one story per model at a time and a cooldown
+  per model, so the button cannot flood the database or the worker. Everything it sends is marked as
+  simulated.
 * **Unauthenticated endpoints** are only `/healthz`, `/readyz`, `/metrics`,
   `GET /api/v1/system/info`, `POST /api/v1/auth/login` and the API docs (`/api/docs`,
   `/api/redoc`, `/docs/oauth2-redirect`, `/api/v1/openapi.json`). Of these, `/readyz` and
