@@ -11,7 +11,7 @@ test.describe("jobs", () => {
     await page.getByRole("button", { name: "Train", exact: true }).click();
 
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("radio", { name: /Train/ })).toHaveAttribute(
+    await expect(dialog.getByRole("radio", { name: /^Train/ })).toHaveAttribute(
       "aria-checked",
       "true",
     );

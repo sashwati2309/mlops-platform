@@ -35,7 +35,7 @@ test("data checks show on a training job and on its reference @mobile", async ({
     .getByRole("link", { name: /^Retrain pipeline job #\d+$/ })
     .first()
     .click();
-  await expect(page.getByText("Data checks", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Data checks/ })).toBeVisible();
   await expect(page.getByRole("list", { name: "Checks" })).toContainText("Ranges");
   await noSidewaysScroll(page);
 });
