@@ -16,6 +16,7 @@ from driftwise.core.promotion import (
     PromotionPolicy,
     decide,
 )
+from driftwise.core.shadow import ShadowRule, ShadowStats, judge
 
 
 def test_no_champion_promotes() -> None:
@@ -122,6 +123,7 @@ def test_all_reason_codes_covered() -> None:
             {"accuracy": 0.9, "log_loss": 0.1},
             PromotionPolicy(guardrails=(Guardrail.for_metric("log_loss"),)),
         ).reason,
+        decide({"accuracy": 0.99}, {"accuracy": 0.9}, PromotionPolicy(shadow=ShadowRule())).reason,
     }
     assert seen == set(REASON_CODES)
 
@@ -235,3 +237,71 @@ def test_guardrail_validation(tolerance: float) -> None:
         Guardrail("log_loss", tolerance)
     with pytest.raises(ValueError, match="metric"):
         Guardrail("")
+
+
+# ------------------------------------------------------------------------------ shadow test
+SHADOW = PromotionPolicy(shadow=ShadowRule(min_samples=100, min_agreement=0.9))
+PASSED = judge(ShadowStats(samples=150, agreements=145), SHADOW.shadow)  # type: ignore[arg-type]
+LOW = judge(ShadowStats(samples=150, agreements=100), SHADOW.shadow)  # type: ignore[arg-type]
+
+
+class TestShadowRequirement:
+    def test_no_test_yet_holds_a_winner_back(self) -> None:
+        d = decide({"accuracy": 0.99}, {"accuracy": 0.9}, SHADOW)
+        assert (d.promote, d.reason) == (False, "shadow_not_passed")
+        assert d.delta == pytest.approx(0.09)
+        assert "beats champion" in d.message
+        assert "requires a passed shadow test" in d.message
+        assert "no shadow test of this version has run yet" in d.message
+        assert d.shadow is not None
+        assert (d.shadow["required"], d.shadow["passed"], d.shadow["test_id"]) == (
+            True,
+            False,
+            None,
+        )
+        assert d.shadow["rule"]["min_samples"] == 100
+
+    def test_a_failed_test_names_its_reason(self) -> None:
+        d = decide({"accuracy": 0.99}, {"accuracy": 0.9}, SHADOW, shadow=LOW, shadow_test_id=7)
+        assert (d.promote, d.reason) == (False, "shadow_not_passed")
+        assert "agree on 66.7% of 150 rows" in d.message
+        assert d.shadow is not None
+        assert (d.shadow["reason"], d.shadow["test_id"]) == ("low_agreement", 7)
+
+    def test_a_passed_test_lets_the_winner_through(self) -> None:
+        d = decide({"accuracy": 0.99}, {"accuracy": 0.9}, SHADOW, shadow=PASSED, shadow_test_id=3)
+        assert (d.promote, d.reason) == (True, "beats_champion")
+        assert d.shadow is not None
+        assert d.shadow["passed"] is True
+
+    def test_a_passed_test_does_not_rescue_a_loser(self) -> None:
+        d = decide({"accuracy": 0.9}, {"accuracy": 0.9}, SHADOW, shadow=PASSED)
+        assert d.reason == "did_not_beat_champion"
+
+    def test_guardrails_come_first(self) -> None:
+        policy = PromotionPolicy(
+            guardrails=(Guardrail.for_metric("log_loss"),), shadow=ShadowRule()
+        )
+        d = decide({"accuracy": 0.99, "log_loss": 2.0}, {"accuracy": 0.9, "log_loss": 0.1}, policy)
+        assert d.reason == "guardrail_failed"
+
+    def test_without_a_champion_there_is_nothing_to_shadow(self) -> None:
+        d = decide({"accuracy": 0.9}, None, SHADOW)
+        assert (d.promote, d.reason, d.shadow) == (True, "no_champion", None)
+
+    def test_custom_note_when_no_test_can_run(self) -> None:
+        d = decide(
+            {"accuracy": 0.99},
+            {"accuracy": 0.9},
+            SHADOW,
+            shadow_missing="shadow testing is switched off in this workspace",
+        )
+        assert d.message.endswith("shadow testing is switched off in this workspace.")
+
+    def test_not_required_means_not_reported(self) -> None:
+        assert decide({"accuracy": 0.99}, {"accuracy": 0.9}, shadow=LOW).shadow is None
+
+    def test_round_trips_through_json(self) -> None:
+        d = decide({"accuracy": 0.99}, {"accuracy": 0.9}, SHADOW, shadow=LOW, shadow_test_id=7)
+        payload = json.loads(json.dumps(d.to_dict()))
+        assert PromotionDecision(**payload) == d

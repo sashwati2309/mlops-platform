@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from driftwise.core.metrics import higher_is_better as _higher_is_better
+from driftwise.core.shadow import ShadowRule, ShadowVerdict
 
 __all__ = [
     "DEFAULT_GUARDRAIL_METRICS",
@@ -32,6 +33,7 @@ PromotionReason = Literal[
     "did_not_beat_champion",
     "metric_missing",
     "guardrail_failed",
+    "shadow_not_passed",
 ]
 REASON_CODES: tuple[PromotionReason, ...] = (
     "no_champion",
@@ -40,6 +42,7 @@ REASON_CODES: tuple[PromotionReason, ...] = (
     "did_not_beat_champion",
     "metric_missing",
     "guardrail_failed",
+    "shadow_not_passed",
 )
 
 #: Guardrails a new policy starts with: calibration (log loss) and ranking quality (ROC AUC) must
@@ -96,7 +99,8 @@ class PromotionPolicy:
     ``min_delta`` is the improvement over the champion required for promotion,
     measured in the metric's "better" direction. ``min_metric`` is an absolute
     floor (a ceiling when ``higher_is_better`` is false) that every candidate
-    must meet, even when there is no champion yet.
+    must meet, even when there is no champion yet. ``shadow``, when set, also requires a passed
+    shadow test against the champion (decision ``shadow_not_passed`` otherwise).
     """
 
     metric: str = "accuracy"
@@ -104,6 +108,7 @@ class PromotionPolicy:
     higher_is_better: bool = True
     min_metric: float | None = None
     guardrails: tuple[Guardrail, ...] = ()
+    shadow: ShadowRule | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "guardrails", tuple(self.guardrails))
@@ -137,6 +142,9 @@ class PromotionDecision:
     champion_value: float | None
     delta: float | None
     guardrails: tuple[GuardrailResult, ...] = ()
+    #: The shadow test the decision looked at (``ShadowVerdict.to_dict()`` plus ``required`` and
+    #: ``test_id``), or ``None`` when the policy does not require one.
+    shadow: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         # Accept the JSON form (a list of dicts, as stored in a job result) as well.
@@ -173,6 +181,9 @@ def decide(
     candidate_metrics: Mapping[str, float],
     champion_metrics: Mapping[str, float] | None,
     policy: PromotionPolicy | None = None,
+    shadow: ShadowVerdict | None = None,
+    shadow_test_id: int | None = None,
+    shadow_missing: str = "no shadow test of this version has run yet",
 ) -> PromotionDecision:
     """Decide whether a candidate should be promoted.
 
@@ -187,6 +198,9 @@ def decide(
     5. ``guardrail_failed``: the candidate beat the champion on the primary metric but
        regressed on a guardrail metric by more than its tolerance (say accuracy up, log
        loss 0.13 → 2.40: an overconfident, badly calibrated model).
+    6. ``shadow_not_passed``: everything above passed, but the policy requires a passed shadow
+       test (``policy.shadow``) and ``shadow`` is missing or failed. Without a champion there is
+       nothing to shadow, so the requirement does not apply.
 
     ``delta`` is always expressed so that positive means "candidate is better". Whenever a
     champion exists, every guardrail is evaluated and reported in ``guardrails``, so a reader
@@ -204,6 +218,17 @@ def decide(
         else ()
     )
 
+    shadow_info: dict[str, Any] | None = None
+    if policy.shadow is not None and champion_metrics is not None:
+        shadow_info = {
+            "required": True,
+            "test_id": shadow_test_id,
+            "rule": policy.shadow.to_dict(),
+            **(shadow.to_dict() if shadow is not None else {"passed": False, "reason": None}),
+        }
+        if shadow is None:
+            shadow_info["message"] = shadow_missing
+
     def decision(
         promote: bool, reason: PromotionReason, message: str, delta: float | None = None
     ) -> PromotionDecision:
@@ -216,6 +241,7 @@ def decide(
             champion_value=champion,
             delta=delta,
             guardrails=checks,
+            shadow=shadow_info,
         )
 
     if candidate is None:
@@ -267,6 +293,14 @@ def decide(
                 False,
                 "guardrail_failed",
                 f"{beats}, but it regressed on guardrail metrics: {regressions}.",
+                delta,
+            )
+        if shadow_info is not None and not shadow_info["passed"]:
+            return decision(
+                False,
+                "shadow_not_passed",
+                f"{beats}, but the policy requires a passed shadow test and "
+                f"{shadow_info['message']}.",
                 delta,
             )
         return decision(True, "beats_champion", f"{beats}.", delta)
