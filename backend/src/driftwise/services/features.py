@@ -66,7 +66,6 @@ FEATURES: dict[str, Feature] = {
             "connect",
             "Connect page",
             "Addresses, keys and ready-to-copy code for calling Driftwise from outside.",
-            available=False,
         ),
         Feature(
             "mcp",

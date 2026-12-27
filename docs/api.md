@@ -53,6 +53,17 @@ credentials, so the **session-only** routes — `/api-keys`, `/users` and `/aler
 (all methods), `PATCH /system/features/{key}` and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
 A leaked key can therefore never mint its own successor or touch accounts.
 
+A key also has an **access level**, which only ever narrows that role, and an optional expiry:
+
+| `access` | Allows |
+|---|---|
+| `read` | Every `GET` route the role allows |
+| `predict` | Also `POST …/predict`, `POST /predictions/{id}/feedback` and `POST /models/{name}/feedback` |
+| `full` | Everything the role allows. The default, and what keys from before version 1.1 have |
+
+A call above the level answers `403 insufficient_scope` with `required_access` and `key_access` in
+its details. After its expiry a key answers `401 api_key_expired`.
+
 ```bash
 curl -s -X POST $B/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"admin@driftwise.dev","password":"driftwise"}'
@@ -124,9 +135,9 @@ change is still accepted.
 
 | Status | Typical codes |
 |---|---|
-| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key` |
+| 401 | `not_authenticated`, `invalid_credentials`, `invalid_token`, `token_expired`, `token_revoked`, `invalid_api_key`, `api_key_expired` |
 | 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
-| 403 | `forbidden` (role too low), `session_required` (API key on a session-only route), `account_disabled` |
+| 403 | `forbidden` (role too low), `insufficient_scope` (access level of the API key too low), `session_required` (API key on a session-only route), `feature_disabled` (an optional part is switched off), `account_disabled` |
 | 404 | `not_found` |
 | 409 | `no_champion`, `model_exists`, `model_archived`, `model_busy`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
 | 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
@@ -872,18 +883,21 @@ admin cannot be demoted, deactivated or deleted (`409 last_admin`). Passwords ne
 characters.
 
 ```bash
-curl -s -X POST $B/api-keys -H "$H" -H 'Content-Type: application/json' -d '{"name":"ci-pipeline"}'
+curl -s -X POST $B/api-keys -H "$H" -H 'Content-Type: application/json' \
+  -d '{"name":"ci-pipeline","access":"predict","expires_in_days":90}'
 ```
 
 ```json
 {"id": 1, "name": "ci-pipeline", "prefix": "dw_AbCdE", "created_at": "2026-12-20T16:31:32.465263Z",
- "last_used_at": null, "revoked_at": null, "user_email": "admin@driftwise.dev",
+ "last_used_at": null, "revoked_at": null, "access": "predict", "expires_at": "2027-03-20T16:31:32.465263Z",
+ "user_email": "admin@driftwise.dev",
  "key": "dw_AbCdE<27 more characters>"}
 ```
 
 The plaintext `key` (`dw_` + 32 URL-safe characters) is shown **once**; only its SHA-256 digest is
 stored, together with the 8-character `prefix` for recognition. `last_used_at` is updated on every
-use, and `DELETE /api-keys/{id}` revokes the key immediately.
+use, and `DELETE /api-keys/{id}` revokes the key immediately. `access` is `read`, `predict` or `full`
+(the default); `expires_in_days` is 1 to 3650, and without it the key never expires.
 
 ---
 

@@ -25,6 +25,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Helm chart** for Kubernetes in `deploy/helm/driftwise`, with bundled or external Postgres and
   object storage, network policies and the `restricted` pod security standard. See
   [the Kubernetes guide](docs/kubernetes.md).
+- **Limited API keys:** a key gets an access level (`read`, `predict` or `full`) and an optional expiry.
+  Existing keys keep full access. The new **Connect** page shows the address, the way to a key and
+  code for curl, Python and JavaScript with a real example.
 
 ### Changed
 

@@ -26,6 +26,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Promotion gate, promote and rollback](#promotion-gate-promote-and-rollback)
 * [Serving predictions](#serving-predictions)
 * [Sending ground-truth feedback](#sending-ground-truth-feedback)
+* [Connecting your own programs](#connecting-your-own-programs)
 * [Monitoring drift](#monitoring-drift)
 * [Automation policies](#automation-policies)
 * [Jobs and logs](#jobs-and-logs)
@@ -508,6 +509,40 @@ Feedback drives two things: **live accuracy** (the
 daily accuracy series on the model overview and the overview KPI) and **retraining on production
 data** when *Include feedback* / *Learn from production* is on.
 
+## Connecting your own programs
+
+**Connect** in the sidebar has everything a program needs to call your models:
+
+1. **Address.** Copy it. It is the address of the console plus `/api/v1`.
+2. **Key.** Choose **Create a key**, give it a name, and pick the access level and the expiry. Copy the
+   key now; it is not shown again. Viewers cannot create keys and see whom to ask.
+3. **Code.** Pick a model and a language: curl, Python or JavaScript. The code already contains the
+   address, the model and a real row from its reference data, so it runs as it is once
+   `DRIFTWISE_API_KEY` holds your key.
+
+**API reference** opens the interactive list of every endpoint.
+
+### Access level and expiry
+
+| Access | Use it for |
+|---|---|
+| **Read** | Dashboards, reports and AI tools: they can look at everything and change nothing |
+| **Predict** | Applications: they can also make predictions and send feedback |
+| **Full** | Pipelines that train, promote or upload: everything your role allows |
+
+A key never allows more than your own role, whatever its level. The form starts with *Predict* and
+90 days. After the expiry date calls answer `401 api_key_expired`; create a new key and replace the old
+one before that. The level and the expiry of a key cannot be changed later. Keys from before version
+1.1 keep full access and do not expire.
+
+### Good to know
+
+* Never put a key into a web page or a mobile app, because every visitor can read it there. Call the
+  model from your server.
+* The code shows the address at which you opened the console. If other machines reach it under another
+  name, open the console under that name.
+* A model without a champion answers `409 no_champion` until a version is promoted.
+
 ## Monitoring drift
 
 <picture>
@@ -693,7 +728,7 @@ available from `GET /api/v1/events`, and [alert channels](#alerts) push events t
 |---|---|
 | **Profile** | See your name, email and role, and **change your password** (see [Passwords](#signing-in-and-roles)). |
 | **Appearance** | Theme (light, dark or system) and table density (comfortable or compact), stored in your browser. |
-| **API keys** | Create a key (editor) — it is shown once in a dialog that cannot be dismissed by accident — see prefix, creation and last-used times, and revoke. Admins see everyone's keys. |
+| **API keys** | Create a key (editor) with an [access level and an expiry](#access-level-and-expiry) — it is shown once in a dialog that cannot be dismissed by accident — see prefix, creation and last-used times, and revoke. Admins see everyone's keys. |
 | **Users** | (admin) Add users, change roles, deactivate, and **Reset password** for someone else (your own row links to the profile form instead). You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
 | **Alerts** | (admin) Send events to a chat or your own service, see [Alerts](#alerts). |
 | **Features** | (admin) Switch optional parts on and off, see [Features](#features). |
@@ -727,6 +762,7 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Playground | `playground` | on | Try a model by hand. The prediction API stays on. |
 | System map | `system_map` | on | The whole loop in one picture. See [System map](#system-map). |
 | Live page | `live` | on | Traffic, answers, jobs and events as they happen. See [Live](#live). |
+| Connect page | `connect` | on | [Address, keys and ready-to-copy code](#connecting-your-own-programs) for your own programs. The API itself stays on. |
 
 ## Alerts
 

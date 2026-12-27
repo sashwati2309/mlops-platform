@@ -64,6 +64,11 @@ describe("Settings", () => {
     await user.click(within(dialog).getByRole("button", { name: "Create key" }));
     expect(await within(dialog).findByText(/Give the key a name/)).toBeInTheDocument();
     await user.type(within(dialog).getByLabelText("Name"), "fraud-service");
+    // The limited level is the starting point; the hint follows the choice.
+    expect(within(dialog).getByText(/make predictions and send feedback/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("combobox", { name: "Access" }));
+    await user.click(await screen.findByRole("option", { name: "Read" }));
+    expect(within(dialog).getByText(/change nothing/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Create key" }));
     const key = await within(dialog).findByTestId("new-api-key");
     expect(key.textContent).toMatch(/^dw_[0-9a-f]{40}$/);
@@ -75,6 +80,9 @@ describe("Settings", () => {
     // The plaintext key is never shown again.
     expect(screen.queryByText(key.textContent!)).not.toBeInTheDocument();
     expect(await screen.findByText("fraud-service")).toBeInTheDocument();
+    const row = screen.getByRole("row", { name: /fraud-service/ });
+    expect(within(row).getByRole("cell", { name: "Read" })).toBeInTheDocument();
+    expect(within(row).getByText(/^until /)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Revoke fraud-service" }));
     const confirm = await screen.findByRole("alertdialog");
@@ -82,6 +90,22 @@ describe("Settings", () => {
     await waitFor(() =>
       expect(getDb().apiKeys.find((k) => k.name === "fraud-service")!.revoked_at).not.toBeNull(),
     );
+  });
+
+  it("marks expired keys and lets a key live forever", async () => {
+    const old = getDb().apiKeys.find((k) => k.name === "traffic-simulator")!;
+    old.expires_at = new Date(Date.now() - 1000).toISOString();
+    const { user } = renderApp("/settings/api-keys", { as: "admin" });
+    const row = await screen.findByRole("row", { name: /traffic-simulator/ });
+    expect(within(row).getByText("Expired")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Create key/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "forever");
+    await user.click(within(dialog).getByRole("combobox", { name: "Expires" }));
+    await user.click(await screen.findByRole("option", { name: "Never" }));
+    await user.click(within(dialog).getByRole("button", { name: "Create key" }));
+    await within(dialog).findByTestId("new-api-key");
+    expect(getDb().apiKeys.at(-1)).toMatchObject({ access: "predict", expires_at: null });
   });
 
   it("blocks API keys for viewers without asking the API (no 403)", async () => {

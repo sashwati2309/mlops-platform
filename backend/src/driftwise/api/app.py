@@ -54,7 +54,8 @@ predictions, collect ground truth, detect data drift and retrain on production d
 ### Authentication
 * **Console users** log in with `POST /api/v1/auth/login` and send `Authorization: Bearer <token>`.
 * **Machines** send `X-API-Key: dw_...` (create keys under *Settings → API keys*). A key acts with
-  the role of the user who created it.
+  the role of the user who created it, narrowed by its access level: `read` (look only), `predict`
+  (also predict and send feedback) or `full`. It can have an expiry.
 
 ### Roles
 `viewer` can read everything · `editor` can also train, promote, predict, send feedback, upload

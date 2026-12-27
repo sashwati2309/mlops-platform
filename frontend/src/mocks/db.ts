@@ -350,6 +350,12 @@ const FEATURES: T.Feature[] = (
       true,
     ],
     ["live", "Live page", "Traffic, latency, predictions and events as they happen.", true],
+    [
+      "connect",
+      "Connect page",
+      "Addresses, keys and ready-to-copy code for calling Driftwise from outside.",
+      true,
+    ],
   ] as [T.FeatureKey, string, string, boolean][]
 ).map(([key, label, description, on]) => ({
   key,
@@ -430,6 +436,8 @@ export class MockDb {
       createdH: number,
       lastUsedH: number | null,
       revokedH: number | null,
+      access: T.ApiKeyAccess = "full",
+      expiresH: number | null = null,
     ): ApiKeyRec => {
       const r = rngFor("apikey", name);
       const plaintext = `dw_${r.hex(40)}`;
@@ -440,6 +448,8 @@ export class MockDb {
         created_at: iso(this.ago(createdH)),
         last_used_at: lastUsedH === null ? null : iso(this.ago(lastUsedH)),
         revoked_at: revokedH === null ? null : iso(this.ago(revokedH)),
+        access,
+        expires_at: expiresH === null ? null : iso(this.ago(-expiresH)),
         user_email: this.users.find((u) => u.id === userId)!.email,
         key: plaintext,
         userId,
@@ -447,7 +457,7 @@ export class MockDb {
     };
     this.apiKeys = [
       key("ci-pipeline", 1, 30 * 24, 0.2, null),
-      key("traffic-simulator", 2, 14 * 24, 0.05, null),
+      key("traffic-simulator", 2, 14 * 24, 0.05, null, "predict", 76 * 24),
       key("batch-scorer (legacy)", 1, 38 * 24, 20 * 24, 16 * 24),
     ];
     const channel = (

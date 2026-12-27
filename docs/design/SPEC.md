@@ -375,7 +375,7 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | Table | Columns |
 |---|---|
 | `users` | id PK, email unique, name, hashed_password, role (`admin`/`editor`/`viewer`), is_active, created_at, last_login_at |
-| `api_keys` | id PK, name, prefix (first 8 chars, shown in UI), hashed_key, user_id FK, created_at, last_used_at, revoked_at |
+| `api_keys` | id PK, name, prefix (first 8 chars, shown in UI), hashed_key, user_id FK, created_at, last_used_at, revoked_at, access (`read`/`predict`/`full`), expires_at nullable |
 | `ml_models` | id PK, name unique (= MLflow registered model name), display_name, description, task, dataset (builtin name or `dataset:<id>`), schema JSON, reference_dataset_id FK nullable, created_at, updated_at |
 | `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, created_by, created_at |
 | `predictions` | id (uuid str) PK, model_name idx, model_version, features JSON, prediction (class name), class_index, probabilities JSON, latency_ms, request_id, source (`api`/`ui`/`simulator`), created_at idx, label nullable, label_at nullable |
@@ -394,6 +394,9 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 * JSON uses **snake_case**. Timestamps are ISO-8601 UTC strings.
 * Auth: `Authorization: Bearer <jwt>` (console) **or** `X-API-Key: dw_<...>` (machines).
 * Roles: `viewer` = read; `editor` = read + train/promote/predict/feedback/upload/policy; `admin` = all + users.
+* API key access: `read` = GET routes; `predict` = + predict and feedback; `full` = the owner's role. A write
+  route needs `full` unless it is marked `@predict_access` (`api/deps.py`). Codes: `insufficient_scope`
+  (403), `api_key_expired` (401).
 * Errors: `{"error": {"code": "not_found", "message": "...", "details": {...}}}` with proper status.
 * Paginated lists return `{"items": [...], "total": n}` with `limit` (default 50, max 500) and `offset`.
 * OpenAPI at `/api/v1/openapi.json`, Swagger UI at `/api/docs`, ReDoc at `/api/redoc`.
@@ -408,7 +411,7 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | PATCH | `/users/{id}` | admin | `{name?, role?, is_active?, password?}` → `User` |
 | DELETE | `/users/{id}` | admin | → 204 (cannot delete self) |
 | GET | `/api-keys` | editor | → `ApiKey[]` (own keys; admin sees all) |
-| POST | `/api-keys` | editor | `{name}` → `ApiKey & {key}` (plaintext shown once) |
+| POST | `/api-keys` | editor | `{name, access?: read\|predict\|full, expires_in_days?}` → `ApiKey & {key}` (plaintext shown once) |
 | DELETE | `/api-keys/{id}` | editor | → 204 (revoke) |
 | GET | `/system/features` | viewer | → `Feature[]`: optional parts and their state |
 | PATCH | `/system/features/{key}` | admin (session) | `{enabled}` → `Feature`; `404` unknown, `409 feature_locked` |
@@ -593,7 +596,7 @@ Reference data is never silently overwritten (fixes legacy bug). A new reference
   endpoint (used for tests, Playwright, screenshots and a static demo deployment).
 * Routes: `/login`, `/` overview, `/map` system map, `/live`, `/models`, `/models/:name` (tabs: overview, versions, monitoring,
   predictions, policy), `/models/:name/versions/:version`, `/models/:name/compare`, `/experiments`,
-  `/runs/:runId`, `/jobs`, `/jobs/:id`, `/monitoring`, `/monitoring/reports/:id`, `/playground`,
+  `/runs/:runId`, `/jobs`, `/jobs/:id`, `/monitoring`, `/monitoring/reports/:id`, `/playground`, `/connect`,
   `/datasets`, `/datasets/:id`, `/activity`, `/settings/*` (profile, appearance, api-keys, users,
   system), `*` 404.
 * Dev server on 5173 proxies `/api`, `/healthz`, `/metrics` to `http://localhost:8000`.

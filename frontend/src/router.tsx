@@ -127,6 +127,11 @@ export const routes: RouteObject[] = [
             lazy: page(() => import("@/pages/playground/playground")),
             handle: h(() => ({ label: "Playground" })),
           }),
+          gated("connect", {
+            path: "connect",
+            lazy: page(() => import("@/pages/connect")),
+            handle: h(() => ({ label: "Connect" })),
+          }),
           {
             path: "datasets",
             handle: h(() => ({ label: "Datasets", to: "/datasets" })),

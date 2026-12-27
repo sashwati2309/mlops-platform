@@ -21,6 +21,7 @@ const PAGES: [string, string][] = [
   ["monitoring", "/monitoring"],
   ["drift report", "/monitoring/reports/49"],
   ["playground", "/playground?model=iris-classifier"],
+  ["connect", "/connect"],
   ["datasets", "/datasets"],
   ["activity", "/activity"],
   ["settings · API keys", "/settings/api-keys"],

@@ -60,14 +60,38 @@ describe("auth & users (§7.1)", () => {
     asEditor();
     const before = await api.listApiKeys();
     expect(before.every((k) => k.user_email === "editor@driftwise.dev")).toBe(true);
-    const created = await api.createApiKey("ci");
+    const created = await api.createApiKey({ name: "ci" });
     expect(created.key).toMatch(/^dw_/);
     expect(created.prefix).toBe(created.key.slice(0, 8));
     const listed = await api.listApiKeys();
     expect(listed.find((k) => k.id === created.id)).not.toHaveProperty("key");
     await api.revokeApiKey(created.id);
     expect((await api.listApiKeys()).find((k) => k.id === created.id)!.revoked_at).not.toBeNull();
-    await expect(api.createApiKey("  ")).rejects.toMatchObject({ status: 422 });
+    await expect(api.createApiKey({ name: "  " })).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("limits a key to its access level and expiry, like the API", async () => {
+    asEditor();
+    const call = async (key: string, method: string, path: string) => {
+      const res = await fetch(`/api/v1${path}`, { method, headers: { "X-API-Key": key } });
+      return res.ok ? "ok" : ((await res.json()) as { error: { code: string } }).error.code;
+    };
+    const read = await api.createApiKey({ name: "r", access: "read", expires_in_days: 7 });
+    expect(read).toMatchObject({ access: "read" });
+    expect(await call(read.key, "GET", "/models")).toBe("ok");
+    expect(await call(read.key, "POST", "/models/iris-classifier/predict")).toBe(
+      "insufficient_scope",
+    );
+    const predict = await api.createApiKey({ name: "p", access: "predict" });
+    expect(predict.expires_at).toBeNull();
+    expect(await call(predict.key, "POST", "/models/iris-classifier/predict")).not.toBe(
+      "insufficient_scope",
+    );
+    expect(await call(predict.key, "POST", "/models/iris-classifier/rollback")).toBe(
+      "insufficient_scope",
+    );
+    getDb().apiKeys.find((k) => k.id === read.id)!.expires_at = new Date(0).toISOString();
+    expect(await call(read.key, "GET", "/models")).toBe("api_key_expired");
   });
 
   it("accepts X-API-Key for machine access", async () => {

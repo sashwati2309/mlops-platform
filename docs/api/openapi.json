@@ -3,7 +3,7 @@
   "info": {
     "title": "Driftwise API",
     "summary": "Self-healing MLOps \u2014 train, ship, monitor and retrain models on autopilot.",
-    "description": "\n**Driftwise** is a self-healing MLOps control plane: train models, gate promotions, serve\npredictions, collect ground truth, detect data drift and retrain on production data \u2014 on autopilot.\n\n### Authentication\n* **Console users** log in with `POST /api/v1/auth/login` and send `Authorization: Bearer <token>`.\n* **Machines** send `X-API-Key: dw_...` (create keys under *Settings \u2192 API keys*). A key acts with\n  the role of the user who created it.\n\n### Roles\n`viewer` can read everything \u00b7 `editor` can also train, promote, predict, send feedback, upload\ndatasets and edit policies \u00b7 `admin` can also manage users and alert channels.\n\n### Conventions\nJSON is snake_case and timestamps are ISO-8601 UTC. Lists that can grow are paginated with\n`limit` (default 50, max 500) and `offset` and return `{\"items\": [...], \"total\": n}`.\nErrors always look like `{\"error\": {\"code\": \"not_found\", \"message\": \"...\", \"details\": {}}}`.\n",
+    "description": "\n**Driftwise** is a self-healing MLOps control plane: train models, gate promotions, serve\npredictions, collect ground truth, detect data drift and retrain on production data \u2014 on autopilot.\n\n### Authentication\n* **Console users** log in with `POST /api/v1/auth/login` and send `Authorization: Bearer <token>`.\n* **Machines** send `X-API-Key: dw_...` (create keys under *Settings \u2192 API keys*). A key acts with\n  the role of the user who created it, narrowed by its access level: `read` (look only), `predict`\n  (also predict and send feedback) or `full`. It can have an expiry.\n\n### Roles\n`viewer` can read everything \u00b7 `editor` can also train, promote, predict, send feedback, upload\ndatasets and edit policies \u00b7 `admin` can also manage users and alert channels.\n\n### Conventions\nJSON is snake_case and timestamps are ISO-8601 UTC. Lists that can grow are paginated with\n`limit` (default 50, max 500) and `offset` and return `{\"items\": [...], \"total\": n}`.\nErrors always look like `{\"error\": {\"code\": \"not_found\", \"message\": \"...\", \"details\": {}}}`.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -119,7 +119,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -241,7 +241,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -314,7 +314,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -371,7 +371,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -470,7 +470,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -552,7 +552,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -628,7 +628,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -652,7 +652,7 @@
           "api-keys"
         ],
         "summary": "Create an API key",
-        "description": "Create a key that acts with your role. The plaintext `key` is returned only once.",
+        "description": "Create a key that acts with your role, narrowed by `access`.\n\nThe plaintext `key` is returned only once. After its expiry a key answers\n`401 api_key_expired`; a call above its level answers `403 insufficient_scope`.",
         "operationId": "create_api_key_api_v1_api_keys_post",
         "requestBody": {
           "content": {
@@ -686,7 +686,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -757,7 +757,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -822,7 +822,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -880,7 +880,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -969,7 +969,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1040,7 +1040,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1121,7 +1121,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1317,7 +1317,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1729,7 +1729,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1897,7 +1897,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2240,7 +2240,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2348,7 +2348,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2439,7 +2439,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2530,7 +2530,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2691,7 +2691,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2783,7 +2783,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2893,7 +2893,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3103,7 +3103,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3193,7 +3193,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3634,7 +3634,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3978,7 +3978,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4140,7 +4140,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4553,7 +4553,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4696,7 +4696,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5129,6 +5129,29 @@
             ],
             "title": "Revoked At"
           },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "predict",
+              "full"
+            ],
+            "title": "Access",
+            "description": "`read`: look only. `predict`: also predict and send feedback. `full`: everything the owner's role allows. Never more than the owner's role."
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Null: the key never expires."
+          },
           "user_email": {
             "type": "string",
             "title": "User Email"
@@ -5140,6 +5163,7 @@
           "name",
           "prefix",
           "created_at",
+          "access",
           "user_email"
         ],
         "title": "ApiKey",
@@ -5155,6 +5179,30 @@
             "examples": [
               "ci-pipeline"
             ]
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "predict",
+              "full"
+            ],
+            "title": "Access",
+            "default": "full"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3650.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days",
+            "description": "Omit for a key that never expires."
           }
         },
         "type": "object",
@@ -5213,6 +5261,29 @@
             ],
             "title": "Revoked At"
           },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read",
+              "predict",
+              "full"
+            ],
+            "title": "Access",
+            "description": "`read`: look only. `predict`: also predict and send feedback. `full`: everything the owner's role allows. Never more than the owner's role."
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "Null: the key never expires."
+          },
           "user_email": {
             "type": "string",
             "title": "User Email"
@@ -5232,6 +5303,7 @@
           "name",
           "prefix",
           "created_at",
+          "access",
           "user_email",
           "key"
         ],

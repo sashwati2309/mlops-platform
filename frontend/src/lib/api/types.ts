@@ -74,7 +74,19 @@ export interface ApiKey {
   created_at: ISODateString;
   last_used_at: ISODateString | null;
   revoked_at: ISODateString | null;
+  /** Only ever narrows the owner's role. */
+  access: ApiKeyAccess;
+  /** Null: never expires. */
+  expires_at: ISODateString | null;
   user_email: string;
+}
+
+export type ApiKeyAccess = "read" | "predict" | "full";
+
+export interface CreateApiKeyRequest {
+  name: string;
+  access?: ApiKeyAccess;
+  expires_in_days?: number | null;
 }
 
 export interface ApiKeyCreated extends ApiKey {

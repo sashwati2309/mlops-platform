@@ -14,6 +14,7 @@ from typing import Any
 import jwt
 import pytest
 
+from driftwise.api.deps import Viewer
 from driftwise.db.models import User
 from driftwise.services import security
 from tests.conftest import PASSWORD
@@ -361,6 +362,21 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
 }
 ROLE_LEVELS = ["viewer", "editor", "admin"]
 
+#: Operations no API key may use, whatever its level.
+SESSION_ONLY = {
+    op
+    for op in SPEC_ROLES
+    if op[1].startswith((f"{API}/users", f"{API}/api-keys", f"{API}/alert-channels"))
+} | {("POST", f"{API}/auth/password"), ("PATCH", f"{API}/system/features/{{key}}")}
+#: Write operations a `predict` key may use. Every other write needs `full`: a new entry here is a
+#: conscious decision (``@predict_access`` on the route).
+PREDICT_ACCESS = {
+    ("POST", f"{API}/models/{{name}}/predict"),
+    ("POST", f"{API}/predictions/{{prediction_id}}/feedback"),
+    ("POST", f"{API}/models/{{name}}/feedback"),
+}
+ACCESS_LEVELS = ["read", "predict", "full"]
+
 
 def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) -> None:
     operations = {
@@ -379,3 +395,81 @@ def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) ->
                 assert r.json()["error"]["details"]["required_role"] == minimum
             else:
                 assert r.status_code != 403, (role, method, path, r.text)
+
+
+def _key(client: Any, headers: dict[str, str], **body: Any) -> dict[str, str]:
+    r = client.post(f"{API}/api-keys", json={"name": "k", **body}, headers=headers)
+    assert r.status_code == 201, r.text
+    return {"X-API-Key": r.json()["key"]}
+
+
+@pytest.mark.parametrize("access", ACCESS_LEVELS)
+def test_every_route_enforces_the_access_level_of_a_key(
+    client: Any, auth: Any, access: str
+) -> None:
+    key = _key(client, auth.admin, access=access)  # an admin's key: the role never interferes
+    for method, path in sorted(SPEC_ROLES):
+        r = client.request(method, _concrete(path), headers=key, json={})
+        where = (access, method, path, r.status_code, r.text)
+        if (method, path) in SESSION_ONLY:
+            assert (r.status_code, r.json()["error"]["code"]) == (403, "session_required"), where
+            continue
+        op = (method, path)
+        needed = "read" if method == "GET" else "predict" if op in PREDICT_ACCESS else "full"
+        if ACCESS_LEVELS.index(access) < ACCESS_LEVELS.index(needed):
+            assert r.status_code == 403, where
+            error = r.json()["error"]
+            assert error["code"] == "insufficient_scope", where
+            assert error["details"] == {"required_access": needed, "key_access": access}
+        else:
+            assert r.status_code not in (401, 403), where
+
+
+def test_a_level_never_widens_the_owners_role(client: Any, auth: Any) -> None:
+    keys = [_key(client, auth.editor, access=a) for a in ("predict", "full")]
+    path = f"{API}/users/{_user_id(client, auth, 'editor')}"
+    client.patch(path, json={"role": "viewer"}, headers=auth.admin)
+    for key in keys:
+        r = client.post(f"{API}/models/x/predict", json={"instances": [{}]}, headers=key)
+        assert (r.status_code, r.json()["error"]["code"]) == (403, "forbidden")
+
+
+def test_a_new_write_route_needs_a_full_key(client: Any, auth: Any) -> None:
+    app = client.app
+
+    @app.post("/new-route")
+    def new_route(_: Viewer) -> str:
+        return "ok"
+
+    app.router.routes.insert(0, app.router.routes.pop())  # before a possible catch-all route
+    for access, status in (("read", 403), ("predict", 403), ("full", 200)):
+        key = _key(client, auth.admin, access=access)
+        assert client.post("/new-route", headers=key).status_code == status, access
+
+
+def test_an_expired_key_says_so(client: Any, auth: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from driftwise.services import users
+
+    created = client.post(
+        f"{API}/api-keys", json={"name": "k", "expires_in_days": 7}, headers=auth.editor
+    ).json()
+    assert created["access"] == "full"
+    expires = datetime.fromisoformat(created["expires_at"])
+    assert timedelta(days=6, hours=23) < expires - datetime.now(UTC) <= timedelta(days=7)
+    key = {"X-API-Key": created["key"]}
+    monkeypatch.setattr(users, "utcnow", lambda: expires - timedelta(seconds=1))
+    assert client.get(f"{API}/auth/me", headers=key).status_code == 200
+    monkeypatch.setattr(users, "utcnow", lambda: expires)
+    r = client.get(f"{API}/auth/me", headers=key)
+    assert (r.status_code, r.json()["error"]["code"]) == (401, "api_key_expired")
+    # Only the holder of the key learns that it expired.
+    unknown = client.get(f"{API}/auth/me", headers={"X-API-Key": "dw_" + "x" * 32})
+    assert unknown.json()["error"]["code"] == "invalid_api_key"
+
+
+@pytest.mark.parametrize(
+    "body", [{"access": "admin"}, {"access": ""}, {"expires_in_days": 0}, {"expires_in_days": 9999}]
+)
+def test_wrong_key_limits_are_refused(client: Any, auth: Any, body: dict[str, Any]) -> None:
+    r = client.post(f"{API}/api-keys", json={"name": "k", **body}, headers=auth.editor)
+    assert r.status_code == 422

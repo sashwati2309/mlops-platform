@@ -75,6 +75,40 @@ def test_downgrade_to_base_drops_tables(db: Database) -> None:
     assert set(inspect(db.engine).get_table_names()) <= {"alembic_version"}
 
 
+def test_api_key_limits_migration_keeps_existing_keys(tmp_path: Path) -> None:
+    """0008: old keys stay full and unlimited; a downgrade must not turn a limited key into one."""
+    from sqlalchemy import text
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine, "0007")
+            insert = (
+                "INSERT INTO api_keys (id, name, prefix, hashed_key, user_id, created_at{}) "
+                "VALUES ({}, 'k', 'dw_', '{}', 1, CURRENT_TIMESTAMP{})"
+            )
+            with database.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO users (id, email, name, hashed_password, role, is_active, "
+                        "created_at) VALUES (1, 'a@b.co', 'a', 'x', 'admin', true, "
+                        "CURRENT_TIMESTAMP)"
+                    )
+                )
+                conn.execute(text(insert.format("", 1, "one", "")))
+            migrate.upgrade(database.engine)
+            with database.engine.begin() as conn:
+                old = conn.execute(text("SELECT access, expires_at FROM api_keys")).one()
+                assert tuple(old) == ("full", None)
+                conn.execute(text(insert.format(", access", 2, "two", ", 'read'")))
+            migrate.downgrade(database.engine, "0007")
+            with database.engine.connect() as conn:
+                rows = conn.execute(text("SELECT id, revoked_at FROM api_keys ORDER BY id")).all()
+            assert [(i, revoked is None) for i, revoked in rows] == [(1, True), (2, False)]
+        finally:
+            database.dispose()
+
+
 def test_offline_sql_renders_for_postgres(capsys: pytest.CaptureFixture[str]) -> None:
     from alembic import command
 

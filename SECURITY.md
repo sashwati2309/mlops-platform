@@ -65,7 +65,8 @@ the test that covers it.
 * **API keys** (`X-API-Key: dw_…`) are shown once at creation. Only their **SHA-256 digest**
   (re-checked in constant time) and an 8-character display prefix are stored. A key acts with
   its owner's *current* role, records when it was last used, and stops working when it is revoked
-  or its owner is disabled. A password change does not revoke API keys; revoke them explicitly.
+  it has expired or its owner is disabled. An **access level** (`read`, `predict` or `full`) narrows
+  what a key may do; new write routes need `full` unless they are opened on purpose. A password change does not revoke API keys; revoke them explicitly.
   Keys **cannot use session-only routes**: `/api/v1/api-keys`, `/api/v1/users` and
   `/api/v1/auth/password` answer `403 session_required` to any key, whatever its owner's role,
   so a leaked key cannot mint its own successor, manage users or change a password.

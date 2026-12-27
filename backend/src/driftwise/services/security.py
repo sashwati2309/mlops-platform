@@ -30,6 +30,8 @@ JWT_ALGORITHM = "HS256"
 BCRYPT_ROUNDS = 12
 
 ROLE_ORDER = {"viewer": 0, "editor": 1, "admin": 2}
+#: Access levels of an API key, each including the ones before it.
+ACCESS_ORDER = {"read": 0, "predict": 1, "full": 2}
 
 
 def _prepare(password: str) -> bytes:
@@ -82,6 +84,11 @@ def verify_password(password: str, hashed: str) -> bool:
 def role_at_least(role: str, minimum: str) -> bool:
     """True when ``role`` grants at least the permissions of ``minimum``."""
     return ROLE_ORDER.get(role, -1) >= ROLE_ORDER[minimum]
+
+
+def access_at_least(access: str, minimum: str) -> bool:
+    """True when an API key with ``access`` may do what needs ``minimum`` (unknown = nothing)."""
+    return ACCESS_ORDER.get(access, -1) >= ACCESS_ORDER[minimum]
 
 
 @dataclass(frozen=True)

@@ -91,6 +91,8 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   not_authenticated: fixed("Session ended", SESSION_ENDED),
   unauthorized: fixed("Session ended", SESSION_ENDED),
   invalid_api_key: keep("Invalid API key"),
+  api_key_expired: keep("API key expired"),
+  insufficient_scope: keep("API key not allowed to do this"),
   account_disabled: fixed(
     "Account disabled",
     "This account is disabled. Ask a workspace admin to reactivate it.",

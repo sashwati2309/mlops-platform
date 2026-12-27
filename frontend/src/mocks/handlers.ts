@@ -30,6 +30,10 @@ type Via = "session" | "api_key";
  */
 const SESSION_ONLY = /\/api\/v1\/(api-keys|users|alert-channels|auth\/password)(\/|$)/;
 
+/** Write routes open to `predict` keys (`@predict_access` in the API); other writes need `full`. */
+const PREDICT_ROUTES = /\/(predict|feedback)$/;
+const ACCESS_RANK: Record<T.ApiKeyAccess, number> = { read: 0, predict: 1, full: 2 };
+
 function error(
   status: number,
   code: string,
@@ -76,7 +80,10 @@ function revokedByPasswordChange(db: MockDb, request: Request): boolean {
   return !!user && version < (user.tokenVersion ?? 0);
 }
 
-function currentUser(db: MockDb, request: Request): { user: T.User; via: Via } | null {
+function currentUser(
+  db: MockDb,
+  request: Request,
+): { user: T.User; via: Via; access?: T.ApiKeyAccess } | null {
   const auth = request.headers.get("authorization");
   if (auth?.startsWith("Bearer ")) {
     const parts = auth.slice(7).split(".");
@@ -91,10 +98,29 @@ function currentUser(db: MockDb, request: Request): { user: T.User; via: Via } |
     if (rec) {
       rec.last_used_at = new Date().toISOString();
       const user = db.users.find((u) => u.id === rec.userId);
-      return user ? { user: stripPassword(user), via: "api_key" } : null;
+      return user ? { user: stripPassword(user), via: "api_key", access: rec.access } : null;
     }
   }
   return null;
+}
+
+function expiredKey(db: MockDb, request: Request): boolean {
+  const key = request.headers.get("x-api-key");
+  const rec = key && db.apiKeys.find((k) => k.key === key && !k.revoked_at);
+  return !!rec && !!rec.expires_at && Date.parse(rec.expires_at) <= Date.now();
+}
+
+function accessProblem(request: Request, access: T.ApiKeyAccess): Response | null {
+  const path = new URL(request.url).pathname;
+  const needed: T.ApiKeyAccess =
+    request.method === "GET" ? "read" : PREDICT_ROUTES.test(path) ? "predict" : "full";
+  if (ACCESS_RANK[access] >= ACCESS_RANK[needed]) return null;
+  return error(
+    403,
+    "insufficient_scope",
+    `This action needs an API key with ${needed} access; this key has ${access}`,
+    { required_access: needed, key_access: access },
+  );
 }
 
 function stripPassword(u: T.User & { password?: string; tokenVersion?: number }): T.User {
@@ -176,12 +202,15 @@ function route<P extends PathParams = PathParams, B extends DefaultBodyType = De
     if (role !== null) {
       const problem = tokenProblem(request);
       if (problem) return problem;
+      if (expiredKey(db, request)) return mockErrorResponse("api_key_expired");
       if (revokedByPasswordChange(db, request)) return mockErrorResponse("token_revoked");
       const auth = currentUser(db, request);
       if (!auth) return error(401, "unauthorized", "Authentication required. Sign in again.");
       user = auth.user;
       if (auth.via === "api_key" && SESSION_ONLY.test(new URL(request.url).pathname))
         return mockErrorResponse("session_required");
+      const denied = auth.access && accessProblem(request, auth.access);
+      if (denied) return denied;
       if (ROLE_RANK[user.role] < ROLE_RANK[role]) {
         return error(
           403,
@@ -471,7 +500,7 @@ export const handlers = [
   ),
   http.post(
     `${API}/api-keys`,
-    route<PathParams, { name?: string }>("editor", ({ db, body, user }) => {
+    route<PathParams, Partial<T.CreateApiKeyRequest>>("editor", ({ db, body, user }) => {
       const name = String(body?.name ?? "").trim();
       if (!name) return error(422, "validation_error", "Name is required.", { field: "name" });
       const r = rngFor("newkey", name, Date.now());
@@ -483,6 +512,10 @@ export const handlers = [
         created_at: new Date().toISOString(),
         last_used_at: null,
         revoked_at: null,
+        access: body.access ?? "full",
+        expires_at: body.expires_in_days
+          ? new Date(Date.now() + body.expires_in_days * 86_400_000).toISOString()
+          : null,
         user_email: user.email,
         key,
         userId: user.id,

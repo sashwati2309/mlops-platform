@@ -57,6 +57,7 @@ flowchart TB
 | `/jobs`, `/jobs/:id` | Jobs list, job detail (live logs) |
 | `/monitoring`, `/monitoring/reports/:id` | Fleet monitoring, drift report |
 | `/playground` | Prediction playground |
+| `/connect` | Address, key and ready-to-copy code for calling the API (`connect`) |
 | `/datasets`, `/datasets/:id` | Datasets |
 | `/activity` | Event timeline |
 | `/settings/{profile,appearance,api-keys,users,system}` | Settings |

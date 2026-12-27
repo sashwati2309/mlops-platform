@@ -44,6 +44,7 @@ const ROUTES: { path: string; as?: Role }[] = [
   { path: "/monitoring" },
   { path: "/monitoring/reports/1" },
   { path: "/playground" },
+  { path: "/connect" },
   { path: "/datasets" },
   { path: "/datasets/1" },
   { path: "/activity" },
@@ -57,6 +58,7 @@ const ROUTES: { path: string; as?: Role }[] = [
   // Viewers: read-only pages must not provoke 403s (e.g. listing API keys).
   { path: "/", as: "viewer" },
   { path: "/playground", as: "viewer" },
+  { path: "/connect", as: "viewer" },
   { path: "/settings/api-keys", as: "viewer" },
   { path: "/settings/users", as: "viewer" },
   { path: "/settings/alerts", as: "viewer" },

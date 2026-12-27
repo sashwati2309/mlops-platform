@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
 
-from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer
+from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer, predict_access
 from driftwise.api.schemas.common import Page, error_responses
 from driftwise.api.schemas.predictions import (
     BulkFeedbackRequest,
@@ -31,6 +31,7 @@ router = APIRouter(tags=["predictions"])
     summary="Predict with the champion",
     responses=error_responses(401, 403, 404, 409, 422),
 )
+@predict_access
 def predict(
     name: str,
     body: PredictRequest,
@@ -102,6 +103,7 @@ def list_predictions(
     summary="Label one prediction",
     responses=error_responses(401, 403, 404, 422),
 )
+@predict_access
 def feedback(
     prediction_id: str, body: FeedbackRequest, _: Editor, session: SessionDep
 ) -> PredictionOut:
@@ -120,6 +122,7 @@ def feedback(
     summary="Label many predictions",
     responses=error_responses(401, 403, 404, 422),
 )
+@predict_access
 def bulk_feedback(
     name: str, body: BulkFeedbackRequest, _: Editor, session: SessionDep
 ) -> BulkFeedbackResponse:
