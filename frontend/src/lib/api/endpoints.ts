@@ -85,6 +85,8 @@ export const api = {
   // 7.7 serving, predictions & feedback
   predict: (name: string, body: T.PredictRequest) =>
     http.post<T.PredictResponse>(`/models/${enc(name)}/predict`, body),
+  explain: (name: string, body: T.ExplainRequest) =>
+    http.post<T.Explanation>(`/models/${enc(name)}/explain`, body),
   listPredictions: (
     name: string,
     params: { limit?: number; offset?: number; labeled?: boolean } = {},

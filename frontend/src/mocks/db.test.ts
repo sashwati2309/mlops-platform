@@ -33,6 +33,15 @@ describe("MockDb demo story", () => {
     expect(perf.at(-1)).toBeGreaterThan(0.9);
   });
 
+  it("explains a logged prediction with the probability that the log shows", () => {
+    const p = db.predictions(bc!, { limit: 1, offset: 0 }).items[0]!;
+    const e = db.explain(bc!, p.features, p.model_version);
+    expect(e.prediction).toBe(p.prediction);
+    expect(e.value).toBe(p.probabilities![p.prediction]);
+    const sum = e.contributions.reduce((a, c) => a + c.contribution, e.base_value);
+    expect(sum).toBeCloseTo(e.value, 6);
+  });
+
   it("keeps the clinical challenger waiting for review", () => {
     const s = db.summary(bc!);
     expect(s.champion?.version).toBe(3);

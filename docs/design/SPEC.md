@@ -533,6 +533,12 @@ Job params:
 
 `Prediction = {id, model_name, model_version, features, prediction, class_index, probabilities, latency_ms, source, created_at, label, label_at, correct}`
 
+`POST /models/{name}/explain` (editor, feature `explanations`): `{instance, version?}` →
+`{model_name, model_version, prediction, base_value, value, contributions: [{feature, value,
+contribution}], n_samples}`. Sampled Shapley values (`core/explain.py`) for the probability of the
+predicted class against up to 200 reference rows: fixed seed, at most 20,000 scored rows, no new chunk
+after 10 seconds. Writes nothing.
+
 Unknown model → 404; model with no champion → 409 `no_champion`; schema violation → 422 with offending fields.
 
 ### 7.8 Monitoring

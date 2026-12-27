@@ -87,14 +87,18 @@ def list_datasets(session: Session, *, model: str | None = None) -> list[Dataset
     return list(session.scalars(query).all())
 
 
-def read_frame(ctx: AppContext, dataset: Dataset) -> pd.DataFrame:
+def existing_path(ctx: AppContext, dataset: Dataset) -> Path:
     path = dataset_path(ctx, dataset)
     if not path.exists():
         raise NotFoundError(
             f"The file for dataset {dataset.id} is missing from DATA_DIR",
             code="dataset_file_missing",
         )
-    return pd.read_csv(path, encoding="utf-8")
+    return path
+
+
+def read_frame(ctx: AppContext, dataset: Dataset) -> pd.DataFrame:
+    return pd.read_csv(existing_path(ctx, dataset), encoding="utf-8")
 
 
 def preview(ctx: AppContext, dataset: Dataset, n: int = PREVIEW_ROWS) -> list[dict[str, Any]]:

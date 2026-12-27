@@ -1,11 +1,22 @@
-import { Check, ListChecks, X } from "lucide-react";
+import { Check, ListChecks, PanelRightOpen, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Explanation } from "@/components/common/explanation";
+import { IfFeature } from "@/components/common/feature-gate";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Pagination } from "@/components/ui/data-table";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Segmented } from "@/components/ui/segmented";
 import {
@@ -142,9 +153,61 @@ function LabelCell({
   );
 }
 
+function FeatureList({ features }: { features: Record<string, number> }) {
+  return (
+    <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 font-mono text-xs">
+      {Object.entries(features).map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="truncate text-muted-foreground" title={k}>
+            {k}
+          </dt>
+          <dd className="text-right">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PredictionDialog({ p, onClose }: { p: Prediction; onClose: () => void }) {
+  const { can } = useAuth();
+  const inputs = <FeatureList features={p.features} />;
+  return (
+    <Dialog open onOpenChange={onClose}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>
+            Prediction <span className="font-mono">{p.prediction}</span>
+          </DialogTitle>
+          <DialogDescription>
+            By version {p.model_version}, {formatDateTime(p.created_at)}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogBody className="space-y-3">
+          <IfFeature feature="explanations" fallback={inputs}>
+            {can("predict") ? (
+              <>
+                <h3 className="text-sm font-semibold">Why this prediction?</h3>
+                <Explanation model={p.model_name} version={p.model_version} instance={p.features} />
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Explaining a prediction needs the Editor role.
+                </p>
+                {inputs}
+              </>
+            )}
+          </IfFeature>
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function PredictionsTab({ model }: { model: ModelDetail }) {
   const [filter, setFilter] = useState<"all" | "labeled" | "unlabeled">("all");
   const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<Prediction | null>(null);
   const labeled = filter === "all" ? undefined : filter === "labeled";
   const q = usePredictions(model.name, { limit: PAGE, offset: page * PAGE, labeled });
 
@@ -190,13 +253,16 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                   <TableHead className="text-center max-sm:hidden">Correct</TableHead>
                   <TableHead className="text-right max-sm:hidden">Latency</TableHead>
                   <TableHead className="max-sm:hidden">Source</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Details</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className={cn(q.isPlaceholderData && "opacity-60 transition-opacity")}>
                 {q.isPending
                   ? Array.from({ length: 8 }).map((_, i) => (
                       <TableRow key={i}>
-                        {Array.from({ length: 8 }).map((__, j) => (
+                        {Array.from({ length: 9 }).map((__, j) => (
                           <TableCell key={j}>
                             <Skeleton className="h-4 w-20" />
                           </TableCell>
@@ -259,6 +325,16 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                               {p.source}
                             </Badge>
                           </TableCell>
+                          <TableCell className="pl-0 text-right">
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              onClick={() => setSelected(p)}
+                              aria-label={`Details of prediction ${p.id.slice(0, 8)}`}
+                            >
+                              <PanelRightOpen />
+                            </Button>
+                          </TableCell>
                         </TableRow>
                       );
                     })}
@@ -284,6 +360,7 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
           {q.data && <p className="sr-only">{formatNumber(q.data.total)} predictions</p>}
         </>
       )}
+      {selected && <PredictionDialog p={selected} onClose={() => setSelected(null)} />}
     </Card>
   );
 }

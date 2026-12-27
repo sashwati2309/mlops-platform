@@ -52,6 +52,7 @@ ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("POST", f"/models/{M}/reference", {"dataset_id": 1}, "editor"),
     ("POST", f"/models/{M}/predict", {"instances": [{"sepal_length": 1}]}, "editor"),
     ("POST", f"/models/{M}/feedback", {"items": [{"prediction_id": "x", "label": 0}]}, "editor"),
+    ("POST", f"/models/{M}/explain", {"instance": {"sepal_length": 1}}, "editor"),
     ("POST", "/predictions/abc/feedback", {"label": 0}, "editor"),
     ("POST", f"/models/{M}/drift/check", {}, "editor"),
     ("POST", "/jobs", {"type": "drift_check", "model_name": "x"}, "editor"),

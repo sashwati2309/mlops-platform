@@ -664,6 +664,24 @@ export interface PredictResponse {
   latency_ms: number;
 }
 
+export interface ExplainRequest {
+  instance: FeatureValues;
+  /** Default: the champion. */
+  version?: number;
+}
+
+/** POST /models/{name}/explain: `base_value` plus all contributions equals `value`. */
+export interface Explanation {
+  model_name: string;
+  model_version: number;
+  prediction: string;
+  base_value: number;
+  value: number;
+  /** Largest effect first. */
+  contributions: { feature: string; value: number; contribution: number }[];
+  n_samples: number;
+}
+
 export type PredictionSource = "api" | "ui" | "simulator";
 
 export interface Prediction {

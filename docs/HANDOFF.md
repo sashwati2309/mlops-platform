@@ -583,3 +583,19 @@ users get it too, and escapes text from people and data. Printing uses the brows
 light theme (`globals.css` limits the dark tokens to screens).
 **Tests:** `test_model_cards.py`, `model-card.test.tsx`, `e2e/model-tools.spec.ts`.
 **Next / caveats:** the texts have no version history.
+
+### X-10b — "Why this prediction?"  (2026-12-27, branch `local/x-cards`)
+**What:** feature `explanations`: `core/explain.py`, `POST /models/{name}/explain`, a chart in the
+Playground and in the new details dialog of the prediction log.
+**Why:** a single prediction can be questioned, and global feature importance does not answer that.
+**Decisions:** sampled Shapley values with paired (forward and reverse) orders instead of the `shap`
+package: no new dependency, works with any scoring function, and the parts add up exactly to the
+difference. `explain_row` takes a frame and a function that returns one number per row, so it also
+covers regression, text and missing inputs; tests prove that with plain scikit-learn pipelines. The
+service passes the probability of the predicted class, as the API has only classifiers with numeric
+inputs. Limits: 200 samples, 20,000 scored rows, no new chunk after 10 s. 30 inputs take about 0.1 s.
+Same role as `predict`. Versions other than the champion are loaded for each request and not cached.
+**Tests:** `test_explain.py` (linear model and an interaction with known answers), `test_explanations.py`,
+`explanations.test.tsx`, `e2e/model-tools.spec.ts`.
+**Next / caveats:** when regression models arrive, `services/explanations.py` must pass the predicted
+value instead of a probability, and `Contribution.value` must allow text and null.

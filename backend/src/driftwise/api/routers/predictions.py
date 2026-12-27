@@ -6,11 +6,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, Request
 
-from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer, predict_access
+from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer, predict_access, require_feature
 from driftwise.api.schemas.common import Page, error_responses
 from driftwise.api.schemas.predictions import (
     BulkFeedbackRequest,
     BulkFeedbackResponse,
+    ExplainRequest,
+    Explanation,
     FeedbackRequest,
     PerformancePoint,
     PredictionItem,
@@ -19,6 +21,7 @@ from driftwise.api.schemas.predictions import (
     TrafficPoint,
 )
 from driftwise.api.schemas.predictions import Prediction as PredictionOut
+from driftwise.services import explanations as explanation_service
 from driftwise.services import models as model_service
 from driftwise.services import predictions as prediction_service
 
@@ -70,6 +73,27 @@ def predict(
             )
             for row in outcome.rows
         ],
+    )
+
+
+@router.post(
+    "/models/{name}/explain",
+    response_model=Explanation,
+    summary="Explain one prediction",
+    dependencies=[require_feature("explanations")],
+    responses=error_responses(401, 403, 404, 409, 422),
+)
+def explain(
+    name: str, body: ExplainRequest, _: Editor, ctx: CtxDep, session: SessionDep
+) -> Explanation:
+    """How far each input moved the probability of the predicted class (sampled Shapley values).
+
+    The comparison is with rows of the model's reference dataset. The same request always gives
+    the same answer, and nothing is written to the prediction log.
+    """
+    model = model_service.get_active_model(session, name)
+    return Explanation(
+        **explanation_service.explain(ctx, session, model, body.instance, body.version)
     )
 
 

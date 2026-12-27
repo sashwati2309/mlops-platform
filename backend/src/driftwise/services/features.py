@@ -82,7 +82,6 @@ FEATURES: dict[str, Feature] = {
             "explanations",
             "Prediction explanations",
             "Shows how much each input mattered for a prediction.",
-            available=False,
         ),
         Feature(
             "batch_scoring",

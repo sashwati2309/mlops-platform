@@ -3137,6 +3137,107 @@
         }
       }
     },
+    "/api/v1/models/{name}/explain": {
+      "post": {
+        "tags": [
+          "predictions"
+        ],
+        "summary": "Explain one prediction",
+        "description": "How far each input moved the probability of the predicted class (sampled Shapley values).\n\nThe comparison is with rows of the model's reference dataset. The same request always gives\nthe same answer, and nothing is written to the prediction log.",
+        "operationId": "explain_api_v1_models__name__explain_post",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplainRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Explanation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/models/{name}/predictions": {
       "get": {
         "tags": [
@@ -5975,6 +6076,40 @@
         ],
         "title": "ComponentHealth"
       },
+      "Contribution": {
+        "properties": {
+          "feature": {
+            "type": "string",
+            "title": "Feature",
+            "examples": [
+              "petal_length"
+            ]
+          },
+          "value": {
+            "type": "number",
+            "title": "Value",
+            "description": "The input's value in this row.",
+            "examples": [
+              1.4
+            ]
+          },
+          "contribution": {
+            "type": "number",
+            "title": "Contribution",
+            "description": "How far this input moved the output, up or down.",
+            "examples": [
+              0.31
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "feature",
+          "value",
+          "contribution"
+        ],
+        "title": "Contribution"
+      },
       "Dataset": {
         "properties": {
           "id": {
@@ -6540,6 +6675,97 @@
           "n_runs"
         ],
         "title": "Experiment"
+      },
+      "ExplainRequest": {
+        "properties": {
+          "instance": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Instance",
+            "description": "One feature row keyed by feature name.",
+            "examples": [
+              {
+                "petal_length": 1.4,
+                "petal_width": 0.2,
+                "sepal_length": 5.1,
+                "sepal_width": 3.5
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "Version to explain; default: the champion."
+          }
+        },
+        "type": "object",
+        "required": [
+          "instance"
+        ],
+        "title": "ExplainRequest"
+      },
+      "Explanation": {
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "model_version": {
+            "type": "integer",
+            "title": "Model Version"
+          },
+          "prediction": {
+            "type": "string",
+            "title": "Prediction",
+            "description": "The predicted class.",
+            "examples": [
+              "setosa"
+            ]
+          },
+          "base_value": {
+            "type": "number",
+            "title": "Base Value",
+            "description": "Average probability of this class for typical (reference) rows."
+          },
+          "value": {
+            "type": "number",
+            "title": "Value",
+            "description": "Probability of this class for this row."
+          },
+          "contributions": {
+            "items": {
+              "$ref": "#/components/schemas/Contribution"
+            },
+            "type": "array",
+            "title": "Contributions",
+            "description": "Largest effect first."
+          },
+          "n_samples": {
+            "type": "integer",
+            "title": "N Samples",
+            "description": "Random samples behind the estimate."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_name",
+          "model_version",
+          "prediction",
+          "base_value",
+          "value",
+          "contributions",
+          "n_samples"
+        ],
+        "title": "Explanation",
+        "description": "`base_value` plus all contributions equals `value`."
       },
       "Feature": {
         "properties": {

@@ -292,6 +292,15 @@ export function usePredict(name: string) {
   });
 }
 
+/** A query, not a mutation: it changes nothing, and the same row always has the same answer. */
+export function useExplanation(name: string, body: T.ExplainRequest) {
+  return useQuery({
+    queryKey: ["models", name, "explain", body],
+    queryFn: () => api.explain(name, body),
+    staleTime: Infinity,
+  });
+}
+
 export function useFeedback(name: string) {
   const qc = useQueryClient();
   return useMutation({

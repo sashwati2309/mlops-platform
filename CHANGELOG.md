@@ -16,6 +16,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every two seconds (`GET /api/v1/live`). Both cover all models or one, and each has a feature switch.
 - **Model cards:** a one-page summary per version (purpose, limits, data, scores, approval, live
   health) to read, print or download as Markdown.
+- **"Why this prediction?"** in the Playground and the prediction log: how far each input pushed the
+  result (`POST /models/{name}/explain`).
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for

@@ -30,3 +30,21 @@ test("a model card can be edited, downloaded and printed @mobile", async ({ page
   const color = await page.evaluate(() => getComputedStyle(document.body).color);
   expect(color).toBe("oklch(0.2 0.012 286)");
 });
+
+test("the playground and the prediction log explain a prediction @mobile", async ({ page }) => {
+  await startSignedIn(page, "editor", "dark");
+  await page.goto("/playground?model=iris-classifier");
+  await page.getByRole("button", { name: "Predict", exact: true }).click();
+  await page.getByRole("button", { name: "Why this prediction?" }).click();
+  const effects = page.getByRole("list", { name: "Effect of each input" });
+  await expect(effects.getByRole("listitem")).toHaveCount(4);
+  await noSidewaysScroll(page);
+
+  await page.goto("/models/breast-cancer-screening/predictions");
+  await page
+    .getByRole("button", { name: /^Details of prediction/ })
+    .first()
+    .click();
+  await expect(page.getByRole("dialog").getByText(/other inputs together/)).toBeVisible();
+  await noSidewaysScroll(page);
+});

@@ -372,6 +372,12 @@ const FEATURES: T.Feature[] = (
       false,
     ],
     [
+      "explanations",
+      "Prediction explanations",
+      "Shows how much each input mattered for a prediction.",
+      true,
+    ],
+    [
       "model_cards",
       "Model cards",
       "A one-page summary per version: purpose, data, scores, limits and approval.",
@@ -401,6 +407,8 @@ export class MockDb {
   alertChannels: AlertChannelRec[] = [];
   features: T.Feature[] = structuredClone(FEATURES);
   models: ModelRec[] = [];
+  /** By features: what the log shows for generated rows, so that `explain` agrees with it. */
+  private loggedProbabilities = new Map<string, number[]>();
   jobs: JobRec[] = [];
   reports: ReportRec[] = [];
   events: T.Event[] = [];
@@ -1627,6 +1635,7 @@ export class MockDb {
       1;
     const prediction = m.def.classNames[lite.pred]!;
     const b = m.buckets[lite.bucket]!;
+    this.loggedProbabilities.set(JSON.stringify(features), Object.values(probs));
     return {
       id,
       model_name: m.name,
@@ -2412,6 +2421,52 @@ export class MockDb {
     };
     m.live.unshift(p);
     return p;
+  }
+
+  /** The API's method (`core/explain.py`) with fewer samples. */
+  explain(m: ModelRec, features: Record<string, number>, version: number): T.Explanation {
+    const SAMPLES = 60;
+    const names = m.def.features.map((f) => f.name);
+    const probs =
+      this.loggedProbabilities.get(JSON.stringify(features)) ?? predictProba(m.def, features);
+    const best = probs.indexOf(Math.max(...probs));
+    const score = (row: Record<string, number>) => predictProba(m.def, row)[best]!;
+    const totals = Object.fromEntries(names.map((n) => [n, 0]));
+    const rng = rngFor("explain", m.name);
+    let base = 0;
+    for (let i = 0; i < SAMPLES; i++) {
+      const start = sampleRow(m.def, rng, sampleClass(m.def, rng.float()));
+      const order = names
+        .map((n) => [rng.float(), n] as const)
+        .sort((a, b) => a[0] - b[0])
+        .map(([, n]) => n);
+      base += score(start) / SAMPLES;
+      for (const path of [order, [...order].reverse()]) {
+        const row = { ...start };
+        let before = score(row);
+        for (const n of path) {
+          row[n] = features[n]!;
+          const after = score(row);
+          totals[n]! += (after - before) / (2 * SAMPLES);
+          before = after;
+        }
+      }
+    }
+    // Generated rows have their own probabilities: spread the difference over the inputs.
+    const gap = probs[best]! - score(features);
+    const size = names.reduce((sum, n) => sum + Math.abs(totals[n]!), 0) || 1;
+    for (const n of names) totals[n]! += (gap * Math.abs(totals[n]!)) / size;
+    return {
+      model_name: m.name,
+      model_version: version,
+      prediction: m.def.classNames[best]!,
+      base_value: base,
+      value: probs[best]!,
+      contributions: names
+        .map((n) => ({ feature: n, value: features[n]!, contribution: totals[n]! }))
+        .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution)),
+      n_samples: SAMPLES,
+    };
   }
 
   promote(m: ModelRec, version: number, actor: string, reason: string | null): VersionRec {

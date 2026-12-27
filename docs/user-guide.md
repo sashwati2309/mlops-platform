@@ -26,6 +26,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Comparing versions](#comparing-versions)
 * [Promotion gate, promote and rollback](#promotion-gate-promote-and-rollback)
 * [Serving predictions](#serving-predictions)
+* [Why this prediction?](#why-this-prediction)
 * [Sending ground-truth feedback](#sending-ground-truth-feedback)
 * [Connecting your own programs](#connecting-your-own-programs)
 * [Asking an AI tool](#asking-an-ai-tool)
@@ -515,6 +516,34 @@ port 8000, which is also its port in no-Docker mode. Notes:
 The [API guide](api.md#5-predictions-and-feedback) has every endpoint with real responses; the
 interactive Swagger UI is at <http://localhost:8000/api/docs>.
 
+## Why this prediction?
+
+See how far each input pushed one prediction, for example when a result looks odd or somebody asks
+for the reason.
+
+1. In the **Playground**, press **Predict**, then **Why this prediction?**. For a past prediction, open
+   the model's **Predictions** tab and press the details button at the end of the row.
+2. The first sentence compares the row with typical rows from the model's reference dataset: "A typical
+   row has a 33% probability of *setosa*, this row has 98%".
+3. The bars show how that difference comes about. Each input raised or lowered the probability of the
+   predicted class by so many percentage points (pp). All bars add up to the difference.
+
+A past prediction is explained by the version that made it. You need the Editor role, as for
+predicting. Explaining writes nothing to the prediction log.
+
+**How it works:** the inputs of typical rows are replaced one by one, in random order, with those of
+your row, and the change in the model's answer is noted each time (sampled Shapley values). The
+random choices are fixed, so the same row always gets the same explanation.
+
+**Limits**
+
+* It explains the model, not the world: a large bar does not mean that changing this input changes the
+  real outcome.
+* Inputs that usually change together share the credit, so each can look less important than it is.
+* It is an estimate. With hundreds of inputs fewer samples fit into the budget, and small bars are not
+  reliable.
+* The comparison uses the model's *current* reference dataset, also for older versions.
+
 ## Sending ground-truth feedback
 
 Ground truth often arrives later than the prediction: a loan defaults months later, an inspector
@@ -877,6 +906,7 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Live page | `live` | on | Traffic, answers, jobs and events as they happen. See [Live](#live). |
 | Connect page | `connect` | on | [Address, keys and ready-to-copy code](#connecting-your-own-programs) for your own programs. The API itself stays on. |
 | MCP server | `mcp` | off | Lets [AI tools such as Claude](#asking-an-ai-tool) read this workspace with an API key. |
+| Prediction explanations | `explanations` | on | How far each input pushed a prediction, see [Why this prediction?](#why-this-prediction). |
 | Model cards | `model_cards` | on | A one-page summary per version, see [Model cards](#model-cards). |
 
 ## Alerts

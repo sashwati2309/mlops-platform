@@ -12,6 +12,7 @@ import {
 } from "msw";
 import type * as T from "@/lib/api/types";
 import { UPLOAD_LIMITS } from "@/lib/constants";
+import type { DatasetDef } from "./data/datasets";
 import { APP_VERSION, getDb, type AlertChannelRec, type MockDb } from "./db";
 import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
 import { keepBusy, liveSnapshot } from "./live";
@@ -250,6 +251,22 @@ function featureOff(db: MockDb, key: T.FeatureKey): Response | null {
     `${feature?.label ?? key} is switched off in this workspace`,
     { feature: key },
   );
+}
+
+/** The API's `schema_error` for rows with missing or non-numeric features. */
+function badRow(def: DatasetDef, rows: Record<string, unknown>[]): Response | null {
+  const names = def.features.map((f) => f.name);
+  for (const [i, row] of rows.entries()) {
+    const missing = names.filter((n) => row[n] === undefined || row[n] === null);
+    const nonNumeric = names.filter((n) => row[n] !== undefined && typeof row[n] !== "number");
+    if (missing.length || nonNumeric.length)
+      return error(422, "schema_error", `Row ${i} does not match the model's schema.`, {
+        row: i,
+        missing,
+        non_numeric: nonNumeric,
+      });
+  }
+  return null;
 }
 
 /** A shorter version of the document the API writes (`services/model_cards.py`). */
@@ -1017,18 +1034,9 @@ export const handlers = [
       const instances = body?.instances ?? [];
       if (!instances.length)
         return error(422, "validation_error", "instances must contain at least one row.");
+      const invalid = badRow(m.def, instances);
+      if (invalid) return invalid;
       const names = m.def.features.map((f) => f.name);
-      for (const [i, row] of instances.entries()) {
-        const missing = names.filter((n) => row[n] === undefined || row[n] === null);
-        const nonNumeric = names.filter((n) => row[n] !== undefined && typeof row[n] !== "number");
-        if (missing.length || nonNumeric.length) {
-          return error(422, "schema_error", `Row ${i} does not match the ${m.name} schema.`, {
-            row: i,
-            missing,
-            non_numeric: nonNumeric,
-          });
-        }
-      }
       const source: T.PredictionSource = request.headers.get("x-api-key") ? "api" : "ui";
       const started = performance.now();
       const preds = instances.map((row) =>
@@ -1049,6 +1057,23 @@ export const handlers = [
         })),
         latency_ms: Math.round(latency * 100) / 100,
       });
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/explain`,
+    route<{ name: string }, T.ExplainRequest>("editor", ({ db, params, body }) => {
+      const off = featureOff(db, "explanations");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      const v = m.versions.find((x) =>
+        body?.version ? x.version === body.version : x.aliases.includes("champion"),
+      );
+      if (!v && body?.version) return notFound(`Version ${body.version} of '${m.name}'`);
+      if (!v) return error(409, "no_champion", `Model '${m.name}' has no champion version yet.`);
+      const invalid = badRow(m.def, [body!.instance]);
+      return invalid ?? HttpResponse.json(db.explain(m, body!.instance, v.version));
     }),
   ),
   http.get(

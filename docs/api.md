@@ -378,6 +378,7 @@ last, so a rollback from v3 to v2 makes v3 the new `previous`, and a second roll
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | POST | `/models/{name}/predict` | editor / API key | Score up to 1000 rows with the champion |
+| POST | `/models/{name}/explain` | editor / API key | How far each input moved one prediction |
 | GET | `/models/{name}/predictions?labeled=&limit=&offset=` | viewer | Prediction log |
 | POST | `/predictions/{id}/feedback` | editor / API key | Attach the true label to one prediction |
 | POST | `/models/{name}/feedback` | editor / API key | Label many predictions |
@@ -505,6 +506,22 @@ would read as an improvement). The series covers exactly the rolling window `[no
 the first bucket is the one containing `now - hours` and counts only predictions from that instant
 on, the last one is the current, still-filling bucket. A 24 h series therefore usually has 25
 hourly buckets, and its counts add up to the model's `predictions_24h`.
+
+### Explain a prediction
+
+```bash
+curl -s -X POST $B/models/iris-classifier/explain -H "$H" -H "Content-Type: application/json" \
+  -d '{"instance": {"sepal_length": 5.1, "sepal_width": 3.5, "petal_length": 1.4, "petal_width": 0.2}}'
+```
+
+The answer has `prediction`, `value` (the probability of the predicted class), `base_value` (the
+average probability of that class for rows of the reference dataset), `n_samples` and `contributions`:
+`[{feature, value, contribution}]`, largest effect first. `base_value` plus all contributions equals
+`value`. Add `"version": 2` to ask another version than the champion; loading it takes a moment longer.
+
+The contributions are sampled Shapley values with a fixed seed, so the same request always gets the
+same answer. Nothing is written to the prediction log. Input errors are the same as for `predict`;
+`403 feature_disabled` when the `explanations` part is off.
 
 ## 6. Monitoring and drift
 
