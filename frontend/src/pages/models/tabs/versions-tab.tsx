@@ -148,6 +148,7 @@ export function VersionsTab({
     },
     {
       id: "f1",
+      wide: true,
       header: "F1",
       align: "right",
       sortValue: (v) => v.metrics.f1_macro,
@@ -155,6 +156,7 @@ export function VersionsTab({
     },
     {
       id: "rows",
+      wide: true,
       header: "Training rows",
       align: "right",
       sortValue: (v) => v.n_train,
@@ -162,6 +164,7 @@ export function VersionsTab({
     },
     {
       id: "trigger",
+      wide: true,
       header: "Trigger",
       cell: (v) => (
         <Badge variant={v.trigger === "drift" ? "warning" : "neutral"}>
@@ -171,6 +174,7 @@ export function VersionsTab({
     },
     {
       id: "created",
+      wide: true,
       header: "Created",
       sortValue: (v) => v.created_at,
       cell: (v) => <TimeAgo value={v.created_at} className="text-muted-foreground" />,
@@ -225,7 +229,7 @@ export function VersionsTab({
             const prev = prevOf(v);
             const isChamp = v.aliases.includes("champion");
             return (
-              <li key={v.version} className="relative flex gap-4">
+              <li key={v.version} className="relative flex gap-3 sm:gap-4">
                 <span
                   className={cn(
                     "z-10 flex size-10 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-semibold ring-4 ring-background",
@@ -240,12 +244,12 @@ export function VersionsTab({
                 </span>
                 <Card
                   className={cn(
-                    "flex-1 cursor-pointer p-4 transition-colors hover:border-border-strong",
+                    "min-w-0 flex-1 cursor-pointer p-4 transition-colors hover:border-border-strong",
                     isChamp && "border-primary/40",
                   )}
                   onClick={() => navigate(`/models/${model.name}/versions/${v.version}`)}
                 >
-                  <div className="flex flex-wrap items-start gap-3">
+                  <div className="flex flex-col items-start gap-3 sm:flex-row">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <Link
@@ -289,8 +293,8 @@ export function VersionsTab({
                         )}
                       </p>
                     </div>
-                    <div className="flex items-start gap-4">
-                      <div className="w-28 text-right">
+                    <div className="flex w-full items-start justify-between gap-4 max-sm:border-t max-sm:border-border max-sm:pt-3 sm:w-auto">
+                      <div className="w-28 sm:text-right">
                         <p className="tabular text-lg font-semibold">
                           {formatPercent(v.metrics.accuracy)}
                         </p>

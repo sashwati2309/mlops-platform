@@ -329,8 +329,13 @@ describe("Versions", () => {
     await waitFor(() => expect(screen.getAllByText(/^v4$/).length).toBeGreaterThan(0));
   });
 
-  it("asks for two versions", async () => {
-    renderApp("/models/iris-classifier/compare");
+  it("starts with the champion and the newest other version, and asks for two", async () => {
+    const { user } = renderApp("/models/iris-classifier/compare");
+    expect(await screen.findByText("Metrics")).toBeInTheDocument();
+    const checked = screen.getAllByRole("checkbox", { checked: true });
+    expect(checked).toHaveLength(2);
+    expect(document.title).toBe("Compare · iris-classifier · Models · Driftwise");
+    await user.click(checked[0]!);
     expect(await screen.findByText("Select at least two versions")).toBeInTheDocument();
   });
 });

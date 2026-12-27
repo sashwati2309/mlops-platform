@@ -95,7 +95,7 @@ export default function ExperimentsPage() {
       id: "name",
       header: "Run",
       sortValue: (r) => r.run_name ?? r.run_id,
-      className: "whitespace-nowrap",
+      className: "sm:whitespace-nowrap",
       cell: (r) => (
         <div className="flex min-w-0 items-start gap-2.5">
           <span
@@ -119,18 +119,21 @@ export default function ExperimentsPage() {
     },
     {
       id: "status",
+      wide: true,
       header: "Status",
       sortValue: (r) => r.status,
       cell: (r) => <RunStatus status={r.status} />,
     },
     {
       id: "algorithm",
+      wide: true,
       header: "Algorithm",
       className: "whitespace-nowrap",
       cell: (r) => humanizeAlgorithm(r.params.algorithm),
     },
     {
       id: "version",
+      wide: true,
       header: "Version",
       cell: (r) =>
         r.model_name && r.model_version ? (
@@ -147,6 +150,7 @@ export default function ExperimentsPage() {
     },
     ...METRICS.map<Column<Run>>((m) => ({
       id: m,
+      wide: m !== metric,
       header: metricLabel(m),
       align: "right",
       sortValue: (r) => r.metrics[m],
@@ -156,6 +160,7 @@ export default function ExperimentsPage() {
     })),
     {
       id: "duration",
+      wide: true,
       header: "Duration",
       align: "right",
       className: "whitespace-nowrap",
@@ -164,6 +169,7 @@ export default function ExperimentsPage() {
     },
     {
       id: "started",
+      wide: true,
       header: "Started",
       className: "whitespace-nowrap",
       sortValue: (r) => r.start_time,
@@ -174,6 +180,10 @@ export default function ExperimentsPage() {
   const scatter = (runs.data ?? [])
     .filter((r) => r.metrics[metric] !== undefined && r.start_time)
     .map((r) => ({ x: Date.parse(r.start_time!), y: r.metrics[metric]!, run: r }));
+  const xs = scatter.map((p) => p.x);
+  // Runs that started close together would all get the same date label.
+  const span = Math.max(...xs) - Math.min(...xs);
+  const xFormat = span < 3_600_000 ? "HH:mm:ss" : span < 2 * 86_400_000 ? "MMM d HH:mm" : "MMM d";
   const yScale = niceScale(scatter.map((p) => p.y));
 
   return (
@@ -277,13 +287,10 @@ export default function ExperimentsPage() {
                       dataKey="x"
                       domain={["dataMin", "dataMax"]}
                       scale="time"
-                      ticks={evenTicks(
-                        Math.min(...scatter.map((p) => p.x)),
-                        Math.max(...scatter.map((p) => p.x)),
-                        6,
-                      )}
+                      ticks={evenTicks(Math.min(...xs), Math.max(...xs), 6)}
+                      minTickGap={16}
                       padding={{ left: 12, right: 12 }}
-                      tickFormatter={(v: number) => formatDate(v, "MMM d")}
+                      tickFormatter={(v: number) => formatDate(v, xFormat)}
                       {...axisProps}
                     />
                     <YAxis

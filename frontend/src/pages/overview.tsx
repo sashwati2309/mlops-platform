@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { Legend } from "@/components/charts/chart-kit";
 import { Sparkline } from "@/components/charts/sparkline";
 import { TrafficCharts } from "@/components/charts/traffic-charts";
 import { EventItem } from "@/components/common/event-item";
@@ -426,19 +425,9 @@ export default function OverviewPage() {
           </CardHeader>
           <CardContent>
             {loading ? (
-              <Skeleton className="h-[340px] w-full" />
+              <Skeleton className="h-[490px] w-full" />
             ) : traffic.length ? (
-              <>
-                <TrafficCharts data={traffic} syncId="overview" />
-                <Legend
-                  className="mt-4"
-                  items={[
-                    { label: "Requests", color: "var(--chart-1)" },
-                    { label: "p95 latency", color: "var(--chart-2)" },
-                    { label: "Average latency", color: "var(--chart-3)", dashed: true },
-                  ]}
-                />
-              </>
+              <TrafficCharts data={traffic} syncId="overview" height={260} />
             ) : (
               <EmptyState
                 icon={Activity}

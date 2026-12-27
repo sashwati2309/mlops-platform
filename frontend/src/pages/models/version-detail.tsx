@@ -244,68 +244,109 @@ export default function VersionDetailPage() {
         </Card>
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Lineage</CardTitle>
-              <CardDescription>Where this version came from</CardDescription>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3 text-[13px]">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">MLflow run</span>
-              {v.run_id ? (
-                <span className="flex items-center gap-1">
-                  <Link
-                    to={`/runs/${v.run_id}`}
-                    className="font-mono text-xs text-brand hover:underline"
-                  >
-                    {v.run_id.slice(0, 12)}…
-                  </Link>
-                  <CopyButton value={v.run_id} label="Copy run id" />
-                </span>
-              ) : (
-                "—"
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">Trigger</span>
-              <Badge variant={v.trigger === "drift" ? "warning" : "neutral"}>
-                {humanizeTrigger(v.trigger)}
-              </Badge>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">Training rows</span>
-              <span className="tabular">{formatNumber(v.n_train)}</span>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">From production</span>
-              <span className="tabular">{formatNumber(v.n_production_rows)}</span>
-            </div>
-            {v.n_train ? (
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-2">
+        <div className="grid gap-4">
+          <Card>
+            <CardHeader>
               <div>
-                <div className="mb-1.5 flex justify-between text-[11px] text-muted-foreground">
-                  <span>Reference data</span>
-                  <span>Labelled production data</span>
-                </div>
-                <div className="flex h-2 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className="bg-chart-6"
-                    style={{
-                      width: `${(1 - (v.n_production_rows ?? 0) / Math.max(1, v.n_train + Math.round(v.n_train / 4))) * 100}%`,
-                    }}
-                  />
-                  <div className="bg-chart-2" style={{ flex: 1 }} />
-                </div>
+                <CardTitle>Lineage</CardTitle>
+                <CardDescription>Where this version came from</CardDescription>
               </div>
-            ) : null}
-            <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-              <span className="text-muted-foreground">Registered</span>
-              <span>{formatDateTime(v.created_at)}</span>
-            </div>
-          </CardContent>
-        </Card>
+            </CardHeader>
+            <CardContent className="space-y-3 text-[13px]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground">MLflow run</span>
+                {v.run_id ? (
+                  <span className="flex items-center gap-1">
+                    <Link
+                      to={`/runs/${v.run_id}`}
+                      className="font-mono text-xs text-brand hover:underline"
+                    >
+                      {v.run_id.slice(0, 12)}…
+                    </Link>
+                    <CopyButton value={v.run_id} label="Copy run id" />
+                  </span>
+                ) : (
+                  "—"
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground">Trigger</span>
+                <Badge variant={v.trigger === "drift" ? "warning" : "neutral"}>
+                  {humanizeTrigger(v.trigger)}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground">Training rows</span>
+                <span className="tabular">{formatNumber(v.n_train)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-muted-foreground">From production</span>
+                <span className="tabular">{formatNumber(v.n_production_rows)}</span>
+              </div>
+              {v.n_train ? (
+                <div>
+                  <div className="mb-1.5 flex justify-between text-[11px] text-muted-foreground">
+                    <span>Reference data</span>
+                    <span>Labelled production data</span>
+                  </div>
+                  <div className="flex h-2 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="bg-chart-6"
+                      style={{
+                        width: `${(1 - (v.n_production_rows ?? 0) / Math.max(1, v.n_train + Math.round(v.n_train / 4))) * 100}%`,
+                      }}
+                    />
+                    <div className="bg-chart-2" style={{ flex: 1 }} />
+                  </div>
+                </div>
+              ) : null}
+              <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+                <span className="text-muted-foreground">Registered</span>
+                <span>{formatDateTime(v.created_at)}</span>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <div>
+                <CardTitle>Promotion trail</CardTitle>
+                <CardDescription>Gate decisions and alias moves for v{v.version}</CardDescription>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {trail.length ? (
+                <ol className="space-y-3">
+                  {trail.map((e) => (
+                    <li key={e.id} className="flex gap-3 text-[13px]">
+                      <GitBranch
+                        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
+                      <div>
+                        <p className="font-medium">{e.title}</p>
+                        <p className="text-xs text-muted-foreground">
+                          <TimeAgo value={e.created_at} /> · {formatActor(e.actor)}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-[13px] text-muted-foreground">
+                  No promotion events recorded for this version.
+                </p>
+              )}
+              <Link
+                to={`/activity?model=${name}`}
+                className="mt-4 inline-flex items-center gap-1 text-xs text-brand hover:underline"
+              >
+                Full activity log <ArrowUpRight className="size-3" />
+              </Link>
+            </CardContent>
+          </Card>
+        </div>
 
         <Card className="overflow-hidden">
           <CardHeader>
@@ -328,45 +369,6 @@ export default function VersionDetailPage() {
                 ))}
             </TableBody>
           </Table>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <div>
-              <CardTitle>Promotion trail</CardTitle>
-              <CardDescription>Gate decisions and alias moves for v{v.version}</CardDescription>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {trail.length ? (
-              <ol className="space-y-3">
-                {trail.map((e) => (
-                  <li key={e.id} className="flex gap-3 text-[13px]">
-                    <GitBranch
-                      className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                      aria-hidden
-                    />
-                    <div>
-                      <p className="font-medium">{e.title}</p>
-                      <p className="text-xs text-muted-foreground">
-                        <TimeAgo value={e.created_at} /> · {formatActor(e.actor)}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="text-[13px] text-muted-foreground">
-                No promotion events recorded for this version.
-              </p>
-            )}
-            <Link
-              to={`/activity?model=${name}`}
-              className="mt-4 inline-flex items-center gap-1 text-xs text-brand hover:underline"
-            >
-              Full activity log <ArrowUpRight className="size-3" />
-            </Link>
-          </CardContent>
         </Card>
       </div>
 

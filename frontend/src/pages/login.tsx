@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowRight, Eye, EyeOff, Info, LockKeyhole, TimerReset } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { z } from "zod";
@@ -14,6 +14,7 @@ import { ApiError } from "@/lib/api/client";
 import { errorMessage, formatWait } from "@/lib/api/errors";
 import { useSystemInfo } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
+import { pageTitle } from "@/lib/page-title";
 import { APP_NAME, APP_TAGLINE, DEMO_ACCOUNTS } from "@/lib/constants";
 import { formatClock, useCountdown } from "@/lib/use-countdown";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,9 @@ function safeNext(next: string | null): string {
 
 function BrandPanel() {
   const reduce = useReducedMotion();
+  useEffect(() => {
+    document.title = pageTitle(["Sign in"]);
+  }, []);
   return (
     <div className="relative hidden overflow-hidden border-r border-white/10 bg-[oklch(0.13_0.02_285)] text-white lg:flex lg:flex-col">
       {/* Mesh gradient */}

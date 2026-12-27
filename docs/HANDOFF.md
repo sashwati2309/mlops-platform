@@ -1,5 +1,7 @@
 # Handoff log
 
+**Continuing the work? Start with [`STATUS.md`](STATUS.md).**
+
 One entry per task, newest at the bottom. Each entry says what changed, how it was tested,
 and what the next person needs to know. Task IDs refer to [`ROADMAP.md`](ROADMAP.md).
 
@@ -462,3 +464,18 @@ checks.
 resolution, showcase numbers, `CHANGELOG.md`, OpenAPI, screenshots.
 **Next / caveats:** open owner decisions: licence (R-01), authorship and AI presentation (R-02), final
 name, commercial notes. After the merge the stacked PRs can be closed.
+
+### X-01 — Interface review and fixes; plan for 1.1  (2026-12-27, branch `release/11-ux-polish`)
+
+**Done.** Opened every screen at 1440 px (dark, light) and 390 px and fixed what was found; the list
+is in [`PLAN-v1.1.md`](PLAN-v1.1.md#x-01-interface-review-and-fixes). [`STATUS.md`](STATUS.md) is the
+new start page: branches, action list, how to continue and how to go back.
+
+**Decisions.** `wide` columns of `DataTable` are hidden on phones; their content stays reachable on
+the detail page. The theme script is `frontend/public/theme.js`, because the policy allows no inline
+scripts; a unit test fails when one is added to `index.html`.
+
+**Tests.** A Playwright test checks at 390 px that tables show their key columns without scrolling.
+The full list of `testing.md` ran on this branch.
+
+**Next.** X-02a, feature switches.

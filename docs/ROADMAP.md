@@ -231,16 +231,11 @@ R-01..R-39) fixed on top of wave 3, with the coordinator-approved API additions 
 
 This repository is public, so these notes stay out of it until the owner decides otherwise.
 
----|---|---|---|
-| P7-01 | Licensing options memo (`docs/commercial/licensing.md`): MIT vs Apache-2.0 vs BSL vs dual licensing, trade-offs for a future sale | Decision left to the owner | ⬜ PR 6 `duet/06-commercial` |
-| P7-02 | Product one-pager & pitch (`docs/commercial/pitch.md`) | | ⬜ PR 6 `duet/06-commercial` |
-| P7-03 | Pricing & packaging ideas (`docs/commercial/pricing.md`): open core, self-hosted license, support tiers | | ⬜ PR 6 `duet/06-commercial` |
-| P7-04 | Due-diligence pack checklist (`docs/commercial/due-diligence.md`): IP ownership, dependency licenses (generated list), architecture, test evidence | Third-party license inventory generated | ⬜ PR 6 `duet/06-commercial` |
-| P7-05 | Name/trademark check reminder and rename guide | One-line rebrand documented | ⬜ PR 6 `duet/06-commercial` |
-
-Nothing in Phase 7 is published, listed or posted anywhere; it is files in the repo only.
-
 ---
+
+## Version 1.1
+The system map, the Live page, wider API access and the MCP server are planned and tracked in
+[`PLAN-v1.1.md`](PLAN-v1.1.md).
 
 ## Post-v1.0 backlog (⏭)
 SSO (OIDC) · regression/LLM tasks · feature store integration · canary/shadow

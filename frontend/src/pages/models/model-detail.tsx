@@ -131,7 +131,9 @@ export default function ModelDetailPage() {
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted-foreground">
                 <code className="font-mono text-xs text-foreground/80">{m.name}</code>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="max-sm:hidden">
+                  ·
+                </span>
                 {m.reference_dataset_id != null ? (
                   <span title={`Created from ${m.dataset}`}>
                     reference{" "}
@@ -145,11 +147,15 @@ export default function ModelDetailPage() {
                 ) : (
                   <span>dataset {m.dataset}</span>
                 )}
-                <span aria-hidden>·</span>
+                <span aria-hidden className="max-sm:hidden">
+                  ·
+                </span>
                 <span>
                   {m.n_features} features → {m.class_names.length} classes
                 </span>
-                <span aria-hidden>·</span>
+                <span aria-hidden className="max-sm:hidden">
+                  ·
+                </span>
                 <span>
                   {m.policy.enabled && !archived
                     ? `drift checks every ${formatInterval(m.policy.drift_check_interval_minutes)}`
@@ -173,7 +179,7 @@ export default function ModelDetailPage() {
                 <>
                   <Button variant="secondary" size="sm" asChild>
                     <Link to={`/playground?model=${m.name}`}>
-                      <SquareTerminal /> Try it
+                      <SquareTerminal className="max-sm:hidden" /> Try it
                     </Link>
                   </Button>
                   <PermissionGate capability="train">
@@ -183,7 +189,7 @@ export default function ModelDetailPage() {
                       onClick={runCheck}
                       loading={driftCheck.isPending}
                     >
-                      <Radar /> Run drift check
+                      <Radar className="max-sm:hidden" /> Run drift check
                     </Button>
                   </PermissionGate>
                   <PermissionGate capability="train">

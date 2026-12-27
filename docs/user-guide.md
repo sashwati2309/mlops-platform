@@ -339,8 +339,9 @@ Open a version from the Versions tab.
   <img src="assets/screenshots/compare-light.png" alt="Side-by-side comparison of three versions">
 </picture>
 
-Select two or three versions on the Versions tab and press **Compare** (the selection is kept in
-the URL, so you can share the link). You get metrics side by side with the best value highlighted
+Select two or three versions on the Versions tab and press **Compare**. When you open the page
+without a selection, it shows the champion and the newest other version. The selection is kept in
+the URL, so you can share the link. You get metrics side by side with the best value highlighted
 and direction-aware deltas (lower log loss is better), parameter differences highlighted,
 overlaid feature importance and the confusion matrices. Each version is measured on its own
 held-out split, which the page notes.

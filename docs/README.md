@@ -2,7 +2,7 @@
 
 Everything about Driftwise, organised by what you are trying to do — following the
 [Diátaxis](https://diataxis.fr/) split into tutorials, how-to guides, reference and explanation.
-New here? Start with the [setup guide](setup-guide.md), then the
+Working on the project itself? Start with the [project status](STATUS.md). New here? Start with the [setup guide](setup-guide.md), then the
 [10-minute tutorial](user-guide.md#your-first-closed-loop-in-10-minutes).
 
 ## Tutorials — learn by doing
@@ -56,6 +56,8 @@ New here? Start with the [setup guide](setup-guide.md), then the
 | Document | Covers |
 |---|---|
 | [Roadmap](ROADMAP.md) | The task breakdown from side project to product, phase by phase, and the post-v1.0 backlog. |
+| [Project status](STATUS.md) | **Start here to continue the work:** branches, action list, how to go back to a working version. |
+| [Plan for 1.1](PLAN-v1.1.md) | How each part of version 1.1 is meant to work, with the design decisions. |
 | [Handoff log](HANDOFF.md) | The consolidated, task-by-task log of what changed and how it was tested. |
 | Workstream handoffs | Detailed logs per workstream — wave 1: [core](handoff/core.md) · [api](handoff/api.md) · [web](handoff/web.md) · [infra](handoff/infra.md); wave 2: [platform](handoff/platform.md) · [e2e](handoff/e2e.md) · [docs](handoff/docs.md) · [hardening](handoff/hardening.md); wave 3: [fix-platform](handoff/fix-platform.md) · [fix-web](handoff/fix-web.md) · [fix-docs](handoff/fix-docs.md) · [review](handoff/review.md); wave 4: [w4-backend](handoff/w4-backend.md) · [w4-web](handoff/w4-web.md) · [w4-docs](handoff/w4-docs.md) |
 

@@ -328,12 +328,15 @@ export default function DatasetsListPage() {
       sortValue: (d) => d.name,
       cell: (d) => (
         <div className="flex items-center gap-3">
-          <span className="flex size-8 items-center justify-center rounded-lg border border-border bg-muted">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted">
             <Database className="size-4 text-muted-foreground" aria-hidden />
           </span>
           <div>
             <p className="font-medium">{d.name}</p>
-            <p className="font-mono text-[11px] text-muted-foreground">#{d.id}</p>
+            <p className="font-mono text-[11px] text-muted-foreground">
+              #{d.id}
+              <span className="sm:hidden"> · {formatNumber(d.n_rows)} rows</span>
+            </p>
           </div>
         </div>
       ),
@@ -346,6 +349,7 @@ export default function DatasetsListPage() {
     },
     {
       id: "model",
+      wide: true,
       header: "Model",
       sortValue: (d) => d.model_name ?? "",
       cell: (d) => (
@@ -354,6 +358,7 @@ export default function DatasetsListPage() {
     },
     {
       id: "rows",
+      wide: true,
       header: "Rows",
       align: "right",
       sortValue: (d) => d.n_rows,
@@ -361,6 +366,7 @@ export default function DatasetsListPage() {
     },
     {
       id: "cols",
+      wide: true,
       header: "Columns",
       align: "right",
       sortValue: (d) => d.n_cols,
@@ -368,11 +374,13 @@ export default function DatasetsListPage() {
     },
     {
       id: "by",
+      wide: true,
       header: "Created by",
       cell: (d) => <span className="text-muted-foreground">{formatActor(d.created_by)}</span>,
     },
     {
       id: "created",
+      wide: true,
       header: "Created",
       sortValue: (d) => d.created_at,
       cell: (d) => <TimeAgo value={d.created_at} className="text-muted-foreground" />,

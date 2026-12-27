@@ -23,6 +23,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { toastError } from "@/lib/notify";
 import { useUpdatePolicy } from "@/lib/api/hooks";
+import { cn } from "@/lib/utils";
 import type { ModelDetail, PolicyUpdate } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth";
 import { metricLabel } from "@/lib/format";
@@ -517,7 +518,12 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
         </Card>
       </fieldset>
 
-      <div className="sticky bottom-4 z-10 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/90 px-4 py-3 shadow-lg backdrop-blur">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/90 px-4 py-3",
+          isDirty && "sticky bottom-4 z-10 shadow-lg backdrop-blur",
+        )}
+      >
         <p className="text-[13px] text-muted-foreground">
           {isDirty ? (
             <span className="font-medium text-warning">Unsaved changes</span>

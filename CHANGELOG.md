@@ -21,8 +21,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   object storage, network policies and the `restricted` pod security standard. See
   [the Kubernetes guide](docs/kubernetes.md).
 
+### Changed
+
+- **Console on phones:** tables keep their most important columns in view, the version timeline and
+  long button rows wrap properly, and the active settings tab is scrolled into view.
+- Comparing versions starts with the champion and the newest other version already selected.
+- Every page has its own browser-tab title. Experiment charts show times when runs are close together.
+
 ### Fixed
 
+- The content security policy blocked the script that applies the saved theme, so every page logged
+  an error and could flash in the wrong theme. The script is now a file of its own.
 - **Promotion gate:** two trainings of one model on different workers, or a promotion or rollback
   during a training, could let a candidate replace a champion it was never compared with.
 - **Last admin:** two concurrent requests could remove the last two admins.

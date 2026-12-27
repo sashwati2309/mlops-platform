@@ -123,7 +123,10 @@ function LabelCell({
     >
       <SelectTrigger
         size="sm"
-        className={cn("h-7 w-32 font-mono text-xs", !p.label && "border-dashed")}
+        className={cn(
+          "h-7 w-32 font-mono text-xs max-sm:w-28 max-sm:px-2",
+          !p.label && "border-dashed",
+        )}
         aria-label={`Ground-truth label for prediction ${p.id.slice(0, 8)}`}
       >
         <SelectValue placeholder="Add label" />
@@ -156,7 +159,7 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
           </p>
         </div>
         <Segmented
-          className="ml-auto"
+          className="sm:ml-auto"
           label="Filter predictions"
           value={filter}
           onChange={(v) => {
@@ -181,12 +184,12 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                 <TableRow className="hover:bg-transparent">
                   <TableHead>Time</TableHead>
                   <TableHead>Prediction</TableHead>
-                  <TableHead className="text-right">Confidence</TableHead>
-                  <TableHead>Features</TableHead>
+                  <TableHead className="text-right max-sm:hidden">Confidence</TableHead>
+                  <TableHead className="max-sm:hidden">Features</TableHead>
                   <TableHead>Ground truth</TableHead>
-                  <TableHead className="text-center">Correct</TableHead>
-                  <TableHead className="text-right">Latency</TableHead>
-                  <TableHead>Source</TableHead>
+                  <TableHead className="text-center max-sm:hidden">Correct</TableHead>
+                  <TableHead className="text-right max-sm:hidden">Latency</TableHead>
+                  <TableHead className="max-sm:hidden">Source</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody className={cn(q.isPlaceholderData && "opacity-60 transition-opacity")}>
@@ -216,8 +219,13 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                           </TableCell>
                           <TableCell>
                             <span className="font-mono text-xs font-medium">{p.prediction}</span>
+                            {conf !== null && (
+                              <p className="tabular text-[11px] text-muted-foreground sm:hidden">
+                                {formatPercent(conf, 0)}
+                              </p>
+                            )}
                           </TableCell>
-                          <TableCell className="tabular text-right">
+                          <TableCell className="tabular text-right max-sm:hidden">
                             {conf !== null ? (
                               <span className={cn(conf < 0.6 && "text-warning")}>
                                 {formatPercent(conf, 0)}
@@ -226,19 +234,19 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                               "—"
                             )}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="max-sm:hidden">
                             <FeatureSummary features={p.features} />
                           </TableCell>
                           <TableCell>
                             <LabelCell p={p} classes={model.class_names} modelName={model.name} />
                           </TableCell>
-                          <TableCell className="text-center">
+                          <TableCell className="text-center max-sm:hidden">
                             <CorrectnessIcon correct={p.correct} />
                           </TableCell>
-                          <TableCell className="tabular text-right text-muted-foreground">
+                          <TableCell className="tabular text-right text-muted-foreground max-sm:hidden">
                             {formatMs(p.latency_ms)}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="max-sm:hidden">
                             <Badge
                               variant={
                                 p.source === "ui"

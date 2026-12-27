@@ -194,6 +194,8 @@ These rules are not optional — they are what keeps Driftwise shippable.
 
 ## Documentation and the handoff log
 
+* [`docs/STATUS.md`](docs/STATUS.md) shows every branch, the action list and how to go back to a
+  working version. Update it in the commit that finishes a task.
 * Update the docs **in the same commit** as the behaviour: `README.md`, the guides in `docs/`,
   `docs/configuration.md` for settings, `CHANGELOG.md` under *Unreleased* for user-visible
   changes.

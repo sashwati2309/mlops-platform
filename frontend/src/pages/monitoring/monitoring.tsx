@@ -140,9 +140,9 @@ export default function MonitoringPage() {
                 <TableHead>Model</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Drift share</TableHead>
-                <TableHead className="text-right">Drifted features</TableHead>
-                <TableHead className="w-48">14 days</TableHead>
-                <TableHead>Last check</TableHead>
+                <TableHead className="text-right max-sm:hidden">Drifted features</TableHead>
+                <TableHead className="w-48 max-sm:hidden">14 days</TableHead>
+                <TableHead className="max-sm:hidden">Last check</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -180,10 +180,10 @@ export default function MonitoringPage() {
                       <TableCell className="tabular text-right">
                         {formatPercent(r.drift_share, 0)}
                       </TableCell>
-                      <TableCell className="tabular text-right">
+                      <TableCell className="tabular text-right max-sm:hidden">
                         {r.last_check_at && r.n_features ? `${r.n_drifted} / ${r.n_features}` : "—"}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-sm:hidden">
                         <Sparkline
                           data={(timelines[i]?.data ?? []).map((p) => p.drift_share)}
                           height={26}
@@ -191,7 +191,7 @@ export default function MonitoringPage() {
                           fill={false}
                         />
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell className="text-muted-foreground max-sm:hidden">
                         <TimeAgo value={r.last_check_at} />
                       </TableCell>
                     </TableRow>

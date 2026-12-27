@@ -135,8 +135,8 @@ export function GateDecisionCard({
   ];
   return (
     <Card>
-      <CardHeader>
-        <div className="flex gap-3">
+      <CardHeader className="max-sm:flex-col">
+        <div className="flex min-w-0 gap-3">
           <span
             className={cn(
               "flex size-9 shrink-0 items-center justify-center rounded-lg",
