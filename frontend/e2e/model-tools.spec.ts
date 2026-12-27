@@ -50,7 +50,8 @@ test("the playground and the prediction log explain a prediction @mobile", async
 });
 
 test("a CSV can be scored and downloaded @mobile", async ({ page }) => {
-  await startSignedIn(page, "editor", "dark");
+  // Faster: the demo has a training job running, and the file waits for its turn.
+  await startSignedIn(page, "editor", "dark", { jobSpeed: 20 });
   await page.goto("/playground?model=iris-classifier");
   await page.getByRole("link", { name: "Score a file" }).click();
   await page.getByLabel("CSV file").setInputFiles({

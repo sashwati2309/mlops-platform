@@ -253,7 +253,7 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                   <TableHead className="text-center max-sm:hidden">Correct</TableHead>
                   <TableHead className="text-right max-sm:hidden">Latency</TableHead>
                   <TableHead className="max-sm:hidden">Source</TableHead>
-                  <TableHead>
+                  <TableHead className="max-sm:hidden">
                     <span className="sr-only">Details</span>
                   </TableHead>
                 </TableRow>
@@ -284,12 +284,25 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                             </p>
                           </TableCell>
                           <TableCell>
-                            <span className="font-mono text-xs font-medium">{p.prediction}</span>
-                            {conf !== null && (
-                              <p className="tabular text-[11px] text-muted-foreground sm:hidden">
-                                {formatPercent(conf, 0)}
-                              </p>
-                            )}
+                            <span className="font-mono text-xs font-medium max-sm:hidden">
+                              {p.prediction}
+                            </span>
+                            {/* No room for a details column on a phone. */}
+                            <button
+                              type="button"
+                              className="min-h-8 rounded-sm text-left sm:hidden"
+                              onClick={() => setSelected(p)}
+                              aria-label={`Details of prediction ${p.id.slice(0, 8)}: ${p.prediction}`}
+                            >
+                              <span className="block font-mono text-xs font-medium underline decoration-dotted underline-offset-4">
+                                {p.prediction}
+                              </span>
+                              {conf !== null && (
+                                <span className="tabular block text-[11px] text-muted-foreground">
+                                  {formatPercent(conf, 0)}
+                                </span>
+                              )}
+                            </button>
                           </TableCell>
                           <TableCell className="tabular text-right max-sm:hidden">
                             {conf !== null ? (
@@ -325,7 +338,7 @@ export function PredictionsTab({ model }: { model: ModelDetail }) {
                               {p.source}
                             </Badge>
                           </TableCell>
-                          <TableCell className="pl-0 text-right">
+                          <TableCell className="pl-0 text-right max-sm:hidden">
                             <Button
                               size="icon-sm"
                               variant="ghost"
