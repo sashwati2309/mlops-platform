@@ -171,6 +171,19 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   result_expired: keep("Result deleted"),
   job_finished: keep("Job already finished"),
   too_many_instances: keep("Too many instances"),
+
+  // --- AI connection, insights and assistant ----------------------------------------
+  ai_not_configured: keep("No AI service connected"),
+  ai_limit_reached: (err) => ({
+    title: "AI token limit reached",
+    message: `${err.message}${err.retryAfter ? ` It resets in ${formatWait(err.retryAfter)}.` : ""}`,
+  }),
+  ai_key_required: keep("Key needed"),
+  invalid_ai_settings: keep("Check the AI settings"),
+  ai_secret_unreadable: keep("Stored key can't be read"),
+  empty_question: keep("Ask a question"),
+  question_too_long: keep("Question too long"),
+  invalid_title: keep("Check the title"),
 };
 
 function byStatus(err: ApiError): ErrorDescription {

@@ -200,6 +200,11 @@ export const routes: RouteObject[] = [
                 handle: h(() => ({ label: "Features" })),
               },
               {
+                path: "ai",
+                lazy: page(() => import("@/pages/settings/ai")),
+                handle: h(() => ({ label: "AI" })),
+              },
+              {
                 path: "system",
                 lazy: page(() => import("@/pages/settings/system")),
                 handle: h(() => ({ label: "System" })),

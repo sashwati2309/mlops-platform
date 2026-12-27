@@ -14,6 +14,15 @@ import type * as T from "@/lib/api/types";
 import { UPLOAD_LIMITS } from "@/lib/constants";
 import { checkUploadFile, parseCsvPreview } from "@/pages/datasets/csv";
 import type { DatasetDef } from "./data/datasets";
+import {
+  cannedAnswer,
+  insightsResponse,
+  modelNotes,
+  overviewNotes,
+  pieces,
+  reportNotes,
+  sseStream,
+} from "./ai";
 import { APP_VERSION, getDb, type AlertChannelRec, type MockDb } from "./db";
 import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
 import { keepBusy, liveSnapshot } from "./live";
@@ -30,7 +39,8 @@ type Via = "session" | "api_key";
  * Routes the API only accepts from a signed-in session, never from an API key (W4 contract §2): a
  * leaked key must not be able to mint more keys, manage users or change a password.
  */
-const SESSION_ONLY = /\/api\/v1\/(api-keys|users|alert-channels|auth\/password)(\/|$)/;
+const SESSION_ONLY =
+  /\/api\/v1\/(api-keys|users|alert-channels|auth\/password|ai\/settings|ai\/usage|assistant)(\/|$)/;
 
 /** Write routes open to `predict` keys (`@predict_access` in the API); other writes need `full`. */
 const PREDICT_ROUTES = /\/(predict|feedback|explain|batch-predictions)$/;
@@ -41,8 +51,9 @@ function error(
   code: string,
   message: string,
   details: Record<string, unknown> = {},
+  headers?: Record<string, string>,
 ) {
-  return HttpResponse.json({ error: { code, message, details } }, { status });
+  return HttpResponse.json({ error: { code, message, details } }, { status, headers });
 }
 
 const modelArchived = (name: string) =>
@@ -1490,7 +1501,244 @@ export const handlers = [
       return HttpResponse.json(paginate(items, url));
     }),
   ),
+
+  // --- AI connection, insights and assistant (X-07) ---------------------------
+  http.get(
+    `${API}/ai/status`,
+    route("viewer", ({ db }) => HttpResponse.json(db.ai.status())),
+  ),
+  http.get(
+    `${API}/ai/settings`,
+    route("admin", ({ db }) => HttpResponse.json(db.ai.view())),
+  ),
+  http.put(
+    `${API}/ai/settings`,
+    route<PathParams, T.AISettingsUpdate>("admin", ({ db, body, user }) => {
+      const result = db.ai.draft(body ?? {}, user.email);
+      if ("error" in result) {
+        const [code, message, field] = result.error;
+        return error(422, code, message, { field });
+      }
+      db.ai.settings = result.settings;
+      db.addEvent({
+        type: "ai.settings_changed",
+        severity: "info",
+        model_name: null,
+        title: `AI connection changed: ${result.settings.provider}, ${result.settings.model}`,
+        message: "",
+        payload: { provider: result.settings.provider, model: result.settings.model },
+        actor: user.email,
+      });
+      return HttpResponse.json(db.ai.view());
+    }),
+  ),
+  http.delete(
+    `${API}/ai/settings`,
+    route("admin", ({ db, user }) => {
+      if (db.ai.settings) {
+        db.ai.settings = null;
+        db.addEvent({
+          type: "ai.disconnected",
+          severity: "info",
+          model_name: null,
+          title: "AI connection removed",
+          message: "",
+          payload: {},
+          actor: user.email,
+        });
+      }
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+  http.post(
+    `${API}/ai/settings/test`,
+    route<PathParams, T.AISettingsUpdate>("admin", ({ db, body, user }) => {
+      const changes = body ?? {};
+      const result = Object.keys(changes).length
+        ? db.ai.draft(changes, user.email)
+        : db.ai.settings
+          ? { settings: db.ai.settings }
+          : null;
+      if (!result)
+        return error(
+          409,
+          "ai_not_configured",
+          "No AI service is connected. An admin can connect one under Settings, AI.",
+        );
+      if ("error" in result) {
+        const [code, message, field] = result.error;
+        return error(422, code, message, { field });
+      }
+      if (db.ai.limitReached) return aiLimit();
+      // In the demo a key that contains "bad" is refused, everything else answers.
+      if (changes.api_key?.includes("bad"))
+        return HttpResponse.json<T.AITestResult>({
+          ok: false,
+          code: "ai_auth_failed",
+          message: "The AI service refused the credentials",
+          latency_ms: 180,
+          tokens: 0,
+        });
+      db.ai.record("test", 30, 5);
+      const label = db.ai.view().providers.find((p) => p.kind === result.settings.provider)!.label;
+      return HttpResponse.json<T.AITestResult>({
+        ok: true,
+        code: null,
+        message: `${label.split(" (")[0]} answered with ${result.settings.model}.`,
+        latency_ms: 240,
+        tokens: 35,
+      });
+    }),
+  ),
+  http.get(
+    `${API}/ai/usage`,
+    route("admin", ({ db }) => HttpResponse.json(db.ai.usageView())),
+  ),
+  http.get(
+    `${API}/insights/overview`,
+    route("viewer", ({ db }) => {
+      const off = featureOff(db, "ai_insights");
+      if (off) return off;
+      return HttpResponse.json(insightsResponse(db, "overview", overviewNotes(db)));
+    }),
+  ),
+  http.get(
+    `${API}/insights/models/:name`,
+    route<{ name: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "ai_insights");
+      if (off) return off;
+      const notes = modelNotes(db, params.name);
+      if (!notes) return notFound(`Model '${params.name}'`);
+      return HttpResponse.json(insightsResponse(db, `model:${params.name}`, notes));
+    }),
+  ),
+  http.get(
+    `${API}/insights/drift-reports/:id`,
+    route<{ id: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "ai_insights");
+      if (off) return off;
+      const r = db.reports.find((x) => x.id === Number(params.id));
+      if (!r) return notFound(`Drift report #${params.id}`);
+      return HttpResponse.json(
+        insightsResponse(db, `drift_report:${params.id}`, reportNotes(db.report(r))),
+      );
+    }),
+  ),
+  http.get(
+    `${API}/assistant/conversations`,
+    route("viewer", ({ db, user }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      return HttpResponse.json(db.ai.chatsOf(user.id));
+    }),
+  ),
+  http.post(
+    `${API}/assistant/conversations`,
+    route<PathParams, { title?: string }>("viewer", ({ db, user, body }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      return HttpResponse.json(db.ai.chatView(db.ai.newChat(user.id, body?.title)), {
+        status: 201,
+      });
+    }),
+  ),
+  http.get(
+    `${API}/assistant/conversations/:id`,
+    route<{ id: string }>("viewer", ({ db, user, params }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      const chat = db.ai.chat(user.id, Number(params.id));
+      if (!chat) return notFound(`Chat ${params.id}`);
+      return HttpResponse.json<T.ConversationDetail>({
+        ...db.ai.chatView(chat),
+        messages: chat.messages,
+      });
+    }),
+  ),
+  http.patch(
+    `${API}/assistant/conversations/:id`,
+    route<{ id: string }, { title?: string }>("viewer", ({ db, user, params, body }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      const chat = db.ai.chat(user.id, Number(params.id));
+      if (!chat) return notFound(`Chat ${params.id}`);
+      const title = (body?.title ?? "").split(/\s+/).filter(Boolean).join(" ");
+      if (!title) return error(422, "invalid_title", "The title must not be empty");
+      chat.title = title.slice(0, 200);
+      return HttpResponse.json(db.ai.chatView(chat));
+    }),
+  ),
+  http.delete(
+    `${API}/assistant/conversations/:id`,
+    route<{ id: string }>("viewer", ({ db, user, params }) => {
+      const off = featureOff(db, "ai_assistant");
+      if (off) return off;
+      const chat = db.ai.chat(user.id, Number(params.id));
+      if (!chat) return notFound(`Chat ${params.id}`);
+      db.ai.chats = db.ai.chats.filter((c) => c !== chat);
+      return new HttpResponse(null, { status: 204 });
+    }),
+  ),
+  http.post(
+    `${API}/assistant/conversations/:id/messages`,
+    route<{ id: string }, { content?: string; page?: string }>(
+      "viewer",
+      ({ db, user, params, body }) => {
+        const off = featureOff(db, "ai_assistant");
+        if (off) return off;
+        const chat = db.ai.chat(user.id, Number(params.id));
+        if (!chat) return notFound(`Chat ${params.id}`);
+        const question = (body?.content ?? "").trim();
+        if (!question) return error(422, "empty_question", "Ask a question");
+        if (!db.ai.configured)
+          return error(
+            409,
+            "ai_not_configured",
+            "No AI service is connected. An admin can connect one under Settings, AI.",
+          );
+        if (db.ai.limitReached) return aiLimit();
+        const asked = db.ai.message("user", question);
+        chat.messages.push(asked);
+        if (chat.title === "New chat") chat.title = question.slice(0, 80);
+        const answer = cannedAnswer(db, question);
+        const stored = db.ai.message("assistant", answer.text, {
+          sources: answer.sources,
+          tools: [answer.tool],
+          input_tokens: 900,
+          output_tokens: 120,
+        });
+        chat.messages.push(stored);
+        chat.updated_at = stored.created_at;
+        db.ai.record("assistant", 900, 120);
+        const events: T.AssistantEvent[] = [
+          { event: "start", data: { conversation_id: chat.id, message_id: asked.id } },
+          { event: "tool", data: { name: answer.tool, label: answer.label } },
+          ...pieces(answer.text).map((text) => ({ event: "delta" as const, data: { text } })),
+          { event: "done", data: { message: stored } },
+        ];
+        const gap = import.meta.env.MODE === "test" ? 0 : 35;
+        return new HttpResponse(sseStream(events, gap), {
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-store, no-transform",
+            "X-Accel-Buffering": "no",
+          },
+        });
+      },
+    ),
+  ),
 ];
+
+function aiLimit(): Response {
+  const retry = 86_400;
+  return error(
+    429,
+    "ai_limit_reached",
+    "This month's AI token limit is used up. An admin can raise it under Settings, AI.",
+    { retry_after: retry },
+    { "Retry-After": String(retry) },
+  );
+}
 
 function publicDataset(ds: MockDb["datasets"][number]): T.Dataset {
   return {

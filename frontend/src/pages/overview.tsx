@@ -17,6 +17,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Sparkline } from "@/components/charts/sparkline";
 import { TrafficCharts } from "@/components/charts/traffic-charts";
+import { InsightNotes } from "@/components/ai/insight-notes";
 import { EventItem } from "@/components/common/event-item";
 import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
@@ -316,6 +317,8 @@ export default function OverviewPage() {
           </>
         }
       />
+
+      <InsightNotes target={{ kind: "overview" }} className="mb-4" />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard

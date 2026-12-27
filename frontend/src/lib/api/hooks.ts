@@ -53,6 +53,12 @@ export const qk = {
   users: ["users"] as const,
   apiKeys: ["api-keys"] as const,
   alertChannels: ["alert-channels"] as const,
+  aiStatus: ["ai", "status"] as const,
+  aiSettings: ["ai", "settings"] as const,
+  aiUsage: ["ai", "usage"] as const,
+  insights: (target: T.InsightTarget) => ["ai", "insights", target] as const,
+  conversations: ["ai", "conversations"] as const,
+  conversation: (id: number) => ["ai", "conversations", id] as const,
 };
 
 const MINUTE = 60_000;
@@ -629,4 +635,104 @@ export function useDeleteAlertChannel() {
 
 export function useTestAlertChannel() {
   return useAlertChannelMutation(api.testAlertChannel);
+}
+
+// --- AI connection, insights and assistant ---------------------------------
+
+/** Whether an AI service is connected; every signed-in user may ask. */
+export function useAIStatus(enabled = true) {
+  return useQuery({ queryKey: qk.aiStatus, queryFn: api.aiStatus, staleTime: MINUTE, enabled });
+}
+
+export function useAISettings() {
+  return useQuery({ queryKey: qk.aiSettings, queryFn: api.getAISettings, staleTime: MINUTE });
+}
+
+function invalidateAI(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ["ai"] });
+  void qc.invalidateQueries({ queryKey: ["events"] });
+}
+
+export function useUpdateAISettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.updateAISettings,
+    onSuccess: (settings) => {
+      qc.setQueryData(qk.aiSettings, settings);
+      invalidateAI(qc);
+    },
+  });
+}
+
+export function useDeleteAISettings() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: api.deleteAISettings, onSuccess: () => invalidateAI(qc) });
+}
+
+export function useTestAISettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T.AISettingsUpdate) => api.testAISettings(body),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.aiUsage }),
+  });
+}
+
+export function useAIUsage() {
+  return useQuery({ queryKey: qk.aiUsage, queryFn: api.aiUsage, staleTime: 30_000 });
+}
+
+/** Notes next to a chart; only asked for while the `ai_insights` switch is on. */
+export function useInsights(target: T.InsightTarget, enabled = true) {
+  return useQuery({
+    queryKey: qk.insights(target),
+    queryFn: () => api.insights(target),
+    staleTime: 5 * MINUTE,
+    enabled,
+    retry: false,
+  });
+}
+
+export function useConversations(enabled = true) {
+  return useQuery({
+    queryKey: qk.conversations,
+    queryFn: api.listConversations,
+    staleTime: 30_000,
+    enabled,
+  });
+}
+
+export function useConversation(id: number | null) {
+  return useQuery({
+    queryKey: qk.conversation(id ?? 0),
+    queryFn: () => api.getConversation(id!),
+    enabled: id !== null,
+    staleTime: Infinity,
+  });
+}
+
+export function useCreateConversation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (title?: string) => api.createConversation(title),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.conversations }),
+  });
+}
+
+export function useRenameConversation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, title }: { id: number; title: string }) => api.renameConversation(id, title),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: qk.conversations }),
+  });
+}
+
+export function useDeleteConversation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: api.deleteConversation,
+    onSuccess: (_, id) => {
+      qc.removeQueries({ queryKey: qk.conversation(id) });
+      void qc.invalidateQueries({ queryKey: qk.conversations });
+    },
+  });
 }

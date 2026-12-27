@@ -14,6 +14,7 @@ export type Capability =
   | "users"
   | "alerts"
   | "features"
+  | "ai_settings"
   | "delete_datasets";
 
 const EDITOR_CAPS: Capability[] = [
@@ -39,6 +40,7 @@ export function deniedReason(role: Role | undefined | null, capability: Capabili
   if (capability === "users") return "Only admins can manage users.";
   if (capability === "alerts") return "Only admins can manage alert channels.";
   if (capability === "features") return "Only admins can switch features.";
+  if (capability === "ai_settings") return "Only admins can connect an AI service.";
   if (capability === "delete_datasets") return "Only admins can delete datasets.";
   if (role === "viewer") return "Your role is Viewer. Ask an admin for Editor access to do this.";
   return "You don't have permission to do this.";

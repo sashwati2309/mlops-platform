@@ -96,6 +96,8 @@ export interface RequestOptions {
   prefix?: string;
   /** Skip the global 401 handler (used by the login call itself). */
   skipAuthRedirect?: boolean;
+  /** `Accept` header; JSON unless a stream is expected. */
+  accept?: string;
 }
 
 /**
@@ -145,9 +147,9 @@ async function parseError(res: Response): Promise<ApiError> {
 }
 
 /** Sends an authenticated request and returns the successful response; throws `ApiError` otherwise. */
-async function send(path: string, options: RequestOptions): Promise<Response> {
+export async function send(path: string, options: RequestOptions): Promise<Response> {
   const { method = "GET", body, params, signal, prefix, skipAuthRedirect } = options;
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = { Accept: options.accept ?? "application/json" };
   const token = tokenStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;
 

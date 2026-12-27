@@ -152,4 +152,28 @@ export const api = {
     http.put<T.Policy>(`/models/${enc(name)}/policy`, body),
   listEvents: (filters: T.EventFilters = {}) =>
     http.get<T.Paginated<T.Event>>("/events", filters as QueryParams),
+
+  // AI connection, insights and assistant (X-07)
+  aiStatus: () => http.get<T.AIStatus>("/ai/status"),
+  getAISettings: () => http.get<T.AISettings>("/ai/settings"),
+  updateAISettings: (body: T.AISettingsUpdate) => http.put<T.AISettings>("/ai/settings", body),
+  deleteAISettings: () => http.delete("/ai/settings"),
+  testAISettings: (body: T.AISettingsUpdate = {}) =>
+    http.post<T.AITestResult>("/ai/settings/test", body),
+  aiUsage: () => http.get<T.AIUsage>("/ai/usage"),
+  insights: (target: T.InsightTarget) =>
+    http.get<T.Insights>(
+      target.kind === "overview"
+        ? "/insights/overview"
+        : target.kind === "model"
+          ? `/insights/models/${enc(target.name)}`
+          : `/insights/drift-reports/${target.id}`,
+    ),
+  listConversations: () => http.get<T.Conversation[]>("/assistant/conversations"),
+  createConversation: (title?: string) =>
+    http.post<T.Conversation>("/assistant/conversations", title ? { title } : {}),
+  getConversation: (id: number) => http.get<T.ConversationDetail>(`/assistant/conversations/${id}`),
+  renameConversation: (id: number, title: string) =>
+    http.patch<T.Conversation>(`/assistant/conversations/${id}`, { title }),
+  deleteConversation: (id: number) => http.delete(`/assistant/conversations/${id}`),
 };

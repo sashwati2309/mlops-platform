@@ -908,7 +908,9 @@ export type EventType =
   | "alert_channel.created"
   | "alert_channel.updated"
   | "alert_channel.deleted"
-  | "feature.changed";
+  | "feature.changed"
+  | "ai.settings_changed"
+  | "ai.disconnected";
 
 export interface Event {
   id: number;
@@ -929,3 +931,141 @@ export interface EventFilters {
   limit?: number;
   offset?: number;
 }
+
+// --- AI connection, insights and assistant (X-07) ----------------------------
+
+export type AIProviderKind = "anthropic" | "openai" | "gemini" | "vertex" | "openai_compatible";
+
+export interface AIProvider {
+  kind: AIProviderKind;
+  label: string;
+  credential: "api_key" | "optional_key" | "service_account";
+  /** Used when no model is given; empty means the model is required. */
+  default_model: string;
+  model_hint: string;
+  base_url_hint: string;
+}
+
+/** The connection as an admin sees it. The API never returns a key, only a masked hint. */
+export interface AISettings {
+  configured: boolean;
+  provider: AIProviderKind | null;
+  base_url: string;
+  model: string;
+  has_key: boolean;
+  key_hint: string;
+  has_service_account: boolean;
+  service_account_email: string;
+  vertex_project: string;
+  vertex_region: string;
+  /** Tokens per calendar month (UTC); 0 = no limit. */
+  monthly_token_limit: number;
+  allow_raw_rows: boolean;
+  /** False when the server's encryption key changed since the key was stored. */
+  secrets_readable: boolean;
+  updated_at: ISODateString | null;
+  updated_by: string | null;
+  providers: AIProvider[];
+}
+
+/** Left-out fields keep their value; `""` for a secret removes it. */
+export interface AISettingsUpdate {
+  provider?: AIProviderKind;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  service_account_json?: string;
+  vertex_project?: string;
+  vertex_region?: string;
+  monthly_token_limit?: number;
+  allow_raw_rows?: boolean;
+}
+
+export interface AITestResult {
+  ok: boolean;
+  code: string | null;
+  message: string;
+  latency_ms: number;
+  tokens: number;
+}
+
+export type AIUsageFeature = "insights" | "assistant" | "test";
+
+export interface AIUsage {
+  month: string;
+  used_tokens: number;
+  limit: number;
+  remaining: number | null;
+  limit_reached: boolean;
+  by_feature: {
+    feature: AIUsageFeature;
+    input_tokens: number;
+    output_tokens: number;
+    requests: number;
+  }[];
+  history: { month: string; tokens: number }[];
+}
+
+export interface AIStatus {
+  configured: boolean;
+  provider: AIProviderKind | null;
+  provider_label: string | null;
+  model: string | null;
+  limit_reached: boolean;
+  allow_raw_rows: boolean;
+}
+
+export type InsightTone = "info" | "good" | "warning";
+
+export interface Insights {
+  scope: string;
+  source: "rule" | "ai";
+  label: "Rule-based" | "AI";
+  notes: { text: string; tone: InsightTone }[];
+  generated_at: ISODateString;
+  cached: boolean;
+  model: string | null;
+  /** Why rule-based notes are shown although an AI service is connected. */
+  fallback_reason: string | null;
+}
+
+export type InsightTarget =
+  { kind: "overview" } | { kind: "model"; name: string } | { kind: "drift_report"; id: number };
+
+export interface ChatSource {
+  label: string;
+  /** A path in the console. */
+  href: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  sources: ChatSource[];
+  tools: string[];
+  input_tokens: number;
+  output_tokens: number;
+  error: string | null;
+  created_at: ISODateString;
+}
+
+export interface Conversation {
+  id: number;
+  title: string;
+  created_at: ISODateString;
+  updated_at: ISODateString;
+  n_messages: number;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: ChatMessage[];
+}
+
+/** Server-Sent Events of `POST /assistant/conversations/{id}/messages`. */
+export type AssistantEvent =
+  | { event: "start"; data: { conversation_id: number; message_id: number } }
+  | { event: "tool"; data: { name: string; label: string } }
+  | { event: "delta"; data: { text: string } }
+  | { event: "error"; data: { code: string; message: string } }
+  | { event: "done"; data: { message: ChatMessage } };

@@ -1,6 +1,7 @@
 import { ArrowRight, Info } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
+import { InsightNotes } from "@/components/ai/insight-notes";
 import { HistogramOverlay } from "@/components/charts/histogram-overlay";
 import { Legend } from "@/components/charts/chart-kit";
 import { ErrorState } from "@/components/common/states";
@@ -239,6 +240,8 @@ export default function ReportDetailPage() {
           </div>
         </div>
       </Card>
+
+      <InsightNotes target={{ kind: "drift_report", id: r.id }} className="mb-4" />
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Segmented

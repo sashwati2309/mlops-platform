@@ -3,6 +3,7 @@
  * the handlers so the demo feels alive: jobs progress in wall-clock time, training creates
  * versions, promotions move aliases, predictions show up in tables and charts.
  */
+import { MockAI } from "./ai";
 import type * as T from "@/lib/api/types";
 import {
   BUILTIN_DATASETS,
@@ -384,6 +385,18 @@ const FEATURES: T.Feature[] = (
       "A one-page summary per version: purpose, data, scores, limits and approval.",
       true,
     ],
+    [
+      "ai_insights",
+      "Insights",
+      "Short notes next to key charts and tables. Rule-based without an AI service; with one, they send summary numbers (never prediction rows) to it.",
+      false,
+    ],
+    [
+      "ai_assistant",
+      "AI assistant",
+      "Ask questions about this workspace in a side panel. Sends what it reads to the AI service connected under Settings, AI.",
+      false,
+    ],
   ] as [T.FeatureKey, string, string, boolean][]
 ).map(([key, label, description, on]) => ({
   key,
@@ -407,6 +420,8 @@ export class MockDb {
   apiKeys: ApiKeyRec[] = [];
   alertChannels: AlertChannelRec[] = [];
   features: T.Feature[] = structuredClone(FEATURES);
+  /** AI connection, token usage and assistant chats (X-07). */
+  ai = new MockAI();
   models: ModelRec[] = [];
   /** Uploads and results of batch predictions, by file id. */
   batchFiles = new Map<string, { columns: string[]; rows: string[][] }>();

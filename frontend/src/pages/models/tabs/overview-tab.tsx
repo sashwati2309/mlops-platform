@@ -1,4 +1,5 @@
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { InsightNotes } from "@/components/ai/insight-notes";
 import { AccuracyChart } from "@/components/charts/accuracy-chart";
 import {
   axisProps,
@@ -52,6 +53,7 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
 
   return (
     <div className="space-y-4">
+      <InsightNotes target={{ kind: "model", name: model.name }} />
       <div className="grid gap-4 xl:grid-cols-5">
         <Card className="xl:col-span-2">
           <CardHeader>

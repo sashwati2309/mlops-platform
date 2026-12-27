@@ -1,4 +1,13 @@
-import { BellRing, KeyRound, Palette, Server, ToggleRight, UserRound, Users } from "lucide-react";
+import {
+  BellRing,
+  KeyRound,
+  Palette,
+  Server,
+  Sparkles,
+  ToggleRight,
+  UserRound,
+  Users,
+} from "lucide-react";
 import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { PageHeader } from "@/components/ui/page-header";
@@ -12,6 +21,7 @@ const ITEMS = [
   { to: "users", label: "Users", icon: Users, admin: true },
   { to: "alerts", label: "Alerts", icon: BellRing, admin: true },
   { to: "features", label: "Features", icon: ToggleRight, admin: true },
+  { to: "ai", label: "AI", icon: Sparkles, admin: true },
   { to: "system", label: "System", icon: Server },
 ];
 

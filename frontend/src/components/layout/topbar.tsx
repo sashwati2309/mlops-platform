@@ -1,6 +1,7 @@
 import { Menu, Search } from "lucide-react";
 import { useEffect } from "react";
 import { Link, useMatches, type UIMatch } from "react-router";
+import { AssistantButton } from "@/components/ai/assistant-panel";
 import { Logo } from "@/components/common/logo";
 import { Breadcrumbs, type Crumb } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,7 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
         <Search />
       </Button>
       <div className="flex items-center gap-1">
+        <AssistantButton />
         <HealthIndicator />
         <ThemeToggle />
         <div className="ml-1">
