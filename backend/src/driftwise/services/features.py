@@ -92,19 +92,16 @@ FEATURES: dict[str, Feature] = {
             "lineage",
             "Lineage",
             "Traces a version from its data and run to its predictions and drift reports.",
-            available=False,
         ),
         Feature(
             "data_checks",
             "Data checks",
-            "Checks a dataset for missing values, wrong types and unusual ranges.",
-            available=False,
+            "Checks training data for missing values, wrong types, unusual ranges and new classes.",
         ),
         Feature(
             "tuning",
             "Try all algorithms",
             "One job that trains several algorithms and settings and compares them.",
-            available=False,
         ),
         Feature(
             "accuracy_alerts",

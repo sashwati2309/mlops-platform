@@ -34,6 +34,7 @@ JOB_TYPES = (
     "seed_demo",
     "batch_predict",
     "accuracy_check",
+    "tune",
 )
 JOB_STATUSES = ("queued", "running", "succeeded", "failed", "cancelled")
 JOB_TRIGGERS = ("manual", "schedule", "drift", "accuracy", "api", "seed")
@@ -114,6 +115,8 @@ class Dataset(Base):
     n_cols: Mapped[int] = mapped_column(Integer, default=0)
     columns: Mapped[list[str]] = mapped_column(JSON, default=list)
     profile: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    #: The newest data check that looked at this file (``core/data_checks.py``; migration 0012).
+    checks: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -186,6 +189,8 @@ class Job(Base):
     # Spec additions: which worker holds the job, and a cooperative cancel flag for running jobs.
     worker_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: Data checks run before training (migration 0012); kept when the job fails on them.
+    data_checks: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class DriftReport(Base):
@@ -305,6 +310,10 @@ class Policy(Base):
     accuracy_min_labels: Mapped[int] = mapped_column(Integer, default=30)
     #: ``alert`` | ``retrain`` | ``both``
     accuracy_action: Mapped[str] = mapped_column(String(20), default="alert")
+    #: ``warn`` or ``block``: what a failed data check before training does (migration 0012).
+    data_check_policy: Mapped[str] = mapped_column(
+        String(10), default="warn", server_default="warn"
+    )
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
 

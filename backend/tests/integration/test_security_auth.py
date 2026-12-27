@@ -333,6 +333,7 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("POST", f"{API}/models/{{name}}/versions/{{version}}/promote"): "editor",
     ("GET", f"{API}/models/{{name}}/versions/{{version}}/card"): "viewer",
     ("PUT", f"{API}/models/{{name}}/card"): "editor",
+    ("GET", f"{API}/models/{{name}}/lineage"): "viewer",
     ("POST", f"{API}/models/{{name}}/rollback"): "editor",
     ("POST", f"{API}/models/{{name}}/archive"): "editor",
     ("POST", f"{API}/models/{{name}}/restore"): "editor",
@@ -380,6 +381,7 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("PATCH", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
     ("DELETE", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
     ("POST", f"{API}/assistant/conversations/{{conversation_id}}/messages"): "viewer",
+    ("POST", f"{API}/datasets/{{dataset_id}}/checks"): "editor",
 }
 ROLE_LEVELS = ["viewer", "editor", "admin"]
 

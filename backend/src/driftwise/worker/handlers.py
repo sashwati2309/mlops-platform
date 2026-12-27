@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from driftwise.errors import NotFoundError, ValidationFailedError
-from driftwise.services import accuracy, batch, features, monitoring, simulation, training
+from driftwise.services import accuracy, batch, features, monitoring, simulation, training, tuning
 from driftwise.services import models as model_service
 from driftwise.worker.context import JobContext
 
@@ -41,6 +41,7 @@ def handle_train(job: JobContext) -> dict[str, Any]:
             actor=job.created_by,
             seed=int(p.get("seed", 42)),
             progress=job.progress,
+            job_id=job.job_id,
         )
 
 
@@ -165,6 +166,7 @@ def handle_retrain_pipeline(job: JobContext) -> dict[str, Any]:
             trigger=job.trigger,
             actor=job.created_by,
             progress=lambda v: job.progress(0.2 + 0.8 * v),
+            job_id=job.job_id,
         )
         return {**drift_result, **train_result, "retrained": True}
 
@@ -199,6 +201,23 @@ def handle_batch_predict(job: JobContext) -> dict[str, Any]:
     return batch.run(job.app, model, job.params, progress=job.progress, log=job.logger.info)
 
 
+def handle_tune(job: JobContext) -> dict[str, Any]:
+    """Try every algorithm with several settings, then train and gate the best (feature tuning)."""
+    with job.session() as session:
+        model = _model(job, session)
+        job.check_cancelled()
+        return tuning.run_tuning(
+            job.app,
+            session,
+            model,
+            job.params,
+            job_id=job.job_id,
+            trigger=job.trigger,
+            actor=job.created_by,
+            progress=job.progress,
+        )
+
+
 HANDLERS: dict[str, Handler] = {
     "train": handle_train,
     "drift_check": handle_drift_check,
@@ -207,4 +226,5 @@ HANDLERS: dict[str, Handler] = {
     "seed_demo": handle_seed_demo,
     "batch_predict": handle_batch_predict,
     "accuracy_check": handle_accuracy_check,
+    "tune": handle_tune,
 }

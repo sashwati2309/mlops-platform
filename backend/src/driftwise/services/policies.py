@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from driftwise.core.data_checks import DATA_CHECK_POLICIES
 from driftwise.core.metrics import METRICS
 from driftwise.core.promotion import (
     DEFAULT_GUARDRAIL_METRICS,
@@ -76,6 +77,7 @@ EDITABLE_FIELDS = (
     "guardrail_tolerance",
     "include_feedback",
     *ACCURACY_FIELDS,
+    "data_check_policy",
 )
 
 
@@ -102,6 +104,7 @@ def default_policy(model_name: str, actor: str | None = None) -> Policy:
         accuracy_window_hours=24,
         accuracy_min_labels=30,
         accuracy_action="alert",
+        data_check_policy="warn",
         updated_by=actor,
     )
 
@@ -153,6 +156,8 @@ def validate_changes(changes: dict[str, Any], current: Policy | None = None) -> 
             bounds = RANGES[key]
             if not bounds.low <= float(value) <= bounds.high:
                 problems[key] = f"must be between {bounds.low:g} and {bounds.high:g}"
+        if key == "data_check_policy" and value not in DATA_CHECK_POLICIES:
+            problems[key] = f"must be one of {', '.join(DATA_CHECK_POLICIES)}"
         if key == "promotion_metric" and value not in PROMOTION_METRICS:
             problems[key] = f"must be one of {', '.join(PROMOTION_METRICS)}"
         if key == "guardrail_metrics":

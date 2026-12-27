@@ -111,6 +111,11 @@ class Policy(Schema):
         description="When accuracy falls: `alert` (warning event for alert channels), "
         "`retrain` (queue a retrain, event as info) or `both`."
     )
+    data_check_policy: Literal["warn", "block"] = Field(
+        default="warn",
+        description="What problems found by the data checks before training do: `warn` lets "
+        "the training go on, `block` fails the job (feature `data_checks`).",
+    )
     updated_at: datetime
     updated_by: str | None = None
 
@@ -148,6 +153,7 @@ class PolicyUpdate(Schema):
     accuracy_window_hours: int | None = Field(default=None, ge=1, le=2160)
     accuracy_min_labels: int | None = Field(default=None, ge=1, le=1_000_000)
     accuracy_action: Literal["alert", "retrain", "both"] | None = None
+    data_check_policy: Literal["warn", "block"] | None = None
 
 
 class ModelDetail(ModelSummary):

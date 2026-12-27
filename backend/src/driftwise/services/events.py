@@ -46,6 +46,7 @@ EVENT_TYPES = (
     "alert_channel.updated",
     "alert_channel.deleted",
     "feature.changed",
+    "data_checks.failed",
 )
 
 

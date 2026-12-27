@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import Field
 
 from driftwise.api.schemas.common import Schema
+from driftwise.api.schemas.data_checks import DataCheckReport
 
 
 class Dataset(Schema):
@@ -27,6 +28,11 @@ class DatasetDetail(Dataset):
         default=None, description="Per-feature statistics and histograms."
     )
     preview: list[dict[str, Any]] = Field(description="First 50 rows.")
+    checks: DataCheckReport | None = Field(
+        default=None,
+        description="The newest data check that looked at this file: a training that used it as "
+        "reference, or a check from its page. Null while the feature `data_checks` is off.",
+    )
 
 
 class SetReferenceRequest(Schema):

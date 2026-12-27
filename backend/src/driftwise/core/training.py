@@ -35,6 +35,7 @@ __all__ = [
     "TrainResult",
     "build_pipeline",
     "resolve_hyperparams",
+    "split_for_training",
     "train",
     "validate_hyperparams",
 ]
@@ -175,6 +176,32 @@ def build_pipeline(
     return Pipeline(steps)
 
 
+def split_for_training(
+    df: pd.DataFrame, schema: DatasetSchema, *, test_size: float = 0.2, seed: int = 42
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The training and hold-out rows :func:`train` uses, with encoded integer targets.
+
+    Validates ``df`` against the schema, keeps an optional ``_source`` column, drops rows with
+    missing feature values and splits with :func:`~driftwise.core.datasets.split`. The same
+    ``seed`` gives the same split, which lets tuning search on the training rows only and leave
+    the hold-out for the final comparison with the champion.
+    """
+    data = schema.validate_frame(df, require_target=True)
+    if SOURCE_COLUMN in df.columns:
+        data[SOURCE_COLUMN] = df[SOURCE_COLUMN].to_numpy()
+    else:
+        data[SOURCE_COLUMN] = "reference"
+    data = data.dropna(subset=schema.feature_names).reset_index(drop=True)
+    data[schema.target] = data[schema.target].astype(np.int64)
+
+    if data[schema.target].nunique() < 2:
+        raise ValueError("training data must contain at least two classes")
+    train_df, test_df = split(data, schema, test_size=test_size, seed=seed)
+    if train_df[schema.target].nunique() < 2:
+        raise ValueError("training split contains a single class; add more data")
+    return train_df, test_df
+
+
 def train(
     df: pd.DataFrame, schema: DatasetSchema, config: TrainConfig | None = None
 ) -> TrainResult:
@@ -186,19 +213,7 @@ def train(
     """
     config = config or TrainConfig()
     hyperparams = resolve_hyperparams(config.algorithm, config.hyperparams)
-    data = schema.validate_frame(df, require_target=True)
-    if SOURCE_COLUMN in df.columns:
-        data[SOURCE_COLUMN] = df[SOURCE_COLUMN].to_numpy()
-    else:
-        data[SOURCE_COLUMN] = "reference"
-    data = data.dropna(subset=schema.feature_names).reset_index(drop=True)
-    data[schema.target] = data[schema.target].astype(np.int64)
-
-    if data[schema.target].nunique() < 2:
-        raise ValueError("training data must contain at least two classes")
-    train_df, test_df = split(data, schema, test_size=config.test_size, seed=config.seed)
-    if train_df[schema.target].nunique() < 2:
-        raise ValueError("training split contains a single class; add more data")
+    train_df, test_df = split_for_training(df, schema, test_size=config.test_size, seed=config.seed)
 
     features = schema.feature_names
     model = build_pipeline(config.algorithm, hyperparams, seed=config.seed)

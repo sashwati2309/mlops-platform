@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Response, status
 from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer, require_feature
 from driftwise.api.schemas.common import error_responses
 from driftwise.api.schemas.datasets import SetReferenceRequest
+from driftwise.api.schemas.lineage import LineageGraph
 from driftwise.api.schemas.models import (
     CompareResponse,
     ModelCard,
@@ -27,7 +28,7 @@ from driftwise.api.schemas.models import (
 )
 from driftwise.errors import ValidationFailedError
 from driftwise.services import datasets as dataset_service
-from driftwise.services import features, model_cards, policies
+from driftwise.services import features, lineage, model_cards, policies
 from driftwise.services import models as model_service
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -160,6 +161,31 @@ def get_version(
     """Metrics, parameters, lineage tags, confusion matrix and feature importance."""
     model = model_service.get_model(session, name)
     return ModelVersionDetail.model_validate(model_service.version_detail(ctx, model, version))
+
+
+@router.get(
+    "/{name}/lineage",
+    response_model=LineageGraph,
+    summary="Lineage of a model or a version",
+    responses=error_responses(401, 403, 404, 503),
+    dependencies=[require_feature("lineage")],
+)
+def get_lineage(
+    name: str,
+    _: Viewer,
+    ctx: CtxDep,
+    session: SessionDep,
+    version: Annotated[
+        int | None, Query(ge=1, description="One version; omit for the newest 20 versions.")
+    ] = None,
+) -> LineageGraph:
+    """Dataset → training job → MLflow run → version → predictions → drift reports.
+
+    A graph of nodes (`id`, `kind`, `label`, `timestamp`, `link`, `status`) and edges. A drift
+    report that started a retrain links to that job. Facts that were not recorded are left out.
+    """
+    model = model_service.get_model(session, name)
+    return LineageGraph.model_validate(lineage.build(ctx, session, model, version))
 
 
 @router.get(

@@ -36,7 +36,8 @@ from urllib.parse import urlparse
 import mlflow
 import mlflow.sklearn
 import pandas as pd
-from mlflow.entities import Metric
+from mlflow.entities import Metric, RunTag
+from mlflow.entities import Param as MlflowParam
 from mlflow.exceptions import MlflowException
 from mlflow.models import infer_signature
 from mlflow.tracking import MlflowClient
@@ -53,11 +54,14 @@ __all__ = [
     "STATUS_CHAMPION",
     "STATUS_REJECTED",
     "TAG_ALGORITHM",
+    "TAG_JOB_ID",
     "TAG_MODEL_NAME",
     "TAG_MODEL_VERSION",
+    "TAG_PARENT_RUN",
     "TAG_PROMOTED_AT",
     "TAG_PROMOTED_BY",
     "TAG_REASON",
+    "TAG_RUN_KIND",
     "TAG_STATUS",
     "TAG_TRIGGER",
     "ModelVersionInfo",
@@ -87,6 +91,11 @@ TAG_TRIGGER = "driftwise.trigger"
 TAG_ALGORITHM = "driftwise.algorithm"
 TAG_N_TRAIN = "driftwise.n_train"
 TAG_N_PRODUCTION_ROWS = "driftwise.n_production_rows"
+#: ``tuning`` for the parent run of a tune job, ``tuning_trial`` for each of its trials.
+TAG_RUN_KIND = "driftwise.kind"
+TAG_JOB_ID = "driftwise.job_id"
+#: MLflow's own tag that nests a run under another in its UI.
+TAG_PARENT_RUN = "mlflow.parentRunId"
 
 STATUS_CANDIDATE = "candidate"
 STATUS_CHAMPION = "champion"
@@ -628,6 +637,57 @@ class RegistryClient:
         self.client.set_registered_model_alias(model_name, CHALLENGER, str(version))
         logger.info("registered %s v%s (run %s)", model_name, version, run_id)
         return self.get_version(model_name, int(version))
+
+    # ------------------------------------------------------------------- tuning
+    @_wrap_errors("start a tuning run")
+    def start_run(
+        self,
+        model_name: str,
+        *,
+        run_name: str,
+        tags: Mapping[str, str] | None = None,
+        params: Mapping[str, Any] | None = None,
+        parent_run_id: str | None = None,
+    ) -> str:
+        """Open a run in the model's experiment without a model (tuning parents and trials).
+
+        ``parent_run_id`` nests the run under another one in MLflow's UI. Close it with
+        :meth:`finish_run`. Uses the client API only, so it is safe from several threads.
+        """
+        experiment_id = self._ensure_experiment(default_experiment_name(model_name))
+        run_tags = {str(k): str(v) for k, v in (tags or {}).items()}
+        run_tags[TAG_MODEL_NAME] = model_name
+        if parent_run_id:
+            run_tags[TAG_PARENT_RUN] = parent_run_id
+        run = self.client.create_run(experiment_id, run_name=run_name, tags=run_tags)
+        if params:
+            self.client.log_batch(
+                run.info.run_id,
+                params=[MlflowParam(str(k), _param_value(v)) for k, v in params.items()],
+            )
+        return str(run.info.run_id)
+
+    @_wrap_errors("finish a tuning run")
+    def finish_run(
+        self,
+        run_id: str,
+        *,
+        status: str = "FINISHED",
+        metrics: Mapping[str, float] | None = None,
+        tags: Mapping[str, str] | None = None,
+    ) -> None:
+        """Log final metrics and tags on a run from :meth:`start_run` and close it."""
+        now = int(time.time() * 1000)
+        self.client.log_batch(
+            run_id,
+            metrics=[
+                Metric(key=str(k), value=float(v), timestamp=now, step=0)
+                for k, v in (metrics or {}).items()
+                if v == v  # drop NaN
+            ],
+            tags=[RunTag(str(k), str(v)) for k, v in (tags or {}).items()],
+        )
+        self.client.set_terminated(run_id, status=status)
 
     def _log_model_kwargs(
         self, model_name: str, signature: Any, input_example: pd.DataFrame

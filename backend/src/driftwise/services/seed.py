@@ -220,6 +220,7 @@ def _train(
     # A plausible job timeline: started at `when`, trained 30 s later, gate decision at 40 s.
     trained_at = when + timedelta(seconds=TRAINED_AFTER_S)
     decided_at = when + timedelta(seconds=DECIDED_AFTER_S)
+    data = training.load_training_data(ctx, session, model, actor=DEMO_ACTOR, event_time=when)
     result = training.run_training(
         ctx,
         session,
@@ -230,6 +231,7 @@ def _train(
         actor=DEMO_ACTOR,
         event_time=trained_at,
         decision_time=decided_at,
+        data=data,
     )
     if result["promoted"]:
         _backdate_promotion(ctx, model.name, result["version"], decided_at)
@@ -243,7 +245,7 @@ def _train(
         + f"\nRegistered v{result['version']} as challenger\n"
         f"Promotion decision: {decision['reason']} — {decision['message']}\n"
     )
-    _record_job(
+    job = _record_job(
         session,
         type=job_type,
         model_name=model.name,
@@ -254,6 +256,11 @@ def _train(
         result={**(extra_result or {}), **result},
         logs=logs,
     )
+    if data.data_checks is not None:
+        job.data_checks = {**data.data_checks, "job_id": job.id}
+        reference = session.get(Dataset, model.reference_dataset_id)
+        if reference is not None:
+            reference.checks = job.data_checks
     session.commit()
     return result
 

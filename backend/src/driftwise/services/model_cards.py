@@ -103,7 +103,7 @@ def _training_job(session: Session, name: str, version: int) -> Job | None:
         select(Job)
         .where(
             Job.model_name == name,
-            Job.type.in_(("train", "retrain_pipeline")),
+            Job.type.in_(("train", "retrain_pipeline", "tune")),
             Job.status == "succeeded",
             Job.result["version"].as_integer() == version,
         )

@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import Field
 
 from driftwise.api.schemas.common import Schema
+from driftwise.api.schemas.data_checks import DataCheckReport
 
 #: Jobs that ``POST /jobs`` launches. ``batch_predict`` starts with an upload instead.
 LaunchableJobType = Literal[
-    "train", "drift_check", "retrain_pipeline", "simulate_traffic", "seed_demo", "accuracy_check"
+    "train",
+    "drift_check",
+    "retrain_pipeline",
+    "simulate_traffic",
+    "seed_demo",
+    "accuracy_check",
+    "tune",
 ]
 JobType = LaunchableJobType | Literal["batch_predict"]
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
@@ -36,6 +43,11 @@ class Job(Schema):
     finished_at: datetime | None = None
     duration_s: float | None = None
     cancel_requested: bool = False
+    data_checks: DataCheckReport | None = Field(
+        default=None,
+        description="Data checks run before training (feature `data_checks`); also kept when "
+        "the job failed on them.",
+    )
 
 
 class JobCreate(Schema):
@@ -87,6 +99,37 @@ class SeedParams(Schema):
     pass
 
 
+Algorithm = Literal["random_forest", "gradient_boosting", "logistic_regression"]
+_ALL_ALGORITHMS: tuple[Algorithm, ...] = get_args(Algorithm)
+
+
+class TuneParams(Schema):
+    """Try every algorithm with several settings, then train and gate the best (`tuning`)."""
+
+    algorithms: list[Algorithm] = Field(
+        default_factory=lambda: list(_ALL_ALGORITHMS),
+        min_length=1,
+        max_length=3,
+        description="Algorithms to compare; each starts with its default settings.",
+    )
+    search: Literal["grid", "random"] = Field(
+        default="grid",
+        description="`grid`: combinations of a small grid per algorithm (a seeded sample when "
+        "there are more than `max_trials`). `random`: values drawn from ranges.",
+    )
+    max_trials: int = Field(default=4, ge=1, le=20, description="Trials per algorithm.")
+    time_budget_s: int = Field(
+        default=300,
+        ge=10,
+        le=3600,
+        description="No new trial starts after this many seconds; the final training and the "
+        "gate come after it.",
+    )
+    include_feedback: bool | None = None
+    auto_promote: bool | None = None
+    seed: int = Field(default=42, description="Same data and seed: same trials, same winner.")
+
+
 PARAMS_BY_TYPE: dict[str, type[Schema]] = {
     "train": TrainParams,
     "drift_check": DriftCheckParams,
@@ -94,4 +137,5 @@ PARAMS_BY_TYPE: dict[str, type[Schema]] = {
     "simulate_traffic": SimulateParams,
     "seed_demo": SeedParams,
     "accuracy_check": AccuracyCheckParams,
+    "tune": TuneParams,
 }

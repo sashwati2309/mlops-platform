@@ -70,13 +70,17 @@ def list_jobs(
     responses=error_responses(401, 403, 404, 409, 422),
 )
 def create_job(body: JobCreate, principal: Editor, ctx: CtxDep, session: SessionDep) -> Job:
-    """Queue `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo` or
-    `accuracy_check`.
+    """Queue `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`,
+    `accuracy_check` or `tune`.
 
-    `accuracy_check` answers `403 feature_disabled` while the part `accuracy_alerts` is off.
+    `accuracy_check` answers `403 feature_disabled` while the part `accuracy_alerts` is off. `tune`
+    tries every algorithm with several settings and trains the best; it answers
+    `403 feature_disabled` while the feature `tuning` is off.
     """
     if body.type == "accuracy_check":
         features.ensure_enabled(session, ctx.settings, "accuracy_alerts")
+    if body.type == "tune":
+        features.ensure_enabled(session, ctx.settings, "tuning")
     try:
         params = PARAMS_BY_TYPE[body.type].model_validate(body.params)
     except ValidationError as exc:
