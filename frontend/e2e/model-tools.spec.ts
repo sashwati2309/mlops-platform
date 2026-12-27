@@ -68,3 +68,21 @@ test("a CSV can be scored and downloaded @mobile", async ({ page }) => {
   await result.click();
   expect((await download).suggestedFilename()).toBe("flowers-predictions.csv");
 });
+
+test("simulated drift runs the loop and says it is simulated @mobile", async ({ page }) => {
+  await startSignedIn(page, "editor", "dark", { jobSpeed: 20 });
+  await page.goto("/map");
+  await page.getByRole("button", { name: /Simulate drift/ }).click();
+  await page.getByRole("menuitem", { name: "Iris Species Classifier" }).click();
+  await expect(page).toHaveURL(/\/map\?model=iris-classifier$/);
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByText("Simulated", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Start simulation" }).click();
+
+  const steps = page.locator("[aria-live]").filter({ hasText: "Simulated drift" });
+  await expect(steps.getByRole("listitem")).toHaveCount(4);
+  await expect(steps.getByText(/the story is complete/)).toBeVisible({ timeout: 30_000 });
+  await noSidewaysScroll(page);
+  await steps.getByRole("link", { name: "Open the drift report" }).click();
+  await expect(page.getByText("Simulated traffic.")).toBeVisible();
+});

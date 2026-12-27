@@ -170,6 +170,14 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   result_not_ready: keep("No result yet"),
   result_expired: keep("Result deleted"),
   job_finished: keep("Job already finished"),
+  demo_story_running: keep("Already running"),
+  demo_story_cooldown: (err) => ({
+    title: "Wait a moment",
+    message:
+      err.retryAfter !== null
+        ? `A demo story ran for this model a moment ago. Try again in ${formatWait(err.retryAfter)}.`
+        : "A demo story ran for this model a moment ago. Try again in a few minutes.",
+  }),
   too_many_instances: keep("Too many instances"),
 
   // --- AI connection, insights and assistant ----------------------------------------

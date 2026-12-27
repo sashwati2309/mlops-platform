@@ -59,8 +59,7 @@ FEATURES: dict[str, Feature] = {
         Feature(
             "simulate_drift",
             "Simulate drift",
-            "A button that sends made-up drifted traffic, to show the loop at work.",
-            available=False,
+            "A button for editors that sends made-up drifted traffic, to show the loop at work.",
         ),
         Feature(
             "connect",

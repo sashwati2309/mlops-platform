@@ -69,6 +69,8 @@ interface ReportRec {
   datasetDrift: boolean;
   share: number;
   nDrifted: number;
+  /** Checked made-up traffic from a demo story. */
+  simulated?: boolean;
 }
 
 interface ModelRec {
@@ -390,6 +392,12 @@ const FEATURES: T.Feature[] = (
     ],
     ["live", "Live page", "Traffic, latency, predictions and events as they happen.", true],
     [
+      "simulate_drift",
+      "Simulate drift",
+      "A button for editors that sends made-up drifted traffic, to show the loop at work.",
+      true,
+    ],
+    [
       "connect",
       "Connect page",
       "Addresses, keys and ready-to-copy code for calling Driftwise from outside.",
@@ -488,6 +496,8 @@ export class MockDb {
   events: T.Event[] = [];
   runs: RunRec[] = [];
   datasets: DatasetRec[] = [];
+  /** `DRIFTWISE_DEMO_STORY_COOLDOWN_SECONDS`. */
+  demoStoryCooldownS = 300;
   /** Failed sign-in timestamps per lower-cased email (login rate limiting). */
   loginFailures: Record<string, number[]> = {};
   private seq = { job: 0, report: 0, event: 0, user: 0, key: 0, dataset: 0, accuracy: 0 };
@@ -1978,6 +1988,7 @@ export class MockDb {
       batch_predict: 6_000,
       accuracy_check: 3_000,
       tune: 30_000,
+      demo_story: 6_000,
     };
     const job: JobRec = {
       id: ++this.seq.job,
@@ -2192,6 +2203,17 @@ export class MockDb {
         [1, "INFO  job finished"],
       ];
       job.effect = () => this.applyAccuracyCheck(m, job);
+    } else if (job.type === "demo_story") {
+      const p = job.params as Required<Pick<T.DemoStoryRequest, "n" | "drift" | "retrain">> & {
+        drift_features: string[];
+      };
+      const feats = p.drift_features.length ? p.drift_features : m.def.features.map((f) => f.name);
+      job.plannedLogs = [
+        [0, `INFO  Step 1 of 4: sending ${p.n} simulated requests to ${m.name}`],
+        [0.7, "INFO  Step 2 of 4: checking the simulated traffic for drift"],
+        [1, "INFO  job finished"],
+      ];
+      job.effect = () => this.applyDemoStory(m, job, p.n, p.drift, feats, p.retrain);
     } else if (job.type === "batch_predict") {
       const p = job.params as T.BatchPredictJobParams;
       job.plannedLogs = [
@@ -2395,6 +2417,103 @@ export class MockDb {
     }
     if (drift > 0) m.injected = { features: shifts, at: Date.now() };
     return { n, labeled };
+  }
+
+  /** Like `services/demo_story.run`: traffic, a check over exactly that traffic, the retrain. */
+  private applyDemoStory(
+    m: ModelRec,
+    job: JobRec,
+    n: number,
+    drift: number,
+    feats: string[],
+    retrain: boolean,
+  ): T.JobResult {
+    const traffic = this.applySimulate(m, n, drift, feats, 0.6);
+    const shifts = Object.fromEntries(feats.map((f) => [f, drift]));
+    const report = { ...this.makeReport(m, Date.now(), shifts, 1), nCurrent: n, simulated: true };
+    this.reports.push(report);
+    this.afterDriftReport(m, report, job);
+    let retrainJob: JobRec | undefined = this.jobs.find(
+      (j) =>
+        j.model_name === m.name &&
+        j.type === "retrain_pipeline" &&
+        (j.status === "queued" || j.status === "running"),
+    );
+    let reason = retrainJob ? "already_running" : report.datasetDrift ? "declined" : "no_drift";
+    if (report.datasetDrift && !retrainJob && (m.policy.auto_retrain || retrain)) {
+      reason = m.policy.auto_retrain ? "policy" : "story_policy_off";
+      retrainJob = this.enqueue({
+        type: "retrain_pipeline",
+        model: m,
+        params: { include_feedback: true },
+        createdBy: m.policy.auto_retrain ? AUTOPILOT : job.created_by!,
+        trigger: m.policy.auto_retrain ? "drift" : "manual",
+      });
+      this.addEvent({
+        type: "retrain.triggered",
+        severity: "info",
+        model_name: m.name,
+        title: `Retraining triggered for ${m.displayName} (simulated drift)`,
+        message: `Drift share ${(report.share * 100).toFixed(0)}% crossed the policy threshold`,
+        payload: { job_id: retrainJob.id, report_id: report.id, simulated: true },
+        actor: AUTOPILOT,
+      });
+    }
+    return {
+      simulated: true,
+      n: traffic.n,
+      labeled: traffic.labeled,
+      drift,
+      drift_features: feats,
+      report_id: report.id,
+      dataset_drift: report.datasetDrift,
+      drift_share: report.share,
+      n_drifted: report.nDrifted,
+      n_features: report.features.length,
+      retrain_job_id: retrainJob?.id ?? null,
+      retrain_reason: reason,
+    };
+  }
+
+  /** The latest demo story of a model as four steps, like `services/demo_story.view`. */
+  demoStory(m: ModelRec): T.DemoStory | null {
+    const story = this.jobs.findLast((j) => j.model_name === m.name && j.type === "demo_story");
+    if (!story) return null;
+    const r = story.result ?? {};
+    const retrain =
+      r.retrain_job_id != null ? this.jobs.find((j) => j.id === r.retrain_job_id) : undefined;
+    const steps = demoSteps(story, r, retrain);
+    const failed = steps.some((s) => s.state === "failed");
+    const finished = steps.every((s) => ["done", "skipped", "failed"].includes(s.state));
+    const gate = retrain?.status === "succeeded" ? (retrain.result ?? {}) : null;
+    const p = story.params as T.DemoStory["params"];
+    return {
+      job_id: story.id,
+      model_name: m.name,
+      simulated: true,
+      status: failed
+        ? "failed"
+        : story.status === "cancelled"
+          ? "cancelled"
+          : finished
+            ? "finished"
+            : "running",
+      created_at: story.created_at,
+      created_by: story.created_by,
+      params: { n: p.n, drift: p.drift, drift_features: p.drift_features, retrain: p.retrain },
+      steps,
+      report_id: (r.report_id as number | undefined) ?? null,
+      retrain_job_id: retrain?.id ?? null,
+      new_version: gate?.version ?? null,
+      promoted: gate ? (gate.promoted ?? null) : null,
+      cooldown_s: this.demoStoryCooldownLeft(m),
+    };
+  }
+
+  demoStoryCooldownLeft(m: ModelRec, now = Date.now()): number {
+    const last = this.jobs.findLast((j) => j.model_name === m.name && j.type === "demo_story");
+    if (!last || this.demoStoryCooldownS <= 0) return 0;
+    return Math.max(0, Math.ceil((last.createdMs + this.demoStoryCooldownS * 1000 - now) / 1000));
   }
 
   /** Advance queued/running jobs according to wall-clock time. Called on every request. */
@@ -2967,6 +3086,7 @@ export class MockDb {
     const m = this.model(r.model)!;
     return {
       ...this.reportSummary(r),
+      simulated: !!r.simulated,
       features: r.features,
       prediction_drift: r.prediction,
       thresholds: {
@@ -3854,4 +3974,111 @@ export function getDb(): MockDb {
 export function resetDb(now?: number): MockDb {
   instance = new MockDb(now);
   return instance;
+}
+
+const STEP_LABELS: Record<T.DemoStoryStepKey, string> = {
+  traffic: "Send simulated drifted traffic",
+  check: "Run a drift check",
+  retrain: "Retrain on the labelled answers",
+  gate: "Approval gate",
+};
+
+function step(
+  key: T.DemoStoryStepKey,
+  state: T.DemoStoryStepState,
+  detail: string | null = null,
+  jobId: number | null = null,
+): T.DemoStoryStep {
+  return { key, label: STEP_LABELS[key], state, detail, job_id: jobId };
+}
+
+/** The same steps as `services/demo_story._steps`. */
+function demoSteps(story: T.Job, r: T.JobResult, retrain: T.Job | undefined): T.DemoStoryStep[] {
+  const { status, progress } = story;
+  if (status === "queued" || status === "running") {
+    const checking = status === "running" && progress >= 0.7;
+    return [
+      step(
+        "traffic",
+        checking ? "done" : status === "running" ? "running" : "waiting",
+        null,
+        story.id,
+      ),
+      step("check", checking ? "running" : "waiting", null, story.id),
+      step("retrain", "waiting"),
+      step("gate", "waiting"),
+    ];
+  }
+  if (status !== "succeeded") {
+    const stopped = status === "failed" ? "failed" : "skipped";
+    return [
+      step("traffic", progress >= 0.7 ? "done" : stopped, story.error, story.id),
+      step("check", progress >= 0.7 ? stopped : "skipped", null, story.id),
+      step("retrain", "skipped"),
+      step("gate", "skipped"),
+    ];
+  }
+  const traffic = step(
+    "traffic",
+    "done",
+    `${r.n ?? 0} requests, ${r.labeled ?? 0} with the right answer`,
+    story.id,
+  );
+  const share = Math.round((r.drift_share ?? 0) * 100);
+  const check = step(
+    "check",
+    "done",
+    r.dataset_drift
+      ? `Drift found: ${String(r.n_drifted)} of ${String(r.n_features)} inputs (${share}%)`
+      : `No drift found (${share}% of inputs moved)`,
+    story.id,
+  );
+  if (!retrain) {
+    const why =
+      r.retrain_reason === "no_drift"
+        ? "Nothing to retrain"
+        : r.retrain_reason === "declined"
+          ? "The policy did not retrain, and the story was asked not to"
+          : "No retrain";
+    return [traffic, check, step("retrain", "skipped", why), step("gate", "skipped")];
+  }
+  const who =
+    {
+      policy: "Queued by the model's policy",
+      already_running: "A retrain was already running",
+      story: "Queued by the demo story: a drift retrain ran recently",
+      story_policy_off: "Queued by the demo story: auto-retrain is off for this model",
+    }[String(r.retrain_reason)] ?? "Queued";
+  if (retrain.status === "queued" || retrain.status === "running")
+    return [
+      traffic,
+      check,
+      step("retrain", retrain.status === "running" ? "running" : "waiting", who, retrain.id),
+      step("gate", "waiting"),
+    ];
+  if (retrain.status !== "succeeded")
+    return [
+      traffic,
+      check,
+      step(
+        "retrain",
+        retrain.status === "failed" ? "failed" : "skipped",
+        retrain.error ?? `The retrain was ${retrain.status}`,
+        retrain.id,
+      ),
+      step("gate", "skipped"),
+    ];
+  const out = retrain.result ?? {};
+  const version = out.version;
+  const gate = out.promoted
+    ? `v${version} passed and now serves the traffic`
+    : out.decision?.promote
+      ? `v${version} passed and waits for a person to promote it`
+      : `v${version} was held back: ${out.decision?.message ?? "it did not win"}`;
+  return [
+    traffic,
+    check,
+    step("retrain", "done", `${who}; trained v${version}`, retrain.id),
+    step("gate", "done", gate, retrain.id),
+  ];
 }

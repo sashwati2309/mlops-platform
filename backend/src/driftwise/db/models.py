@@ -35,6 +35,7 @@ JOB_TYPES = (
     "batch_predict",
     "accuracy_check",
     "tune",
+    "demo_story",
 )
 JOB_STATUSES = ("queued", "running", "succeeded", "failed", "cancelled")
 JOB_TRIGGERS = ("manual", "schedule", "drift", "accuracy", "api", "seed")

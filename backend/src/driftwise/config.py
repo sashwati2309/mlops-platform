@@ -139,6 +139,13 @@ class Settings(BaseSettings):
         default=60.0, gt=0, le=600, description="Longest wait for one answer of the AI provider."
     )
 
+    demo_story_cooldown_seconds: int = Field(
+        default=300,
+        ge=0,
+        description="Seconds between two demo stories (Simulate drift) for the same model. "
+        "0 disables the wait.",
+    )
+
     login_max_attempts: int = Field(
         default=5,
         ge=0,

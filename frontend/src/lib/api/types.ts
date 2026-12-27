@@ -529,9 +529,10 @@ export type JobType =
   | "seed_demo"
   | "batch_predict"
   | "accuracy_check"
-  | "tune";
-/** What POST /jobs accepts; a batch starts with an upload instead. */
-export type LaunchableJobType = Exclude<JobType, "batch_predict">;
+  | "tune"
+  | "demo_story";
+/** What POST /jobs accepts; a batch starts with an upload, a demo story with its own route. */
+export type LaunchableJobType = Exclude<JobType, "batch_predict" | "demo_story">;
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
 export type PromotionReason =
@@ -619,6 +620,46 @@ export interface TuneJobParams {
   seed?: number;
 }
 
+/** POST /models/{name}/demo-story */
+export interface DemoStoryRequest {
+  n?: number;
+  drift?: number;
+  drift_features?: string[];
+  retrain?: boolean;
+  seed?: number;
+}
+
+export type DemoStoryStepKey = "traffic" | "check" | "retrain" | "gate";
+export type DemoStoryStepState = "waiting" | "running" | "done" | "skipped" | "failed";
+
+export interface DemoStoryStep {
+  key: DemoStoryStepKey;
+  label: string;
+  state: DemoStoryStepState;
+  detail: string | null;
+  /** The job that does this step. */
+  job_id: number | null;
+}
+
+/** A demo story: its job and the retrain it led to, as four steps. Everything it sends is made up. */
+export interface DemoStory {
+  job_id: number;
+  model_name: string;
+  simulated: true;
+  status: "running" | "finished" | "failed" | "cancelled";
+  created_at: ISODateString;
+  created_by: string | null;
+  params: { n: number; drift: number; drift_features: string[]; retrain: boolean };
+  steps: DemoStoryStep[];
+  report_id: number | null;
+  retrain_job_id: number | null;
+  new_version: number | null;
+  /** Whether the approval gate promoted the new version; null until it decided. */
+  promoted: boolean | null;
+  /** Seconds until the next story may start for this model. */
+  cooldown_s: number;
+}
+
 export type JobParams =
   | TrainJobParams
   | TuneJobParams
@@ -627,6 +668,7 @@ export type JobParams =
   | AccuracyCheckJobParams
   | SimulateTrafficJobParams
   | BatchPredictJobParams
+  | DemoStoryRequest
   | Record<string, unknown>;
 
 export interface JobResult {
@@ -937,6 +979,8 @@ export interface DriftReport extends DriftReportSummary {
   features: FeatureDrift[];
   prediction_drift: FeatureDrift | null;
   thresholds: DriftThresholds;
+  /** Checked made-up traffic from a demo story, not real traffic. */
+  simulated?: boolean;
 }
 
 export interface DriftTimelinePoint {
@@ -1122,7 +1166,8 @@ export type EventType =
   | "feature.changed"
   | "ai.settings_changed"
   | "ai.disconnected"
-  | "data_checks.failed";
+  | "data_checks.failed"
+  | "demo.started";
 
 export interface Event {
   id: number;

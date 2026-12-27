@@ -61,6 +61,7 @@ export const qk = {
   insights: (target: T.InsightTarget) => ["ai", "insights", target] as const,
   conversations: ["ai", "conversations"] as const,
   conversation: (id: number) => ["ai", "conversations", id] as const,
+  demoStory: (name: string) => ["models", name, "demo-story"] as const,
 };
 
 const MINUTE = 60_000;
@@ -390,6 +391,28 @@ export function useRunAccuracyCheck(name: string) {
   return useMutation({
     mutationFn: () => api.createJob({ type: "accuracy_check", model_name: name, params: {} }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["jobs"] }),
+  });
+}
+
+/** The latest demo story of a model (null when none ran), polled while it runs. */
+export function useDemoStory(name: string, enabled = true) {
+  return useQuery({
+    queryKey: qk.demoStory(name),
+    queryFn: () => api.demoStory(name),
+    enabled: enabled && !!name,
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 2_000 : false),
+  });
+}
+
+export function useStartDemoStory(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T.DemoStoryRequest = {}) => api.startDemoStory(name, body),
+    onSuccess: (story) => {
+      qc.setQueryData(qk.demoStory(name), story);
+      void qc.invalidateQueries({ queryKey: ["jobs"] });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
   });
 }
 

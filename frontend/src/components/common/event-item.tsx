@@ -24,6 +24,7 @@ import {
   Boxes,
   TrendingDown,
   TrendingUp,
+  FlaskConical,
   type LucideIcon,
 } from "lucide-react";
 import { createElement } from "react";
@@ -40,6 +41,7 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   "model.rolled_back": RotateCcw,
   "model.archived": Archive,
   "feature.changed": ToggleRight,
+  "demo.started": FlaskConical,
   "model.restored": ArchiveRestore,
   "model.card_updated": FileText,
   "drift.detected": Radar,

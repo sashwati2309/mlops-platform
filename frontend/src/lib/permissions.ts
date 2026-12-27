@@ -3,6 +3,7 @@ import type { Role } from "./api/types";
 /** Capabilities from SPEC §7 roles: viewer = read; editor = + train/promote/predict/...; admin = + users. */
 export type Capability =
   | "train"
+  | "simulate"
   | "promote"
   | "predict"
   | "model_card"
@@ -19,6 +20,7 @@ export type Capability =
 
 const EDITOR_CAPS: Capability[] = [
   "train",
+  "simulate",
   "promote",
   "predict",
   "model_card",

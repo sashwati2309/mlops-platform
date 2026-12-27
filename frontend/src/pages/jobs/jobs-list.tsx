@@ -124,6 +124,7 @@ export default function JobsListPage() {
                     "batch_predict",
                     "accuracy_check",
                     "tune",
+                    "demo_story",
                   ] as const
                 ).map((t) => (
                   <SelectItem key={t} value={t}>

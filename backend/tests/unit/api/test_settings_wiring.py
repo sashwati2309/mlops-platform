@@ -44,6 +44,7 @@ def test_compose_passes_the_setting(field: str, backend_env: dict[str, str]) -> 
     "field",
     [
         "batch_retention_days",
+        "demo_story_cooldown_seconds",
         "login_max_attempts",
         "login_window_seconds",
         "max_request_mb",

@@ -1292,6 +1292,83 @@ export const handlers = [
       return HttpResponse.json(db.job(job), { status: 201 });
     }),
   ),
+  http.post(
+    `${API}/models/:name/demo-story`,
+    route<{ name: string }, T.DemoStoryRequest>("editor", ({ db, params, body, user }) => {
+      const off = featureOff(db, "simulate_drift");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      const n = body?.n ?? 600;
+      const drift = body?.drift ?? 0.7;
+      const features = [...new Set(body?.drift_features ?? [])];
+      if (!Number.isInteger(n) || n < 1 || n > 5000 || drift < 0.1 || drift > 1)
+        return error(422, "validation_error", "Request validation failed");
+      const unknown = features.filter((f) => !m.def.features.some((d) => d.name === f));
+      if (unknown.length)
+        return error(422, "invalid_params", "Unknown drift features", { unknown });
+      const active = db.jobs.find(
+        (j) =>
+          j.model_name === m.name &&
+          j.type === "demo_story" &&
+          (j.status === "queued" || j.status === "running"),
+      );
+      if (active)
+        return error(
+          409,
+          "demo_story_running",
+          `A demo story for ${m.displayName} is already running (job ${active.id})`,
+          { job_id: active.id },
+        );
+      const wait = db.demoStoryCooldownLeft(m);
+      if (wait)
+        return HttpResponse.json(
+          {
+            error: {
+              code: "demo_story_cooldown",
+              message: `A demo story ran for ${m.displayName} a moment ago; try again in ${wait} s`,
+              details: { retry_after: wait },
+            },
+          },
+          { status: 429, headers: { "Retry-After": String(wait) } },
+        );
+      if (!m.versions.some((v) => v.aliases.includes("champion")))
+        return error(409, "no_champion", `Model '${m.name}' has no champion yet`);
+      const job = db.enqueue({
+        type: "demo_story",
+        model: m,
+        params: { n, drift, drift_features: features, retrain: body?.retrain ?? true },
+        createdBy: user.email,
+        trigger: "manual",
+      });
+      db.addEvent({
+        type: "demo.started",
+        severity: "info",
+        model_name: m.name,
+        title: `Simulated drift started for ${m.displayName}`,
+        message: `${n} made-up requests with drift ${Math.round(drift * 100)}%${
+          features.length ? ` on ${features.join(", ")}` : " on every input"
+        }. Nothing here comes from real users.`,
+        payload: { job_id: job.id, simulated: true, n, drift },
+        actor: user.email,
+      });
+      return HttpResponse.json(db.demoStory(m), { status: 202 });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/demo-story`,
+    route<{ name: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "simulate_drift");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const story = db.demoStory(m);
+      return story
+        ? HttpResponse.json(story)
+        : error(404, "no_demo_story", `No demo story has run for ${m.name}`);
+    }),
+  ),
   http.get(
     `${API}/models/:name/drift/timeline`,
     route<{ name: string }>("viewer", ({ db, params, request }) => {

@@ -61,7 +61,7 @@ export function buildStages({
   const page = (tab = "") => (model ? `/models/${encodeURIComponent(model)}${tab}` : undefined);
   const training = running("train", "retrain_pipeline", "tune");
   const retraining = running("retrain_pipeline");
-  const checking = running("drift_check", "accuracy_check", "retrain_pipeline");
+  const checking = running("drift_check", "accuracy_check", "retrain_pipeline", "demo_story");
   const { labels, traffic } = live;
 
   const reference = datasets?.find((d) => d.kind === "reference");
@@ -232,6 +232,7 @@ const DOING: Record<JobType, string> = {
   batch_predict: "Scoring a file with",
   accuracy_check: "Checking live accuracy:",
   tune: "Trying every algorithm for",
+  demo_story: "Simulated drift (made-up traffic) for",
 };
 
 /** The one sentence in the middle of the map: the most important thing that happens now. */

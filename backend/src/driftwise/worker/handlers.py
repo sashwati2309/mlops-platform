@@ -11,7 +11,16 @@ from collections.abc import Callable
 from typing import Any
 
 from driftwise.errors import NotFoundError, ValidationFailedError
-from driftwise.services import accuracy, batch, features, monitoring, simulation, training, tuning
+from driftwise.services import (
+    accuracy,
+    batch,
+    demo_story,
+    features,
+    monitoring,
+    simulation,
+    training,
+    tuning,
+)
 from driftwise.services import models as model_service
 from driftwise.worker.context import JobContext
 
@@ -219,6 +228,21 @@ def handle_tune(job: JobContext) -> dict[str, Any]:
         )
 
 
+def handle_demo_story(job: JobContext) -> dict[str, Any]:
+    with job.session() as session:
+        model = _model(job, session)
+        return demo_story.run(
+            job.app,
+            session,
+            model,
+            job.params,
+            job_id=job.job_id,
+            actor=job.created_by,
+            progress=job.progress,
+            log=job.logger.info,
+        )
+
+
 HANDLERS: dict[str, Handler] = {
     "train": handle_train,
     "drift_check": handle_drift_check,
@@ -228,4 +252,5 @@ HANDLERS: dict[str, Handler] = {
     "batch_predict": handle_batch_predict,
     "accuracy_check": handle_accuracy_check,
     "tune": handle_tune,
+    "demo_story": handle_demo_story,
 }

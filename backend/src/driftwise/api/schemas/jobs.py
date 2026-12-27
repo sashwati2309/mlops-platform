@@ -10,7 +10,8 @@ from pydantic import Field
 from driftwise.api.schemas.common import Schema
 from driftwise.api.schemas.data_checks import DataCheckReport
 
-#: Jobs that ``POST /jobs`` launches. ``batch_predict`` starts with an upload instead.
+#: Jobs that ``POST /jobs`` launches. ``batch_predict`` starts with an upload, ``demo_story`` with
+#: ``POST /models/{name}/demo-story``.
 LaunchableJobType = Literal[
     "train",
     "drift_check",
@@ -20,7 +21,7 @@ LaunchableJobType = Literal[
     "accuracy_check",
     "tune",
 ]
-JobType = LaunchableJobType | Literal["batch_predict"]
+JobType = LaunchableJobType | Literal["batch_predict", "demo_story"]
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 
 

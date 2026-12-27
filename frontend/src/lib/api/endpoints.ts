@@ -2,7 +2,7 @@
  * One function per endpoint in SPEC §7. Pages never call fetch directly —
  * they use the TanStack Query hooks in ./hooks.ts which wrap these.
  */
-import { downloadFile, http, type QueryParams } from "./client";
+import { ApiError, downloadFile, http, type QueryParams } from "./client";
 import type * as T from "./types";
 
 const enc = encodeURIComponent;
@@ -124,6 +124,14 @@ export const api = {
   getDriftReport: (id: number) => http.get<T.DriftReport>(`/drift/reports/${id}`),
   runDriftCheck: (name: string, body: T.DriftCheckJobParams = {}) =>
     http.post<T.Job>(`/models/${enc(name)}/drift/check`, body),
+  startDemoStory: (name: string, body: T.DemoStoryRequest = {}) =>
+    http.post<T.DemoStory>(`/models/${enc(name)}/demo-story`, body),
+  /** The latest demo story of a model, or null when none has run. */
+  demoStory: (name: string) =>
+    http.get<T.DemoStory>(`/models/${enc(name)}/demo-story`).catch((err: unknown) => {
+      if (err instanceof ApiError && err.code === "no_demo_story") return null;
+      throw err;
+    }),
   driftTimeline: (name: string, days = 30) =>
     http.get<T.DriftTimelinePoint[]>(`/models/${enc(name)}/drift/timeline`, { days }),
   accuracy: (name: string, days = 14) =>

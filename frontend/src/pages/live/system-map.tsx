@@ -1,11 +1,34 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Boxes, ExternalLink, FlaskConical, HardDrive, Server, Database, Cog } from "lucide-react";
+import {
+  Boxes,
+  ChevronDown,
+  Cog,
+  Database,
+  ExternalLink,
+  FlaskConical,
+  HardDrive,
+  Server,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ErrorState } from "@/components/common/states";
 import { LineageView } from "@/components/lineage/lineage-view";
 import { LiveControls, useModelParam } from "@/components/live/live-controls";
 import { SystemMap } from "@/components/live/system-map";
+import { IfFeature } from "@/components/common/feature-gate";
+import { PermissionGate } from "@/components/common/permission-gate";
+import {
+  DemoStoryDialog,
+  DemoStoryPanel,
+  SimulateDriftButton,
+} from "@/components/models/demo-story";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -25,6 +48,7 @@ import {
   useSystemInfo,
 } from "@/lib/api/hooks";
 import type { Live } from "@/lib/api/types";
+import { useAuth } from "@/lib/auth";
 import { IS_MOCK } from "@/lib/env";
 import { formatDuration, formatMs } from "@/lib/format";
 import { buildStages, headline } from "@/lib/system-map";
@@ -154,6 +178,83 @@ function LineageLayer({ model, label }: { model: string | undefined; label: stri
   );
 }
 
+type MapModel = { name: string; display_name: string; champion: unknown };
+
+/**
+ * "Simulate drift" on the map: for the chosen model, or, on the whole fleet, a menu of the models
+ * with a champion. Choosing one there also narrows the map to it, so the viewer follows that loop.
+ */
+function MapSimulateDrift({
+  model,
+  models,
+  onModelChange,
+}: {
+  model: string | undefined;
+  models: MapModel[];
+  onModelChange: (model: string) => void;
+}) {
+  const [target, setTarget] = useState<MapModel | null>(null);
+  const { can } = useAuth();
+  const ready = models.filter((m) => m.champion);
+  if (!ready.length) return null;
+  const chosen = model ? ready.find((r) => r.name === model) : undefined;
+  return (
+    <IfFeature feature="simulate_drift">
+      {chosen ? (
+        <SimulateDriftButton modelName={chosen.name} displayName={chosen.display_name} />
+      ) : (
+        !model && (
+          <DropdownMenu>
+            <PermissionGate capability="simulate">
+              <DropdownMenuTrigger asChild disabled={!can("simulate")}>
+                <Button variant="secondary" size="sm">
+                  <FlaskConical className="max-sm:hidden" /> Simulate drift <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+            </PermissionGate>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuLabel>Simulated traffic for</DropdownMenuLabel>
+              {ready.map((m) => (
+                <DropdownMenuItem
+                  key={m.name}
+                  onSelect={() => {
+                    onModelChange(m.name);
+                    setTarget(m);
+                  }}
+                >
+                  {m.display_name}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )
+      )}
+      {/* Outside the branches: choosing a model narrows the map, and the dialog must stay. */}
+      {target && (
+        <DemoStoryDialog
+          modelName={target.name}
+          displayName={target.display_name}
+          open
+          onOpenChange={(open) => !open && setTarget(null)}
+        />
+      )}
+    </IfFeature>
+  );
+}
+
+/** Models whose demo story the map has seen running: their steps stay until they are old. */
+function useStoryModels(live: Live | undefined, model: string | undefined): string[] {
+  const [seen, setSeen] = useState<string[]>([]);
+  const running = (live?.jobs ?? [])
+    .filter((j) => j.type === "demo_story" && j.model_name)
+    .map((j) => j.model_name);
+  const fresh = [...new Set(running.filter((name) => !seen.includes(name)))];
+  // Adjusting state while rendering, not in an effect: React renders again at once.
+  if (fresh.length) setSeen([...seen, ...fresh]);
+  if (model) return [model];
+  return [...seen, ...fresh];
+}
+
 export default function SystemMapPage() {
   const [model, setModel] = useModelParam();
   const [params, setParams] = useSearchParams();
@@ -178,6 +279,7 @@ export default function SystemMapPage() {
   const all = overview.data?.models ?? [];
   const models = model ? all.filter((m) => m.name === model) : all;
   const policies = usePolicies(models.map((m) => m.name));
+  const storyModels = useStoryModels(live.data, model);
   useRefreshOnChange(live.data);
 
   const input = live.data && {
@@ -199,15 +301,23 @@ export default function SystemMapPage() {
         title="System map"
         description="Where your models are, and what is happening now. Select a box to open its page."
         actions={
-          <LiveControls
-            live={live}
-            paused={paused}
-            onPausedChange={setPaused}
-            model={model}
-            onModelChange={setModel}
-          />
+          <>
+            <MapSimulateDrift model={model} models={all} onModelChange={setModel} />
+            <LiveControls
+              live={live}
+              paused={paused}
+              onPausedChange={setPaused}
+              model={model}
+              onModelChange={setModel}
+            />
+          </>
         }
       />
+      <IfFeature feature="simulate_drift">
+        {storyModels.map((name) => (
+          <DemoStoryPanel key={name} modelName={name} className="mb-6" showModel={!model} />
+        ))}
+      </IfFeature>
       {failed ? (
         <ErrorState
           error={failed.error}

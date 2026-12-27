@@ -45,6 +45,9 @@ class DriftReport(DriftReportSummary):
     features: list[FeatureDrift]
     prediction_drift: FeatureDrift | None = None
     thresholds: dict[str, float]
+    simulated: bool = Field(
+        default=False, description="Checked made-up traffic from a demo story, not real traffic."
+    )
 
 
 class DriftCheckRequest(Schema):

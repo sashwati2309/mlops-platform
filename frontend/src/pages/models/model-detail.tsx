@@ -15,6 +15,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { LaunchJobDialog } from "@/components/jobs/launch-job-dialog";
 import { ArchiveDialog } from "@/components/models/archive-dialog";
+import { DemoStoryPanel, SimulateDriftButton } from "@/components/models/demo-story";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
 import { IfFeature } from "@/components/common/feature-gate";
 import { ModelAccuracyBadge } from "@/components/models/accuracy-card";
@@ -190,6 +191,9 @@ export default function ModelDetailPage() {
                       </Link>
                     </Button>
                   </IfFeature>
+                  {m.champion && (
+                    <SimulateDriftButton modelName={m.name} displayName={m.display_name} />
+                  )}
                   <PermissionGate capability="train">
                     <Button
                       variant="secondary"
@@ -288,6 +292,12 @@ export default function ModelDetailPage() {
             </Button>
           </PermissionGate>
         </Card>
+      )}
+
+      {m && (
+        <IfFeature feature="simulate_drift">
+          <DemoStoryPanel modelName={m.name} className="mb-6" />
+        </IfFeature>
       )}
 
       {m && !archived && challenger && challenger.status === "candidate" && (

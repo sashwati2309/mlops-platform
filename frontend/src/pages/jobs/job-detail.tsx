@@ -91,6 +91,13 @@ function ResultSummary({ job }: { job: Job }) {
     items.push(["Download", <BatchDownloadButton key="d" job={job} />]);
   }
   if (r.skipped) items.push(["Outcome", "Skipped"]);
+  if (r.simulated)
+    items.push([
+      "Traffic",
+      <Badge key="s" variant="warning">
+        Simulated
+      </Badge>,
+    ]);
   if (!items.length) return null;
   return (
     <Card>
@@ -404,7 +411,12 @@ export default function JobDetailPage() {
               <div>
                 <CardTitle>Parameters</CardTitle>
                 <CardDescription>
-                  As submitted to POST {j.type === "batch_predict" ? "/batch-predictions" : "/jobs"}
+                  As submitted to POST{" "}
+                  {j.type === "batch_predict"
+                    ? "/batch-predictions"
+                    : j.type === "demo_story"
+                      ? `/models/${j.model_name}/demo-story`
+                      : "/jobs"}
                 </CardDescription>
               </div>
               <CopyButton

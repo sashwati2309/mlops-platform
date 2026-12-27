@@ -59,6 +59,8 @@ ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", "/batch-predictions/999999/download", None, "editor"),
     ("POST", "/predictions/abc/feedback", {"label": 0}, "editor"),
     ("POST", f"/models/{M}/drift/check", {}, "editor"),
+    ("POST", "/models/not-there/demo-story", {}, "editor"),
+    ("GET", f"/models/{M}/demo-story", None, "viewer"),
     ("POST", "/jobs", {"type": "drift_check", "model_name": "x"}, "editor"),
     ("POST", "/jobs/1/cancel", None, "editor"),
     ("GET", "/api-keys", None, "editor"),
