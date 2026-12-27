@@ -523,6 +523,7 @@ Sizing, TLS, backups, upgrades and the production checklist: [deployment guide](
 | [0004](adr/0004-react-console.md) | **React + TypeScript console** replaces Streamlit | Product-grade UX, routing, auth, accessibility, testability, a mock mode. |
 | [0005](adr/0005-postgres-and-minio.md) | **Postgres** for state, **S3-compatible** storage for artifacts, SQLite for dev | Production-grade defaults with a zero-dependency dev mode. The bundled S3 server is now RustFS; MinIO remains a drop-in. |
 | [0006](adr/0006-monorepo-layout.md) | **Monorepo** with `backend/` and `frontend/` | One version, one CI, contract changes land atomically. |
+| [0007](adr/0007-polling-over-websockets.md) | **Polling** for live data, not WebSockets | No broker or open connections; two or three seconds of delay are fine. |
 
 Further deliberate trade-offs, documented in the handoff logs:
 

@@ -48,7 +48,7 @@ Working on the project itself? Start with the [project status](STATUS.md). New h
 | [Architecture](architecture.md) | Components, request flow, the closed loop, job lifecycle, data model (ERD), registry aliases and tags, security model, deployment topology, extensibility. |
 | [ML core](ml-core.md) | Schemas, datasets, the closed-loop training frame, training, evaluation, the drift statistics and decision rule, the promotion gate, the MLflow registry wrapper, the simulator — with the maths. |
 | [Frontend architecture](frontend.md) | Layers, routing, data fetching, auth, design system, mock mode, accessibility, testing. |
-| [Architecture decision records](adr/) | [0001 aliases over stages](adr/0001-mlflow-aliases-over-stages.md) · [0002 native drift engine](adr/0002-native-drift-engine.md) · [0003 DB-backed job queue](adr/0003-db-backed-job-queue.md) · [0004 React console](adr/0004-react-console.md) · [0005 Postgres + S3 storage](adr/0005-postgres-and-minio.md) · [0006 monorepo](adr/0006-monorepo-layout.md) · [template](adr/0000-template.md) |
+| [Architecture decision records](adr/) | [0001 aliases over stages](adr/0001-mlflow-aliases-over-stages.md) · [0002 native drift engine](adr/0002-native-drift-engine.md) · [0003 DB-backed job queue](adr/0003-db-backed-job-queue.md) · [0004 React console](adr/0004-react-console.md) · [0005 Postgres + S3 storage](adr/0005-postgres-and-minio.md) · [0006 monorepo](adr/0006-monorepo-layout.md) · [0007 polling over WebSockets](adr/0007-polling-over-websockets.md) · [template](adr/0000-template.md) |
 | [Research](research.md) | Audit of the original project, market scan of MLOps tools, presentation patterns, design direction. |
 
 ## Project history and planning

@@ -11,6 +11,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Feature switches:** admins turn optional parts on and off under Settings → Features. Operators can
   fix a part with `DRIFTWISE_FEATURES`. The Experiments page and the Playground are the first two.
+- **System map and Live page:** the map shows the whole loop, from data to retraining, with the state of
+  each step. The Live page shows predictions per second, latency, right answers, jobs and events, updated
+  every two seconds (`GET /api/v1/live`). Both cover all models or one, and each has a feature switch.
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for

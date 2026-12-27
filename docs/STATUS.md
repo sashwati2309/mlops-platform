@@ -16,7 +16,7 @@ branch, so **the newest branch has the true version** of this page.
 
 2. Take the first row in [the action list](#action-list) that is not ✅. Read its section in the plan
    and the last entries of the handoff log.
-3. Start a new branch from the newest one, with the next number: `release/14-short-name`.
+3. Start a new branch from the newest one, with the next number: `release/<next number>-short-name`.
 4. Work, test, update this page, push, and open nothing else for that row.
 
 Starting a new assistant session? This sentence is enough: *"Continue the project: read
@@ -33,6 +33,7 @@ pushed, so **each is also a safe point to go back to**. A pushed branch is never
 | 1 | `release/v1.0-candidate` | **Version 1.0**, complete ([PR 12](https://github.com/sashwati2309/mlops-platform/pull/12)) | 0006 | Ready for the owner's test |
 | 2 | `release/11-ux-polish` | Interface fixes, this page and the plan for 1.1 | 0006 | ✅ tested |
 | 3 | `release/12-switches` | Feature switches; stepping the database back | 0007 | ✅ tested |
+| 4 | `release/13-map-live` | System map and Live page | 0007 | ✅ tested |
 
 **Old branches.** `polish/*`, `duet/*`, `wip/*`, `release/resume` and `release/04` to `release/10` are
 the steps that led to version 1.0. Their work is in `release/v1.0-candidate`; do not build on them.
@@ -46,7 +47,7 @@ They can be deleted after the owner merged PR 12, which also makes PRs 1 to 11 o
 |---|---|---|---|---|---|
 | 1 | X-01 | Interface review and fixes, desktop and phone | — | ✅ | `release/11-ux-polish` |
 | 2 | X-02a | Feature switches: Settings → Features, `DRIFTWISE_FEATURES` | — | ✅ | `release/12-switches` |
-| 3 | X-02b | System map and Live page | `system_map`, `live` | 🔨 | |
+| 3 | X-02b | System map and Live page | `system_map`, `live` | ✅ | `release/13-map-live` |
 | 4 | X-03 | Limited API keys with expiry, Python client, Connect page | `connect` | 🔨 | |
 | 5 | X-04 | MCP server, read-only | `mcp` (off) | 🔨 | |
 | 6 | X-05 | "Simulate drift" button, demo script | `simulate_drift` | ⬜ | |

@@ -441,6 +441,22 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 }
 ```
 
+`GET /live?model=` (viewer; feature `live` or `system_map`) → what happens now, polled every 2 s (ADR 0007):
+```json
+{
+  "ts": "...",
+  "traffic": {"per_second": 2.1, "count": 640, "p50_latency_ms": 4.0, "p95_latency_ms": 7.4,
+              "window_seconds": 300, "bucket_seconds": 5,
+              "series": [{"ts": "...", "per_second": 2.2, "p50_latency_ms": 4.0, "p95_latency_ms": 7.1}]},
+  "labels": {"count": 271, "correct": 254, "share": 0.937, "window_hours": 24, "limit": 1000},
+  "predictions": [{"id": "...", "model_name": "...", "model_version": 4, "prediction": "setosa", "confidence": 0.93,
+                   "latency_ms": 4.0, "source": "api", "created_at": "...", "label": null, "correct": null}],
+  "events": [Event],
+  "jobs": [{"id": 7, "type": "train", "model_name": "...", "status": "running", "trigger": "manual",
+            "progress": 0.3, "created_at": "...", "started_at": "..."}]
+}
+```
+
 ### 7.4 Models & versions
 | Method | Path | Role | Response |
 |---|---|---|---|
@@ -575,7 +591,7 @@ Reference data is never silently overwritten (fixes legacy bug). A new reference
 * `src/lib/api/` — typed client mirroring §7 (types in `src/lib/api/types.ts`).
 * **Mock mode**: `VITE_API_MOCK=true` starts MSW with realistic deterministic fixtures for every
   endpoint (used for tests, Playwright, screenshots and a static demo deployment).
-* Routes: `/login`, `/` overview, `/models`, `/models/:name` (tabs: overview, versions, monitoring,
+* Routes: `/login`, `/` overview, `/map` system map, `/live`, `/models`, `/models/:name` (tabs: overview, versions, monitoring,
   predictions, policy), `/models/:name/versions/:version`, `/models/:name/compare`, `/experiments`,
   `/runs/:runId`, `/jobs`, `/jobs/:id`, `/monitoring`, `/monitoring/reports/:id`, `/playground`,
   `/datasets`, `/datasets/:id`, `/activity`, `/settings/*` (profile, appearance, api-keys, users,

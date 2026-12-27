@@ -793,6 +793,20 @@ window as `traffic[]`, so the traffic buckets add up to `predictions_24h` (see t
 §5 for bucket alignment and `null` latencies). On Postgres the p95 is computed in the database
 (`percentile_cont(0.95)`); SQLite computes it in Python.
 
+**Live** — `GET /live?model=` (viewer) is one snapshot of what happens now; the console asks for it every
+two seconds. Without `model` it covers all models. An unknown model gives `404`; an archived one still answers. `403
+feature_disabled` means that both the Live page and the system map are off.
+
+| Field | Content |
+|---|---|
+| `ts` | When the snapshot was taken. Callers share it for about a second |
+| `traffic` | `per_second` (mean of the last 60 s); `count`, `p50_latency_ms`, `p95_latency_ms` (last 5 min); `series` of 5-second buckets |
+| `labels` | `count`, `correct`, `share` of the newest 1,000 answers checked in 24 h |
+| `predictions`, `events`, `jobs` | The newest 12 and 8, and up to 10 unfinished jobs, running ones first |
+
+It counts stored predictions, not requests, and has no error share, because failed predictions are not
+stored. `/metrics` counts failed requests.
+
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
 `model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `drift.detected`,

@@ -498,3 +498,28 @@ message.
 **Docs updated:** user guide, API guide, SPEC, configuration, deployment, frontend guide, changelog,
 status page, OpenAPI.
 **Next / caveats:** the parallel work on rows 3, 4, 5, 7, 8 and 11 starts from this branch.
+
+### X-02b — System map and Live page  (2026-12-27, branch `release/13-map-live`)
+**What:** two pages next to Overview, each behind its switch (`system_map`, `live`):
+- `/map` shows data → training → approval gate → serving → monitoring → retraining as linked boxes with
+  the platform below. `frontend/src/lib/system-map.ts` works out what each box says.
+- `/live` shows predictions per second, latency, right answers, the newest predictions, jobs and events.
+- `GET /api/v1/live` (`services/live.py`) feeds both, with a short shared cache (`services/cache.py`).
+- The mock API answers it with steady made-up traffic and queues a drift check when idle.
+**Why:** a user, or a viewer in a demo, sees at a glance where things are and what happens now.
+**Decisions:** polling, not WebSockets (ADR 0007). No migration and no setting.
+- The endpoint works while either page is on, because the map needs it too.
+- It counts predictions, not requests: a batch stores one row per prediction. It has no error share,
+  because failed predictions are not stored and `/metrics` counts per process.
+- Right answers covers the newest 1,000 of 24 hours. Only complete 5-second buckets are drawn.
+- Lines on the map move only for a running job, traffic, or a version trained, promoted or rolled back
+  in the last minute. Pause and reduced motion stop them.
+- Object storage is only a link ("Not checked here"), because the API does not know its state.
+- The mock's live traffic is separate from its 24-hour counts, so the two do not add up.
+**Measured:** one uncached snapshot takes 5.5 ms on SQLite and 7.1 ms on Postgres 16 with 200,000
+predictions; with 100,000 more in the last five minutes 221 ms and 131 ms (`docs/performance.md`).
+**Tests / dry run:** the full list of `testing.md` passed on this branch; numbers are in the commit
+message. Pages checked on screenshots in dark and light, at 390, 1024 and 1440 px.
+**Docs updated:** user guide, API guide, SPEC, frontend, performance, architecture, ADR 0007, docs index,
+`CHANGELOG.md`, OpenAPI.
+**Next / caveats:** there are no screenshots of the two pages in the docs yet (X-11).

@@ -203,7 +203,7 @@ export function buildStages({
         ? { label: "Queued", tone: "info" }
         : automatic
           ? { label: "Armed", tone: "success" }
-          : { label: automatic === 0 ? "By hand" : "—", tone: "neutral" },
+          : { label: automatic === 0 ? "Off" : "—", tone: "neutral" },
     ...(only
       ? {
           value: automatic === undefined ? "—" : automatic ? "Auto" : "Manual",

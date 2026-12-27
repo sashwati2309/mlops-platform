@@ -50,6 +50,7 @@ flowchart TB
 |---|---|
 | `/login` | Login (public) |
 | `/` | Overview |
+| `/map`, `/live` | System map, Live page (both take `?model=`) |
 | `/models`, `/models/:name`, `/models/:name/:tab` | Models list, model detail (tabs `overview · versions · monitoring · predictions · policy`) |
 | `/models/:name/versions/:version`, `/models/:name/compare?versions=3,4` | Version detail, version compare |
 | `/experiments`, `/runs/:runId` | Experiments & runs |
@@ -72,7 +73,8 @@ blank screen (and a stale-chunk error after a deploy suggests a reload).
   everything about one model.
 * **Stale times** are tuned per resource: system info 10 min, models 30 s, version details 5 min.
 * **Polling**: `useJobs` polls every 2 s while any job is queued/running (30 s otherwise); `useJob`
-  polls every 1.5 s until the job finishes; system health every 30 s; overview every 60 s.
+  polls every 1.5 s until the job finishes; system health every 30 s; overview every 60 s;
+  `useLive` every 2 s until it is paused (ADR 0007). Nothing polls in a hidden tab.
 * **Errors**: 4xx are not retried; network/5xx retry twice. A global `MutationCache.onError` toasts
   mutations without their own handler; see [Error messages](#error-messages) for the wording.
 * **Placeholder data**: paginated tables keep the previous page visible (`keepPreviousData`) and dim
@@ -237,6 +239,8 @@ rendering. The same handlers run in Vitest through `msw/node` (`src/mocks/server
   events, traffic buckets. Generated predictions are derived lazily from hashes, so 14 days of
   traffic cost almost nothing. A job engine advances queued/running jobs on every request using
   wall-clock time and applies their effects (new versions, promotions, reports, traffic).
+* `mocks/live.ts` — the answer of `GET /live`: a steady stream worked out from the clock, separate from
+  the 24-hour counts, and now and then a scheduled drift check so that the static demo stays alive.
 * `mocks/handlers.ts` — auth (role checks, `X-API-Key`), validation errors with the SPEC error
   envelope, pagination, filters, and the API's limits: login throttling (5 failures in 300 s →
   `429 rate_limited` + `Retry-After`) and upload checks (extension, size, rows).

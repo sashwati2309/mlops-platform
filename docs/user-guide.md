@@ -18,6 +18,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Signing in and roles](#signing-in-and-roles)
 * [Finding your way around](#finding-your-way-around)
 * [Overview](#overview)
+* [System map](#system-map) · [Live](#live)
 * [Models](#models) · [Registering a model](#registering-a-model) · [Model detail](#model-detail)
 * [Training a version](#training-a-version)
 * [Reading a version](#reading-a-version)
@@ -173,7 +174,7 @@ The sidebar groups pages by what you are doing:
 
 | Group | Pages |
 |---|---|
-| — | **Overview** |
+| — | **Overview**, **System map**, **Live** |
 | Build | **Models**, **Experiments**, **Datasets** |
 | Operate | **Jobs**, **Monitoring**, **Playground** |
 | Workspace | **Activity**, **Settings** |
@@ -205,6 +206,45 @@ The landing page answers "is everything healthy?" at a glance.
 * **Model health** — one card per model with its drift status (`healthy`, `warning`, `drifting`,
   `unknown`), champion version and a 14-day live-accuracy sparkline.
 * **Recent activity** — the latest events; click through to the [activity log](#activity-log).
+
+## System map
+
+The map shows where your models are and what is happening now. Use it to get your bearings, or to
+show the product to someone.
+
+1. Open **System map** below Overview. The boxes follow the loop: **Data → Training → Approval gate →
+   Serving → Monitoring → Retraining**, and back to data.
+2. Read a box: its state is at the top right, its key number below. The line of text in the middle
+   names the most important thing right now, for example a training or a drifting model.
+3. Select a box to open its page. While a job runs, its box opens that job.
+4. Pick a model at the top right to see only that one. The choice is in the address, so you can share
+   the link.
+
+A line between two boxes moves only while something really moves: a job runs, predictions arrive, or a
+version was trained or promoted in the last minute. Lines stand still when you press **Pause** or when
+your system asks for less motion. On a phone the map is a list in the same order.
+
+The row at the bottom shows what everything runs on: API, database, MLflow and worker. If object
+storage has a console address, it is listed too, but Driftwise does not check whether it is up.
+
+## Live
+
+The Live page shows what your models are doing now. It updates every two seconds.
+
+1. Open **Live** below System map, and pick a model or keep **All models**.
+2. The tiles show **predictions per second** (mean of the last minute), **latency** (last five
+   minutes), **right answers** (share of the predictions with a known true answer that were right) and
+   **running jobs**.
+3. The charts show the last five minutes. Below them are the newest predictions: a tick or a cross
+   appears once the [true answer](#sending-ground-truth-feedback) has been sent.
+4. Press **Pause** to hold the page still while you read. The page also rests while its tab is hidden.
+
+**Limits**
+
+* Right answers covers the newest 1,000 answers checked in the last 24 hours.
+* Requests that failed are not stored, so the page shows no error share. Operators find failed requests
+  in the [Prometheus metrics](api.md).
+* Data is two to three seconds old, more when the database is very busy.
 
 ## Models
 
@@ -685,6 +725,8 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 |---|---|---|---|
 | Experiments page | `experiments` | on | Browse and compare MLflow runs. Training keeps logging runs when the page is off. |
 | Playground | `playground` | on | Try a model by hand. The prediction API stays on. |
+| System map | `system_map` | on | The whole loop in one picture. See [System map](#system-map). |
+| Live page | `live` | on | Traffic, answers, jobs and events as they happen. See [Live](#live). |
 
 ## Alerts
 
