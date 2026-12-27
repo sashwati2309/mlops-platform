@@ -403,6 +403,27 @@ def test_crud_never_returns_the_url_or_the_secret(
     assert client.delete(url, headers=auth.admin).status_code == 404
 
 
+def test_every_emitted_event_type_can_be_chosen_for_a_channel(client: Any, auth: Any) -> None:
+    """Each ``events.emit`` call names a type that a channel's filter accepts."""
+    import re
+    from pathlib import Path
+
+    import driftwise
+    from driftwise.services import events
+
+    root = Path(driftwise.__file__).parent
+    emitted = {
+        m.group(1)
+        for path in root.rglob("*.py")
+        for m in re.finditer(r'\bemit\(\s*\w+,\s*"([a-z_]+\.[a-z_]+)"', path.read_text("utf-8"))
+    }
+    assert {"ai.settings_changed", "shadow.started", "demo.started"} <= emitted
+    assert emitted <= set(events.EVENT_TYPES)
+    body = {"name": "ai", "url": "http://127.0.0.1/hook", "event_types": ["ai."]}
+    response = client.post(API, json=body, headers=auth.admin)
+    assert response.status_code == 201, response.text
+
+
 @pytest.mark.parametrize(
     ("change", "field"),
     [

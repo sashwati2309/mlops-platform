@@ -46,6 +46,8 @@ EVENT_TYPES = (
     "alert_channel.updated",
     "alert_channel.deleted",
     "feature.changed",
+    "ai.settings_changed",
+    "ai.disconnected",
     "data_checks.failed",
     "demo.started",
     "shadow.started",
