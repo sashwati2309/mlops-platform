@@ -41,6 +41,7 @@ EXPECTED_TABLES = {
     "users",
     "api_keys",
     "ml_models",
+    "model_card_texts",
     "datasets",
     "predictions",
     "jobs",

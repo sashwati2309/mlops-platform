@@ -2165,6 +2165,208 @@
         }
       }
     },
+    "/api/v1/models/{name}/versions/{version}/card": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Model card of a version",
+        "description": "One page: purpose, data, scores, gate decision, approval, drift and live accuracy.\n\nA fact that was not recorded is `null` (in Markdown: \"not recorded\").",
+        "operationId": "get_card_api_v1_models__name__versions__version__card_get",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Version"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "md"
+              ],
+              "type": "string",
+              "description": "`md` returns a Markdown document.",
+              "default": "json",
+              "title": "Format"
+            },
+            "description": "`md` returns a Markdown document."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCard"
+                }
+              },
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/{name}/card": {
+      "put": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Write the model card texts",
+        "description": "Purpose, intended use and known limits. They belong to the model and show on the card of\nevery version.",
+        "operationId": "update_card_api_v1_models__name__card_put",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelCardTextUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCardText"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/models/{name}/versions/{version}/promote": {
       "post": {
         "tags": [
@@ -5385,6 +5587,339 @@
         ],
         "title": "BulkFeedbackResponse"
       },
+      "CardApproval": {
+        "properties": {
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved At"
+          },
+          "automatic": {
+            "type": "boolean",
+            "title": "Automatic",
+            "description": "Promoted by the gate, not by a person."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approved_by",
+          "approved_at",
+          "automatic",
+          "reason"
+        ],
+        "title": "CardApproval"
+      },
+      "CardChampion": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Metrics"
+          },
+          "same_data": {
+            "type": "boolean",
+            "title": "Same Data",
+            "description": "Scored on the same held-back rows as this version."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "metrics",
+          "same_data"
+        ],
+        "title": "CardChampion",
+        "description": "The champion this version was compared with when it was trained."
+      },
+      "CardDrift": {
+        "properties": {
+          "report_id": {
+            "type": "integer",
+            "title": "Report Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "warning",
+              "drifting",
+              "unknown"
+            ],
+            "title": "Status"
+          },
+          "n_drifted": {
+            "type": "integer",
+            "title": "N Drifted"
+          },
+          "n_features": {
+            "type": "integer",
+            "title": "N Features"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "status",
+          "n_drifted",
+          "n_features",
+          "checked_at"
+        ],
+        "title": "CardDrift"
+      },
+      "CardGate": {
+        "properties": {
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "examples": [
+              "beats_champion"
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "passed",
+          "reason",
+          "message"
+        ],
+        "title": "CardGate"
+      },
+      "CardLive": {
+        "properties": {
+          "accuracy": {
+            "type": "number",
+            "title": "Accuracy"
+          },
+          "n_labeled": {
+            "type": "integer",
+            "title": "N Labeled"
+          },
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accuracy",
+          "n_labeled",
+          "days"
+        ],
+        "title": "CardLive"
+      },
+      "CardTraining": {
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "Built-in dataset name or `dataset:<id>`."
+          },
+          "reference_dataset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Dataset Id"
+          },
+          "reference_dataset_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Dataset Name",
+            "description": "Null once the dataset is deleted."
+          },
+          "n_reference_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Reference Rows"
+          },
+          "n_train": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Train"
+          },
+          "n_test": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Test"
+          },
+          "n_production_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Production Rows"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features"
+          },
+          "class_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Class Names"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "reference_dataset_id",
+          "reference_dataset_name",
+          "n_reference_rows",
+          "n_train",
+          "n_test",
+          "n_production_rows",
+          "target",
+          "features",
+          "class_names",
+          "trigger",
+          "started_by",
+          "job_id"
+        ],
+        "title": "CardTraining"
+      },
       "CompareResponse": {
         "properties": {
           "versions": {
@@ -6969,6 +7504,248 @@
           "value"
         ],
         "title": "MetricPoint"
+      },
+      "ModelCard": {
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "task": {
+            "type": "string",
+            "title": "Task"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "candidate | champion | archived | rejected"
+          },
+          "trained_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained At"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "text": {
+            "$ref": "#/components/schemas/ModelCardText"
+          },
+          "training": {
+            "$ref": "#/components/schemas/CardTraining"
+          },
+          "algorithm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Algorithm"
+          },
+          "hyperparams": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Hyperparams"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Metrics"
+          },
+          "champion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardChampion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardGate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardApproval"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when it never became champion."
+          },
+          "drift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardDrift"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latest drift report of this version."
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardLive"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Labelled predictions of this version."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_name",
+          "display_name",
+          "description",
+          "task",
+          "version",
+          "status",
+          "trained_at",
+          "generated_at",
+          "text",
+          "training",
+          "algorithm",
+          "hyperparams",
+          "metrics",
+          "champion",
+          "gate",
+          "approval",
+          "drift",
+          "live"
+        ],
+        "title": "ModelCard",
+        "description": "One page about a version. Null means that the fact was not recorded."
+      },
+      "ModelCardText": {
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "intended_use": {
+            "type": "string",
+            "title": "Intended Use"
+          },
+          "limitations": {
+            "type": "string",
+            "title": "Limitations"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "purpose",
+          "intended_use",
+          "limitations"
+        ],
+        "title": "ModelCardText"
+      },
+      "ModelCardTextUpdate": {
+        "properties": {
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "intended_use": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intended Use"
+          },
+          "limitations": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 5000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limitations"
+          }
+        },
+        "type": "object",
+        "title": "ModelCardTextUpdate",
+        "description": "What editors write on a card. Fields that are left out keep their text."
       },
       "ModelCreate": {
         "properties": {

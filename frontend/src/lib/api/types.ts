@@ -417,6 +417,66 @@ export interface CompareResponse {
   versions: ModelVersionDetail[];
 }
 
+/** The part of a model card that editors write. It belongs to the model, not to one version. */
+export interface ModelCardTexts {
+  purpose: string;
+  intended_use: string;
+  limitations: string;
+}
+
+export interface ModelCardText extends ModelCardTexts {
+  updated_at: ISODateString | null;
+  updated_by: string | null;
+}
+
+/** GET /models/{name}/versions/{version}/card — null means that the fact was not recorded. */
+export interface ModelCard {
+  model_name: string;
+  display_name: string;
+  description: string;
+  task: string;
+  version: number;
+  status: VersionStatus;
+  trained_at: ISODateString | null;
+  generated_at: ISODateString;
+  text: ModelCardText;
+  training: {
+    source: string | null;
+    reference_dataset_id: number | null;
+    reference_dataset_name: string | null;
+    n_reference_rows: number | null;
+    n_train: number | null;
+    n_test: number | null;
+    n_production_rows: number | null;
+    target: string | null;
+    features: string[];
+    class_names: string[];
+    trigger: string | null;
+    started_by: string | null;
+    job_id: number | null;
+  };
+  algorithm: string | null;
+  hyperparams: Record<string, string>;
+  metrics: Metrics;
+  /** The champion at the time; `same_data` = scored on the same held-back rows. */
+  champion: { version: number; metrics: Metrics; same_data: boolean } | null;
+  gate: { passed: boolean; reason: string | null; message: string | null } | null;
+  approval: {
+    approved_by: string | null;
+    approved_at: ISODateString;
+    automatic: boolean;
+    reason: string | null;
+  } | null;
+  drift: {
+    report_id: number;
+    status: DriftStatus;
+    n_drifted: number;
+    n_features: number;
+    checked_at: ISODateString;
+  } | null;
+  live: { accuracy: number; n_labeled: number; days: number } | null;
+}
+
 // ---------------------------------------------------------------------------
 // 7.5 Experiments & runs
 // ---------------------------------------------------------------------------
@@ -797,6 +857,7 @@ export type EventType =
   | "model.rolled_back"
   | "model.archived"
   | "model.restored"
+  | "model.card_updated"
   | "drift.detected"
   | "drift.cleared"
   | "retrain.triggered"

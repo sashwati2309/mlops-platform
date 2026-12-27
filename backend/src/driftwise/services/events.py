@@ -27,6 +27,7 @@ EVENT_TYPES = (
     "model.rolled_back",
     "model.archived",
     "model.restored",
+    "model.card_updated",
     "drift.detected",
     "drift.cleared",
     "retrain.triggered",

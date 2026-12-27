@@ -79,6 +79,7 @@ interface ModelRec {
   createdMs: number;
   updatedMs: number;
   archivedMs: number | null;
+  card: T.ModelCardText;
   versions: VersionRec[];
   policy: T.Policy;
   buckets: Bucket[];
@@ -328,6 +329,14 @@ function decisionFor(opts: {
   };
 }
 
+const EMPTY_CARD: T.ModelCardText = {
+  purpose: "",
+  intended_use: "",
+  limitations: "",
+  updated_at: null,
+  updated_by: null,
+};
+
 /** Mirrors the parts that are built in `services/features.py`. */
 const FEATURES: T.Feature[] = (
   [
@@ -361,6 +370,12 @@ const FEATURES: T.Feature[] = (
       "MCP server",
       "Lets AI tools such as Claude read this workspace with an API key.",
       false,
+    ],
+    [
+      "model_cards",
+      "Model cards",
+      "A one-page summary per version: purpose, data, scores, limits and approval.",
+      true,
     ],
   ] as [T.FeatureKey, string, string, boolean][]
 ).map(([key, label, description, on]) => ({
@@ -545,6 +560,14 @@ export class MockDb {
       createdMs,
       updatedMs: createdMs,
       archivedMs: null,
+      card: {
+        ...EMPTY_CARD,
+        ...(story.card && {
+          ...story.card,
+          updated_at: iso(createdMs + 20 * MIN),
+          updated_by: EDITOR,
+        }),
+      },
       versions: [],
       policy,
       buckets: [],
@@ -2141,6 +2164,95 @@ export class MockDb {
     return detail ? { ...base, confusion_matrix, class_names, feature_importance } : base;
   }
 
+  card(m: ModelRec, v: VersionRec): T.ModelCard {
+    const job = this.jobs.find(
+      (j) => j.model_name === m.name && j.status === "succeeded" && j.result?.version === v.version,
+    );
+    const decision = job?.result?.decision;
+    // The champion this version had to beat: the last one promoted before it was trained.
+    const champion =
+      decision?.champion_value == null
+        ? undefined
+        : m.versions
+            .filter((x) => x !== v && x.promotedMs !== null && x.promotedMs < v.createdMs)
+            .sort((a, b) => b.promotedMs! - a.promotedMs!)[0];
+    // The drift history is built before the versions, so look up who was champion at that time.
+    const championAt = (t: number) =>
+      m.versions.findLast((x) => x.promotedMs !== null && x.promotedMs <= t);
+    const report = this.reports.findLast((r) => r.model === m.name && championAt(r.t) === v);
+    const isChampion = v.aliases.includes("champion");
+    const accuracy = isChampion ? this.liveAccuracy(m) : null;
+    const { algorithm, n_train, n_test, n_production_rows, ...hyperparams } = v.params;
+    return {
+      model_name: m.name,
+      display_name: m.displayName,
+      description: m.description ?? "",
+      task: "classification",
+      version: v.version,
+      status: v.status,
+      trained_at: v.created_at,
+      generated_at: iso(Date.now()),
+      text: m.card,
+      training: {
+        source: m.datasetKey,
+        reference_dataset_id: m.referenceDatasetId,
+        reference_dataset_name:
+          this.datasets.find((d) => d.id === m.referenceDatasetId)?.name ?? null,
+        n_reference_rows: Number(n_train) + Number(n_test) - Number(n_production_rows),
+        n_train: Number(n_train),
+        n_test: Number(n_test),
+        n_production_rows: Number(n_production_rows),
+        target: m.def.target,
+        features: m.def.features.map((f) => f.name),
+        class_names: m.def.classNames,
+        trigger: v.trigger,
+        started_by: job?.created_by ?? null,
+        job_id: job?.id ?? null,
+      },
+      algorithm: algorithm ?? null,
+      hyperparams,
+      metrics: v.metrics,
+      champion: champion
+        ? {
+            version: champion.version,
+            metrics: { ...champion.metrics, [decision!.metric]: decision!.champion_value! },
+            same_data: true,
+          }
+        : null,
+      gate: decision
+        ? { passed: decision.promote, reason: decision.reason, message: decision.message }
+        : null,
+      approval: v.promoted_at
+        ? {
+            approved_by: v.promoted_by,
+            approved_at: v.promoted_at,
+            automatic: !!v.reason?.startsWith("auto:"),
+            reason: v.reason,
+          }
+        : null,
+      drift: report
+        ? {
+            report_id: report.id,
+            status: report.datasetDrift ? "drifting" : report.nDrifted ? "warning" : "healthy",
+            n_drifted: report.nDrifted,
+            n_features: report.features.length,
+            checked_at: iso(report.t),
+          }
+        : null,
+      live:
+        accuracy === null
+          ? null
+          : {
+              accuracy,
+              n_labeled:
+                m.buckets
+                  .filter((b) => b.t >= Date.now() - 7 * 24 * H)
+                  .reduce((a, b) => a + b.labeled, 0) + m.live.filter((p) => p.label).length,
+              days: 7,
+            },
+    };
+  }
+
   traffic(m: ModelRec, hours: number, bucketMinutes: number): T.ModelTrafficPoint[] {
     const step = Math.max(15, bucketMinutes) * MIN;
     const end = Date.now();
@@ -2718,6 +2830,7 @@ export class MockDb {
       createdMs: now,
       updatedMs: now,
       archivedMs: null,
+      card: { ...EMPTY_CARD },
       versions: [],
       policy: {
         ...this.models[0]!.policy,

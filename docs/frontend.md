@@ -53,6 +53,7 @@ flowchart TB
 | `/map`, `/live` | System map, Live page (both take `?model=`) |
 | `/models`, `/models/:name`, `/models/:name/:tab` | Models list, model detail (tabs `overview · versions · monitoring · predictions · policy`) |
 | `/models/:name/versions/:version`, `/models/:name/compare?versions=3,4` | Version detail, version compare |
+| `/models/:name/versions/:version/card` | Model card: print layout and Markdown download (feature `model_cards`) |
 | `/experiments`, `/runs/:runId` | Experiments & runs |
 | `/jobs`, `/jobs/:id` | Jobs list, job detail (live logs) |
 | `/monitoring`, `/monitoring/reports/:id` | Fleet monitoring, drift report |

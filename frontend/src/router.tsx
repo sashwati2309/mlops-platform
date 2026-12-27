@@ -80,6 +80,15 @@ export const routes: RouteObject[] = [
                       { label: `v${p.version}` },
                     ]),
                   },
+                  gated("model_cards", {
+                    path: "versions/:version/card",
+                    lazy: page(() => import("@/pages/models/model-card")),
+                    handle: h((p) => [
+                      { label: "Versions", to: `/models/${p.name}/versions` },
+                      { label: `v${p.version}`, to: `/models/${p.name}/versions/${p.version}` },
+                      { label: "Model card" },
+                    ]),
+                  }),
                   { path: ":tab", lazy: page(() => import("@/pages/models/model-detail")) },
                 ],
               },

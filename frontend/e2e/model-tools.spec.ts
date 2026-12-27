@@ -1,0 +1,32 @@
+import { expect, test, type Page } from "@playwright/test";
+import { settle, startSignedIn } from "./support";
+
+const noSidewaysScroll = async (page: Page) =>
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(0);
+
+test("a model card can be edited, downloaded and printed @mobile", async ({ page }) => {
+  await startSignedIn(page, "editor", "dark");
+  await page.goto("/models/iris-classifier/versions/4");
+  await page.getByRole("link", { name: "Model card" }).click();
+  await expect(page.getByRole("heading", { name: "Known limits" })).toBeVisible();
+  await settle(page, 0);
+  await noSidewaysScroll(page);
+
+  await page.getByRole("button", { name: "Edit texts" }).click();
+  await page.getByRole("textbox", { name: "Intended use" }).fill("Only on the grading line.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Only on the grading line.")).toBeVisible();
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Markdown" }).click();
+  expect((await download).suggestedFilename()).toBe("iris-classifier-v4-card.md");
+
+  // On paper: dark text on white, without the console around it.
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByRole("button", { name: "Print" })).toBeHidden();
+  await expect(page.locator("header").first()).toBeHidden();
+  const color = await page.evaluate(() => getComputedStyle(document.body).color);
+  expect(color).toBe("oklch(0.2 0.012 286)");
+});

@@ -568,3 +568,18 @@ testing guides, `SECURITY.md`, client README, `CHANGELOG.md`.
 **Next / caveats:** no real AI program was connected yet; a small MCP client checked the
 container after `make demo` and `make mcp` (key needed, limited keys, the switch, foreign hosts refused).
 The Helm chart does not contain the MCP server. Actions with confirmation are for later.
+**Next / caveats:** the image was not built here: run `docker compose --profile mcp build mcp`, then `make demo`
+and `make mcp`. The Helm chart does not contain the MCP server. Actions with confirmation are for later.
+### X-10a — Model cards  (2026-12-27, branch `local/x-cards`)
+**What:** feature `model_cards`: page `/models/:name/versions/:version/card`, `GET
+…/versions/{v}/card?format=json|md`, `PUT /models/{name}/card`, table `model_card_texts` (migration
+`0009`), event `model.card_updated`. The demo models have texts.
+**Why:** one page that tells a reviewer what a version is for, how it was made and who approved it.
+**Decisions:** the three written texts belong to the model, not to a version, because purpose and
+limits rarely change with a retrain and would otherwise have to be copied every time. All other facts
+come from the registry, the training job, drift reports and labelled predictions of exactly that
+version; a missing fact is `null` and shown as "not recorded". The server writes the Markdown, so API
+users get it too, and escapes text from people and data. Printing uses the browser and always the
+light theme (`globals.css` limits the dark tokens to screens).
+**Tests:** `test_model_cards.py`, `model-card.test.tsx`, `e2e/model-tools.spec.ts`.
+**Next / caveats:** the texts have no version history.

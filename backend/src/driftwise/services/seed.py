@@ -29,7 +29,7 @@ import numpy as np
 from sqlalchemy import func, select, update
 
 from driftwise.db.base import utcnow
-from driftwise.db.models import Dataset, Event, Job, MLModel, Policy, User
+from driftwise.db.models import Dataset, Event, Job, MLModel, ModelCardText, Policy, User
 from driftwise.services import datasets as dataset_service
 from driftwise.services import events, monitoring, policies, training, users
 from driftwise.services import models as model_service
@@ -74,6 +74,7 @@ class DemoModel:
     drift_end: float = 0.0
     label_fraction: float = 0.4
     policy: dict[str, Any] = field(default_factory=dict)
+    card: dict[str, str] = field(default_factory=dict)
 
 
 DEMO_POLICY = {
@@ -101,6 +102,12 @@ DEMO_MODELS: tuple[DemoModel, ...] = (
         drift_start=0.6,
         drift_end=0.7,
         policy={**DEMO_POLICY, "drift_check_interval_minutes": 60, "min_samples": 100},
+        card={
+            "purpose": "Shows the closed loop on a small, well-known dataset.",
+            "intended_use": "Demo and training only. Not for real plant identification.",
+            "limitations": "Learned from 150 flowers of three species. A flower of any other "
+            "species still gets one of the three names.",
+        },
     ),
     DemoModel(
         name="breast-cancer-screening",
@@ -127,6 +134,13 @@ DEMO_MODELS: tuple[DemoModel, ...] = (
         drift_start=0.12,
         drift_end=0.2,
         policy={**DEMO_POLICY, "drift_check_interval_minutes": 120, "min_samples": 100},
+        card={
+            "purpose": "Shows a two-class model on measurements of breast tissue samples.",
+            "intended_use": "Demo and training only. Not a medical device: never use it for a "
+            "diagnosis or a treatment decision.",
+            "limitations": "Learned from 569 samples collected in one US hospital in the early "
+            "1990s. Not tested on data from anywhere else.",
+        },
     ),
 )
 
@@ -349,6 +363,11 @@ def _seed_model(
             dataset.created_at = created_at
         for event in session.scalars(select(Event).where(Event.model_name == spec.name)):
             event.created_at = created_at
+        session.add(
+            ModelCardText(
+                model_name=spec.name, **spec.card, updated_at=created_at, updated_by=DEMO_ACTOR
+            )
+        )
         policies.update_policy(session, spec.name, spec.policy, actor=DEMO_ACTOR)
         for row in session.scalars(
             select(Event).where(Event.model_name == spec.name, Event.type == "policy.updated")

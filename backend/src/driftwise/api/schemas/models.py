@@ -208,3 +208,93 @@ class Event(Schema):
     payload: dict[str, Any]
     actor: str | None = None
     created_at: datetime
+
+
+class ModelCardTextUpdate(Schema):
+    """What editors write on a card. Fields that are left out keep their text."""
+
+    purpose: str | None = Field(default=None, max_length=5000)
+    intended_use: str | None = Field(default=None, max_length=5000)
+    limitations: str | None = Field(default=None, max_length=5000)
+
+
+class ModelCardText(Schema):
+    purpose: str
+    intended_use: str
+    limitations: str
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+
+class CardTraining(Schema):
+    source: str | None = Field(description="Built-in dataset name or `dataset:<id>`.")
+    reference_dataset_id: int | None
+    reference_dataset_name: str | None = Field(description="Null once the dataset is deleted.")
+    n_reference_rows: int | None
+    n_train: int | None
+    n_test: int | None
+    n_production_rows: int | None
+    target: str | None
+    features: list[str]
+    class_names: list[str]
+    trigger: str | None
+    started_by: str | None
+    job_id: int | None
+
+
+class CardChampion(Schema):
+    """The champion this version was compared with when it was trained."""
+
+    version: int
+    metrics: dict[str, float]
+    same_data: bool = Field(description="Scored on the same held-back rows as this version.")
+
+
+class CardGate(Schema):
+    passed: bool
+    reason: str | None = Field(examples=["beats_champion"])
+    message: str | None
+
+
+class CardApproval(Schema):
+    approved_by: str | None
+    approved_at: datetime
+    automatic: bool = Field(description="Promoted by the gate, not by a person.")
+    reason: str | None
+
+
+class CardDrift(Schema):
+    report_id: int
+    status: DriftStatus
+    n_drifted: int
+    n_features: int
+    checked_at: datetime
+
+
+class CardLive(Schema):
+    accuracy: float
+    n_labeled: int
+    days: int
+
+
+class ModelCard(Schema):
+    """One page about a version. Null means that the fact was not recorded."""
+
+    model_name: str
+    display_name: str
+    description: str
+    task: str
+    version: int
+    status: str = Field(description="candidate | champion | archived | rejected")
+    trained_at: datetime | None
+    generated_at: datetime
+    text: ModelCardText
+    training: CardTraining
+    algorithm: str | None
+    hyperparams: dict[str, str]
+    metrics: dict[str, float]
+    champion: CardChampion | None
+    gate: CardGate | None
+    approval: CardApproval | None = Field(description="Null when it never became champion.")
+    drift: CardDrift | None = Field(description="Latest drift report of this version.")
+    live: CardLive | None = Field(description="Labelled predictions of this version.")

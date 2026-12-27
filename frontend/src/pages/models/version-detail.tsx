@@ -1,4 +1,11 @@
-import { ArrowUpRight, Crown, GitCompareArrows, GitBranch, RotateCcw } from "lucide-react";
+import {
+  ArrowUpRight,
+  Crown,
+  FileText,
+  GitCompareArrows,
+  GitBranch,
+  RotateCcw,
+} from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ConfusionMatrix } from "@/components/charts/confusion-matrix";
@@ -122,6 +129,13 @@ export default function VersionDetailPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <IfFeature feature="model_cards">
+            <Button variant="secondary" size="sm" asChild>
+              <Link to={`/models/${name}/versions/${v.version}/card`}>
+                <FileText /> Model card
+              </Link>
+            </Button>
+          </IfFeature>
           {champion && !isChampion && (
             <Button variant="secondary" size="sm" asChild>
               <Link

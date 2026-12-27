@@ -2,7 +2,7 @@
  * One function per endpoint in SPEC §7. Pages never call fetch directly —
  * they use the TanStack Query hooks in ./hooks.ts which wrap these.
  */
-import { http, type QueryParams } from "./client";
+import { downloadFile, http, type QueryParams } from "./client";
 import type * as T from "./types";
 
 const enc = encodeURIComponent;
@@ -59,6 +59,15 @@ export const api = {
     http.post<T.ModelVersion>(`/models/${enc(name)}/rollback`, body),
   compare: (name: string, versions: number[]) =>
     http.get<T.CompareResponse>(`/models/${enc(name)}/compare`, { versions: versions.join(",") }),
+
+  getCard: (name: string, version: number) =>
+    http.get<T.ModelCard>(`/models/${enc(name)}/versions/${version}/card`),
+  downloadCard: (name: string, version: number) =>
+    downloadFile(`/models/${enc(name)}/versions/${version}/card`, `${name}-v${version}-card.md`, {
+      format: "md",
+    }),
+  updateCardText: (name: string, body: Partial<T.ModelCardTexts>) =>
+    http.put<T.ModelCardText>(`/models/${enc(name)}/card`, body),
 
   // 7.5 experiments & runs
   listExperiments: () => http.get<T.Experiment[]>("/experiments"),

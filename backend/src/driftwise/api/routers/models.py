@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
-from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer
+from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer, require_feature
 from driftwise.api.schemas.common import error_responses
 from driftwise.api.schemas.datasets import SetReferenceRequest
 from driftwise.api.schemas.models import (
     CompareResponse,
+    ModelCard,
+    ModelCardText,
+    ModelCardTextUpdate,
     ModelCreate,
     ModelDetail,
     ModelSummary,
@@ -24,8 +27,8 @@ from driftwise.api.schemas.models import (
 )
 from driftwise.errors import ValidationFailedError
 from driftwise.services import datasets as dataset_service
+from driftwise.services import model_cards, policies
 from driftwise.services import models as model_service
-from driftwise.services import policies
 
 router = APIRouter(prefix="/models", tags=["models"])
 
@@ -157,6 +160,61 @@ def get_version(
     """Metrics, parameters, lineage tags, confusion matrix and feature importance."""
     model = model_service.get_model(session, name)
     return ModelVersionDetail.model_validate(model_service.version_detail(ctx, model, version))
+
+
+@router.get(
+    "/{name}/versions/{version}/card",
+    response_model=ModelCard,
+    summary="Model card of a version",
+    responses={
+        200: {"content": {"text/markdown": {"schema": {"type": "string"}}}},
+        **error_responses(401, 403, 404, 422),
+    },
+    dependencies=[require_feature("model_cards")],
+)
+def get_card(
+    name: str,
+    version: int,
+    _: Viewer,
+    ctx: CtxDep,
+    session: SessionDep,
+    format: Annotated[
+        Literal["json", "md"], Query(description="`md` returns a Markdown document.")
+    ] = "json",
+) -> ModelCard | Response:
+    """One page: purpose, data, scores, gate decision, approval, drift and live accuracy.
+
+    A fact that was not recorded is `null` (in Markdown: "not recorded").
+    """
+    model = model_service.get_model(session, name)
+    card = model_cards.build(ctx, session, model, version)
+    if format == "json":
+        return ModelCard.model_validate(card)
+    return Response(
+        model_cards.to_markdown(card),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{model.name}-v{version}-card.md"'},
+    )
+
+
+@router.put(
+    "/{name}/card",
+    response_model=ModelCardText,
+    summary="Write the model card texts",
+    responses=error_responses(401, 403, 404, 422),
+    dependencies=[require_feature("model_cards")],
+)
+def update_card(
+    name: str, body: ModelCardTextUpdate, principal: Editor, session: SessionDep
+) -> ModelCardText:
+    """Purpose, intended use and known limits. They belong to the model and show on the card of
+    every version."""
+    model = model_service.get_model(session, name)
+    return ModelCardText.model_validate(
+        model_cards.set_text(
+            session, model, body.model_dump(exclude_none=True), actor=principal.email
+        )
+    )
 
 
 @router.post(

@@ -30,6 +30,7 @@ export const qk = {
   model: (name: string) => ["models", name] as const,
   versions: (name: string) => ["models", name, "versions"] as const,
   version: (name: string, v: number) => ["models", name, "versions", v] as const,
+  card: (name: string, v: number) => ["models", name, "versions", v, "card"] as const,
   compare: (name: string, vs: number[]) => ["models", name, "compare", vs.join(",")] as const,
   traffic: (name: string, hours: number, bucket: number) =>
     ["models", name, "traffic", hours, bucket] as const,
@@ -177,6 +178,25 @@ export function useCompare(name: string | undefined, versions: number[]) {
     enabled: !!name && versions.length >= 2,
     staleTime: 5 * MINUTE,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useModelCard(name: string, version: number) {
+  return useQuery({
+    queryKey: qk.card(name, version),
+    queryFn: () => api.getCard(name, version),
+    staleTime: MINUTE,
+  });
+}
+
+export function useUpdateCardText(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<T.ModelCardTexts>) => api.updateCardText(name, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.versions(name) }); // the texts are on every card
+      void qc.invalidateQueries({ queryKey: ["events"] });
+    },
   });
 }
 

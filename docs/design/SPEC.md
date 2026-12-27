@@ -378,6 +378,7 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | `users` | id PK, email unique, name, hashed_password, role (`admin`/`editor`/`viewer`), is_active, created_at, last_login_at |
 | `api_keys` | id PK, name, prefix (first 8 chars, shown in UI), hashed_key, user_id FK, created_at, last_used_at, revoked_at, access (`read`/`predict`/`full`), expires_at nullable |
 | `ml_models` | id PK, name unique (= MLflow registered model name), display_name, description, task, dataset (builtin name or `dataset:<id>`), schema JSON, reference_dataset_id FK nullable, created_at, updated_at |
+| `model_card_texts` | model_name PK, purpose, intended_use, limitations, updated_at, updated_by (migration `0009`) |
 | `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, created_by, created_at |
 | `predictions` | id (uuid str) PK, model_name idx, model_version, features JSON, prediction (class name), class_index, probabilities JSON, latency_ms, request_id, source (`api`/`ui`/`simulator`), created_at idx, label nullable, label_at nullable |
 | `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at |
@@ -470,6 +471,8 @@ The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works 
 | PATCH | `/models/{name}` | editor | `{display_name?, description?}` → `ModelDetail` |
 | GET | `/models/{name}/versions` | viewer | `ModelVersion[]` newest first |
 | GET | `/models/{name}/versions/{v}` | viewer | `ModelVersionDetail` |
+| GET | `/models/{name}/versions/{v}/card?format=json\|md` | viewer | `ModelCard` or a Markdown file (feature `model_cards`) |
+| PUT | `/models/{name}/card` | editor | `{purpose?, intended_use?, limitations?}` → `ModelCardText` (feature `model_cards`) |
 | POST | `/models/{name}/versions/{v}/promote` | editor | `{reason?}` → `ModelVersion` |
 | POST | `/models/{name}/rollback` | editor | `{version?, reason?}` (default: version holding alias `previous`) → `ModelVersion` |
 | POST | `/models/{name}/archive` | editor | → `ModelDetail`; `409 model_busy` with unfinished jobs |
@@ -486,6 +489,14 @@ ModelDetail = ModelSummary & {schema: {features:[{name,dtype,description,unit}],
 ModelVersion = {version, run_id, aliases, status, metrics, params, tags, algorithm, created_at,
   promoted_at, promoted_by, reason, n_train, n_production_rows, trigger}
 ModelVersionDetail = ModelVersion & {confusion_matrix, class_names, feature_importance}
+ModelCardText = {purpose, intended_use, limitations, updated_at, updated_by}
+ModelCard = {model_name, display_name, description, task, version, status, trained_at, generated_at,
+  text: ModelCardText, training: {source, reference_dataset_id, reference_dataset_name,
+  n_reference_rows, n_train, n_test, n_production_rows, target, features, class_names, trigger,
+  started_by, job_id}, algorithm, hyperparams, metrics, champion: {version, metrics, same_data}|null,
+  gate: {passed, reason, message}|null, approval: {approved_by, approved_at, automatic, reason}|null,
+  drift: {report_id, status, n_drifted, n_features, checked_at}|null,
+  live: {accuracy, n_labeled, days}|null}
 ```
 
 ### 7.5 Experiments & runs
@@ -554,7 +565,7 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 `Event = {id, type, severity, model_name, title, message, payload, actor, created_at}`
 
 Event types: `model.created`, `model.trained`, `model.promoted`, `model.rejected`, `model.rolled_back`,
-`model.archived`, `model.restored`,
+`model.archived`, `model.restored`, `model.card_updated`,
 `drift.detected`, `drift.cleared`, `retrain.triggered`, `job.failed`, `dataset.uploaded`,
 `dataset.deleted`, `reference.changed`, `policy.updated`, `api_key.created`, `api_key.revoked`,
 `user.created`, `user.password_changed` (the last four lifecycle types added in wave 4, see §11).
@@ -596,7 +607,8 @@ Reference data is never silently overwritten (fixes legacy bug). A new reference
 * **Mock mode**: `VITE_API_MOCK=true` starts MSW with realistic deterministic fixtures for every
   endpoint (used for tests, Playwright, screenshots and a static demo deployment).
 * Routes: `/login`, `/` overview, `/map` system map, `/live`, `/models`, `/models/:name` (tabs: overview, versions, monitoring,
-  predictions, policy), `/models/:name/versions/:version`, `/models/:name/compare`, `/experiments`,
+  predictions, policy), `/models/:name/versions/:version`,
+  `/models/:name/versions/:version/card`, `/models/:name/compare`, `/experiments`,
   `/runs/:runId`, `/jobs`, `/jobs/:id`, `/monitoring`, `/monitoring/reports/:id`, `/playground`, `/connect`,
   `/datasets`, `/datasets/:id`, `/activity`, `/settings/*` (profile, appearance, api-keys, users,
   system), `*` 404.

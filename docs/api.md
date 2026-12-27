@@ -240,12 +240,17 @@ histograms.
 | PATCH | `/models/{name}` | editor | Change display name / description |
 | GET | `/models/{name}/versions` | viewer | Versions, newest first |
 | GET | `/models/{name}/versions/{v}` | viewer | Version + confusion matrix + feature importance |
+| GET | `/models/{name}/versions/{v}/card?format=json` | viewer | Model card of a version; `format=md` downloads it as Markdown |
+| PUT | `/models/{name}/card` | editor | Change the card's texts: `purpose`, `intended_use`, `limitations` (5,000 characters each; send only what changes) |
 | POST | `/models/{name}/versions/{v}/promote` | editor | Make a version the champion |
 | POST | `/models/{name}/rollback` | editor | Return to the `previous` champion (or a given version) |
 | POST | `/models/{name}/archive` | editor | Put the model away; predictions, jobs and promotions then answer `409 model_archived` |
 | POST | `/models/{name}/restore` | editor | Bring an archived model back |
 | GET | `/models/{name}/compare?versions=2,3` | viewer | Side-by-side version details |
 | POST | `/models/{name}/reference` | editor | Switch the reference dataset (see §8) |
+
+In a model card, `null` means that the fact was not recorded (Markdown says "not recorded"). Both card
+routes answer `403 feature_disabled` when the `model_cards` part is off.
 
 ```bash
 curl -s $B/models -H "$H"          # first item shown
@@ -820,7 +825,7 @@ stored. `/metrics` counts failed requests.
 
 **Events** — `GET /events?model=&severity=&type=&limit=&offset=`; `type` may be a prefix ending
 in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.promoted`,
-`model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `drift.detected`,
+`model.rejected`, `model.rolled_back`, `model.archived`, `model.restored`, `model.card_updated`, `drift.detected`,
 `drift.cleared`, `retrain.triggered`,
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,

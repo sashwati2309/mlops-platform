@@ -77,7 +77,6 @@ FEATURES: dict[str, Feature] = {
             "model_cards",
             "Model cards",
             "A one-page summary per version: purpose, data, scores, limits and approval.",
-            available=False,
         ),
         Feature(
             "explanations",

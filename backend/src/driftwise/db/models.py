@@ -291,6 +291,19 @@ class Policy(Base):
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
 
 
+class ModelCardText(Base):
+    """What editors write on a model's card (migration 0009); the facts come from elsewhere."""
+
+    __tablename__ = "model_card_texts"
+
+    model_name: Mapped[str] = mapped_column(String(200), primary_key=True)
+    purpose: Mapped[str] = mapped_column(Text, default="")
+    intended_use: Mapped[str] = mapped_column(Text, default="")
+    limitations: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+
 class WorkerHeartbeat(Base):
     """Liveness record written by each worker (spec addition, used by ``/system/health``)."""
 
@@ -322,6 +335,7 @@ __all__ = [
     "Event",
     "Job",
     "MLModel",
+    "ModelCardText",
     "Policy",
     "Prediction",
     "User",

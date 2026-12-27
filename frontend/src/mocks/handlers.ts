@@ -240,6 +240,40 @@ function paginate<X>(items: X[], url: URL): T.Paginated<X> {
   return { items: items.slice(offset, offset + limit), total: items.length };
 }
 
+/** Like `require_feature` in the API. */
+function featureOff(db: MockDb, key: T.FeatureKey): Response | null {
+  const feature = db.features.find((f) => f.key === key);
+  if (feature?.enabled) return null;
+  return error(
+    403,
+    "feature_disabled",
+    `${feature?.label ?? key} is switched off in this workspace`,
+    { feature: key },
+  );
+}
+
+/** A shorter version of the document the API writes (`services/model_cards.py`). */
+function cardMarkdown(card: T.ModelCard): string {
+  const missing = "not recorded";
+  return [
+    `# Model card: ${card.display_name} v${card.version}`,
+    ...[
+      ["Purpose", card.text.purpose || card.description],
+      ["Intended use", card.text.intended_use],
+      ["Known limits", card.text.limitations],
+      ["Algorithm", card.algorithm],
+      [
+        "Scores on held-back data",
+        Object.entries(card.metrics)
+          .map(([k, v]) => `- ${k}: ${v.toFixed(4)}`)
+          .join("\n"),
+      ],
+      ["Gate decision", card.gate?.message],
+    ].map(([title, text]) => `## ${title}\n\n${text || missing}`),
+    "",
+  ].join("\n\n");
+}
+
 const NAME_RE = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 
 export const handlers = [
@@ -769,6 +803,51 @@ export const handlers = [
       const v = m?.versions.find((x) => x.version === Number(params.v));
       if (!m || !v) return notFound(`Version ${params.v} of '${params.name}'`);
       return HttpResponse.json(db.version(m, v, true));
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/versions/:v/card`,
+    route<{ name: string; v: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "model_cards");
+      if (off) return off;
+      const m = db.model(params.name);
+      const v = m?.versions.find((x) => x.version === Number(params.v));
+      if (!m || !v) return notFound(`Version ${params.v} of '${params.name}'`);
+      const card = db.card(m, v);
+      if (new URL(request.url).searchParams.get("format") !== "md") return HttpResponse.json(card);
+      return new HttpResponse(cardMarkdown(card), {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${m.name}-v${v.version}-card.md"`,
+        },
+      });
+    }),
+  ),
+  http.put(
+    `${API}/models/:name/card`,
+    route<{ name: string }, Partial<T.ModelCardTexts>>("editor", ({ db, params, body, user }) => {
+      const off = featureOff(db, "model_cards");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const fields = (["purpose", "intended_use", "limitations"] as const).filter(
+        (f) => body?.[f] !== undefined && body[f] !== m.card[f],
+      );
+      if (fields.length) {
+        for (const f of fields) m.card[f] = body[f]!.trim();
+        m.card.updated_at = new Date().toISOString();
+        m.card.updated_by = user.email;
+        db.addEvent({
+          type: "model.card_updated",
+          severity: "info",
+          model_name: m.name,
+          title: `Model card of ${m.displayName} edited`,
+          message: "",
+          payload: { fields },
+          actor: user.email,
+        });
+      }
+      return HttpResponse.json(m.card);
     }),
   ),
   http.post(

@@ -22,6 +22,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Models](#models) · [Registering a model](#registering-a-model) · [Model detail](#model-detail)
 * [Training a version](#training-a-version)
 * [Reading a version](#reading-a-version)
+* [Model cards](#model-cards)
 * [Comparing versions](#comparing-versions)
 * [Promotion gate, promote and rollback](#promotion-gate-promote-and-rollback)
 * [Serving predictions](#serving-predictions)
@@ -374,6 +375,26 @@ Open a version from the Versions tab.
 * **Lineage** — the MLflow run, the trigger, and how many **reference** and **production** rows
   the version learned from.
 * **Parameters** and the **promotion trail** (who promoted or rejected it, when, and why).
+
+## Model cards
+
+A model card is a one-page summary of one version, for people who must decide whether to trust it:
+a reviewer, an auditor, a new colleague.
+
+1. Open a version and press **Model card**.
+2. Editors press **Edit texts** and fill in the purpose, the intended use and the known limits. These
+   three texts belong to the model, so every version's card shows them. An empty purpose falls back
+   to the model's description.
+3. Press **Print** for paper or PDF (always in light colours, without the menus), or **Markdown** to
+   download the card as a text file.
+
+Everything else on the card is filled in for you: training data and its size, algorithm and
+parameters, scores next to the champion the version had to beat, the gate's decision, who approved
+it, and the latest drift check and live accuracy (last 7 days) of this version.
+
+**Limits:** the card shows only recorded facts. What is missing says *not recorded*; for example, a
+version that never served has no drift or live accuracy. The texts have no history of their own: the
+activity log says who changed which text and when, not what it said before.
 
 ## Comparing versions
 
@@ -856,6 +877,7 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Live page | `live` | on | Traffic, answers, jobs and events as they happen. See [Live](#live). |
 | Connect page | `connect` | on | [Address, keys and ready-to-copy code](#connecting-your-own-programs) for your own programs. The API itself stays on. |
 | MCP server | `mcp` | off | Lets [AI tools such as Claude](#asking-an-ai-tool) read this workspace with an API key. |
+| Model cards | `model_cards` | on | A one-page summary per version, see [Model cards](#model-cards). |
 
 ## Alerts
 
