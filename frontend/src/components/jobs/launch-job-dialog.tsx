@@ -248,7 +248,7 @@ function LaunchJobForm({
   const models = useModels();
   const createJob = useCreateJob();
   const navigate = useNavigate();
-  const [type, setType] = useState<LaunchableJob>(defaultType);
+  const [chosenType, setType] = useState<LaunchableJob>(defaultType);
   const [chosenModel, setChosenModel] = useState<string | undefined>(defaultModel);
   const modelName = chosenModel ?? models.data?.[0]?.name;
   const model = useModel(modelName);
@@ -273,6 +273,8 @@ function LaunchJobForm({
   const [budget, setBudget] = useState("300");
   const tuning = useFeature("tuning") !== false;
   const types = TYPES.filter((t) => t.value !== "tune" || tuning);
+  // A deep link (/jobs?launch=tune) while the part is off falls back to a plain training.
+  const type: LaunchableJob = chosenType === "tune" && !tuning ? "train" : chosenType;
 
   const includeFeedback = includeFeedbackState ?? policy?.include_feedback ?? true;
   const windowHours = windowState ?? policy?.window_hours ?? 24;

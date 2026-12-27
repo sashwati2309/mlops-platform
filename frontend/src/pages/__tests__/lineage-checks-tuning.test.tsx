@@ -236,9 +236,14 @@ describe("Try all algorithms", () => {
 
   it("is not offered when switched off", async () => {
     off("tuning");
-    renderApp("/jobs?launch=train", { as: "editor" });
+    renderApp("/jobs?launch=tune", { as: "editor" });
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("radio", { name: /^Train/ })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(within(dialog).getByRole("radio", { name: /^Train/ })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
     await waitFor(() =>
       expect(
         within(dialog).queryByRole("radio", { name: /Try all algorithms/ }),
