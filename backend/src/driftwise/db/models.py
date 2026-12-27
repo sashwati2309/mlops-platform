@@ -311,6 +311,98 @@ class ModelCardText(Base):
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
 
 
+class AISettings(Base):
+    """The one AI connection of the workspace (migration 0010). Secrets are Fernet tokens."""
+
+    __tablename__ = "ai_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(40), default="")
+    base_url: Mapped[str] = mapped_column(String(500), default="")
+    model: Mapped[str] = mapped_column(String(200), default="")
+    #: Encrypted API key (Claude, OpenAI, Gemini, OpenAI-compatible); never returned.
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Last four characters of the key, for the masked hint.
+    key_hint: Mapped[str] = mapped_column(String(8), default="")
+    #: Encrypted ``service.json`` of a Google Cloud service account (Vertex AI); never returned.
+    service_account_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    service_account_email: Mapped[str] = mapped_column(String(320), default="")
+    vertex_project: Mapped[str] = mapped_column(String(200), default="")
+    vertex_region: Mapped[str] = mapped_column(String(64), default="")
+    #: Tokens (in + out) per calendar month (UTC); 0 means no limit.
+    monthly_token_limit: Mapped[int] = mapped_column(Integer, default=0)
+    #: Whether the assistant may read single prediction rows (inputs and outputs).
+    allow_raw_rows: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+
+class AIUsage(Base):
+    """Tokens used per calendar month (UTC) and part: ``insights``, ``assistant``, ``test``."""
+
+    __tablename__ = "ai_usage"
+
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    feature: Mapped[str] = mapped_column(String(20), primary_key=True)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    requests: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AIInsight(Base):
+    """Cached AI notes for one scope (``overview``, ``model:<name>``, ``drift_report:<id>``)."""
+
+    __tablename__ = "ai_insights"
+
+    scope: Mapped[str] = mapped_column(String(300), primary_key=True)
+    #: Hash of the facts, provider and model the notes were written from.
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    notes: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    model: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AIConversation(Base):
+    """One chat with the assistant; only its owner sees it."""
+
+    __tablename__ = "ai_conversations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200), default="New chat")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+    messages: Mapped[list[AIMessage]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="AIMessage.id",
+    )
+
+
+class AIMessage(Base):
+    """A question or an answer. ``sources`` are links to the data the answer used."""
+
+    __tablename__ = "ai_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text, default="")
+    sources: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    tools: Mapped[list[str]] = mapped_column(JSON, default=list)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    conversation: Mapped[AIConversation] = relationship(back_populates="messages")
+
+
 class WorkerHeartbeat(Base):
     """Liveness record written by each worker (spec addition, used by ``/system/health``)."""
 
@@ -333,6 +425,11 @@ __all__ = [
     "PREDICTION_SOURCES",
     "ROLES",
     "SEVERITIES",
+    "AIConversation",
+    "AIInsight",
+    "AIMessage",
+    "AISettings",
+    "AIUsage",
     "AlertChannel",
     "AlertDelivery",
     "ApiKey",

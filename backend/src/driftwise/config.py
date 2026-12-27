@@ -125,6 +125,20 @@ class Settings(BaseSettings):
         default=7, ge=1, description="Days until the files of batch predictions are deleted."
     )
 
+    encryption_key: str | None = Field(
+        default=None,
+        description="Key that encrypts stored secrets such as AI provider keys (any long random "
+        "string). Without it they are encrypted with a key derived from SECRET_KEY.",
+    )
+    encryption_old_keys: str = Field(
+        default="",
+        description="Comma-separated earlier encryption keys, still accepted for reading while "
+        "`driftwise rotate-secrets` re-encrypts with the current one.",
+    )
+    ai_timeout_seconds: float = Field(
+        default=60.0, gt=0, le=600, description="Longest wait for one answer of the AI provider."
+    )
+
     login_max_attempts: int = Field(
         default=5,
         ge=0,
@@ -148,7 +162,9 @@ class Settings(BaseSettings):
     def _upper_log_level(cls, value: str) -> str:
         return value.upper()
 
-    @field_validator("mlflow_registry_uri", "secret_key", "admin_password", mode="before")
+    @field_validator(
+        "mlflow_registry_uri", "secret_key", "admin_password", "encryption_key", mode="before"
+    )
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
         return None if value == "" else value
@@ -182,6 +198,8 @@ class Settings(BaseSettings):
                     f"DRIFTWISE_SECRET_KEY {problem}. Generate one with: "
                     'python -c "import secrets; print(secrets.token_urlsafe(48))"'
                 )
+            if self.encryption_key and (problem := secret_key_problem(self.encryption_key)):
+                raise ConfigurationError(f"DRIFTWISE_ENCRYPTION_KEY {problem}")
             if "*" in self.cors_origin_list:
                 raise ConfigurationError(
                     "DRIFTWISE_CORS_ORIGINS must list explicit origins in production, not '*'"

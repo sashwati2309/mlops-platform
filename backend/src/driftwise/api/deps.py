@@ -182,10 +182,13 @@ def require_feature(key: str, *others: str) -> Any:
     A route that serves several parts names them all and works while any of them is on.
 
     Put it on the router or in ``dependencies=[...]`` of a route. The caller is authenticated
-    first, so an anonymous request still gets a 401.
+    first, so an anonymous request still gets a 401. Role, key access and the session-only rule
+    stay the route's own checks, so their answers do not depend on the switch.
     """
 
-    def dependency(_: Viewer, ctx: CtxDep, session: SessionDep) -> None:
+    def dependency(
+        _: Annotated[Principal, Depends(authenticate)], ctx: CtxDep, session: SessionDep
+    ) -> None:
         if not any(features.is_enabled(session, ctx.settings, k) for k in others):
             features.ensure_enabled(session, ctx.settings, key)
 

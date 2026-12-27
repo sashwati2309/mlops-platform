@@ -23,6 +23,8 @@ from driftwise.services.cache import SnapshotCache
 from driftwise.services.ratelimit import AttemptLimiter
 
 if TYPE_CHECKING:
+    import httpx
+
     from driftwise.core.registry import RegistryClient
     from driftwise.services.serving import PredictionService
 
@@ -44,6 +46,8 @@ class AppContext:
         self._serving: PredictionService | None = None
         self._model_locks_held: set[str] = set()  # guarded by each model's registry lock
         self.live_cache = SnapshotCache(ttl_seconds=1.0)
+        #: HTTP transport for AI providers; ``None`` is the network. Tests put a fake here.
+        self.ai_transport: httpx.BaseTransport | None = None
         self.login_limiter = AttemptLimiter(
             max_attempts=settings.login_max_attempts,
             window_seconds=settings.login_window_seconds,

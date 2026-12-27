@@ -128,15 +128,16 @@ FEATURES: dict[str, Feature] = {
         Feature(
             "ai_insights",
             "Insights",
-            "Short explanations next to charts and tables.",
-            available=False,
+            "Short notes next to key charts and tables. Rule-based without an AI service; with "
+            "one, they send summary numbers (never prediction rows) to it.",
+            default=False,
         ),
         Feature(
             "ai_assistant",
             "AI assistant",
-            "Ask questions about this workspace. Sends data to the AI service you connect.",
+            "Ask questions about this workspace in a side panel. Sends what it reads to the AI "
+            "service connected under Settings, AI.",
             default=False,
-            available=False,
         ),
     )
 }

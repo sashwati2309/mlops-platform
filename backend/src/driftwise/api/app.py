@@ -25,12 +25,15 @@ from driftwise.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from driftwise.api.routers import (
+    ai,
     alerts,
+    assistant,
     auth,
     batch,
     datasets,
     events,
     experiments,
+    insights,
     jobs,
     live,
     models,
@@ -86,6 +89,10 @@ TAGS = [
     {"name": "policies", "description": "Per-model automation policies."},
     {"name": "events", "description": "Audit and activity log."},
     {"name": "alerts", "description": "Outgoing webhooks for events (admin only)."},
+    {
+        "name": "ai",
+        "description": "AI connection (admins), insights and the assistant. Off by default.",
+    },
 ]
 
 
@@ -173,6 +180,9 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         jobs,
         experiments,
         datasets,
+        ai,
+        insights,
+        assistant,
     ):
         app.include_router(module.router, prefix=API_PREFIX)
     return app

@@ -33,6 +33,7 @@ def test_parts_that_open_a_door_start_off() -> None:
     assert {f.key for f in features.FEATURES.values() if not f.default} == {
         "mcp",
         "notebooks",
+        "ai_insights",
         "ai_assistant",
     }
 

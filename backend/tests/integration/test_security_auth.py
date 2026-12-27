@@ -364,6 +364,21 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("POST", f"{API}/datasets"): "editor",
     ("GET", f"{API}/datasets/{{dataset_id}}"): "viewer",
     ("DELETE", f"{API}/datasets/{{dataset_id}}"): "admin",
+    ("GET", f"{API}/ai/status"): "viewer",
+    ("GET", f"{API}/ai/settings"): "admin",
+    ("PUT", f"{API}/ai/settings"): "admin",
+    ("DELETE", f"{API}/ai/settings"): "admin",
+    ("POST", f"{API}/ai/settings/test"): "admin",
+    ("GET", f"{API}/ai/usage"): "admin",
+    ("GET", f"{API}/insights/overview"): "viewer",
+    ("GET", f"{API}/insights/models/{{name}}"): "viewer",
+    ("GET", f"{API}/insights/drift-reports/{{report_id}}"): "viewer",
+    ("GET", f"{API}/assistant/conversations"): "viewer",
+    ("POST", f"{API}/assistant/conversations"): "viewer",
+    ("GET", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
+    ("PATCH", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
+    ("DELETE", f"{API}/assistant/conversations/{{conversation_id}}"): "viewer",
+    ("POST", f"{API}/assistant/conversations/{{conversation_id}}/messages"): "viewer",
 }
 ROLE_LEVELS = ["viewer", "editor", "admin"]
 
@@ -371,8 +386,27 @@ ROLE_LEVELS = ["viewer", "editor", "admin"]
 SESSION_ONLY = {
     op
     for op in SPEC_ROLES
-    if op[1].startswith((f"{API}/users", f"{API}/api-keys", f"{API}/alert-channels"))
+    if op[1].startswith(
+        (
+            f"{API}/users",
+            f"{API}/api-keys",
+            f"{API}/alert-channels",
+            f"{API}/ai/settings",
+            f"{API}/ai/usage",
+            f"{API}/assistant",
+        )
+    )
 } | {("POST", f"{API}/auth/password"), ("PATCH", f"{API}/system/features/{{key}}")}
+#: Parts that start switched off; the route checks below switch them on first.
+OFF_BY_DEFAULT = ("ai_insights", "ai_assistant")
+
+
+def _switch_on_optional_parts(client: Any, auth: Any) -> None:
+    for key in OFF_BY_DEFAULT:
+        r = client.patch(f"{API}/system/features/{key}", json={"enabled": True}, headers=auth.admin)
+        assert r.status_code == 200, r.text
+
+
 #: Write operations a `predict` key may use. Every other write needs `full`: a new entry here is a
 #: conscious decision (``@predict_access`` on the route).
 PREDICT_ACCESS = {
@@ -393,6 +427,7 @@ def test_every_route_enforces_the_spec_role(app: Any, client: Any, auth: Any) ->
         if method in HTTP_METHODS
     } - PUBLIC_ROUTES
     assert operations == set(SPEC_ROLES), operations ^ set(SPEC_ROLES)
+    _switch_on_optional_parts(client, auth)
     for (method, path), minimum in sorted(SPEC_ROLES.items()):
         for role in ROLE_LEVELS:
             r = client.request(method, _concrete(path), headers=auth.headers(role), json={})
@@ -415,6 +450,7 @@ def test_every_route_enforces_the_access_level_of_a_key(
     client: Any, auth: Any, access: str
 ) -> None:
     key = _key(client, auth.admin, access=access)  # an admin's key: the role never interferes
+    _switch_on_optional_parts(client, auth)
     for method, path in sorted(SPEC_ROLES):
         r = client.request(method, _concrete(path), headers=key, json={})
         where = (access, method, path, r.status_code, r.text)

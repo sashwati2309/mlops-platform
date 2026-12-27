@@ -238,6 +238,35 @@ def migrate(
     typer.echo("Database is up to date")
 
 
+@app.command("rotate-secrets")
+def rotate_secrets() -> None:
+    """Re-encrypt stored secrets (AI provider keys) with the current encryption key.
+
+    Set the new key in DRIFTWISE_ENCRYPTION_KEY and the old one in DRIFTWISE_ENCRYPTION_OLD_KEYS
+    first; afterwards the old key can be removed.
+    """
+    from driftwise.services.ai import connection, crypto
+
+    ctx = _context()
+    with ctx.db.session() as session:
+        row = connection.get_row(session)
+        count = 0
+        for name in ("api_key_encrypted", "service_account_encrypted"):
+            token = getattr(row, name, None) if row is not None else None
+            if not token:
+                continue
+            try:
+                setattr(row, name, crypto.rotate(ctx.settings, token))
+            except crypto.SecretUnreadableError:
+                _fail(
+                    "a stored secret cannot be decrypted with DRIFTWISE_ENCRYPTION_KEY or "
+                    "DRIFTWISE_ENCRYPTION_OLD_KEYS; add the old key and run this again"
+                )
+            count += 1
+        session.commit()
+    typer.echo(f"Re-encrypted {count} secret(s) with the current key")
+
+
 @app.command()
 def seed(
     demo: Annotated[
