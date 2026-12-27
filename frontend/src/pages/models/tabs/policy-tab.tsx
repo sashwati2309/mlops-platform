@@ -5,6 +5,7 @@ import { Controller, useForm, useWatch, type Control, type FieldPath } from "rea
 import { toast } from "sonner";
 import { z } from "zod";
 import { formatActor } from "@/components/common/event-item";
+import { IfFeature } from "@/components/common/feature-gate";
 import { TimeAgo } from "@/components/common/time-ago";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -66,6 +67,8 @@ const policySchema = z
       .max(1_000_000, "At most 1,000,000")
       .optional(),
     accuracy_action: z.enum(["alert", "retrain", "both"]).optional(),
+    // Optional: only present when the API has data checks (X-08).
+    data_check_policy: z.enum(["warn", "block"]).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.accuracy_floor === null && v.accuracy_drop === null)
@@ -696,6 +699,39 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
               description="Include labelled production predictions in the training data."
               disabled={!editable}
             />
+            {model.policy.data_check_policy !== undefined && (
+              <IfFeature feature="data_checks">
+                <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 py-3">
+                  <div>
+                    <label htmlFor="policy-data_check_policy" className="text-[13px] font-medium">
+                      Data checks before training
+                    </label>
+                    <p className="mt-0.5 text-[13px] text-muted-foreground">
+                      Missing values, types, ranges and new classes, compared with the reference.
+                    </p>
+                  </div>
+                  <Controller
+                    control={form.control}
+                    name="data_check_policy"
+                    render={({ field }) => (
+                      <Select
+                        value={field.value ?? "warn"}
+                        onValueChange={field.onChange}
+                        disabled={!editable}
+                      >
+                        <SelectTrigger id="policy-data_check_policy" className="w-44">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="warn">Warn and train</SelectItem>
+                          <SelectItem value="block">Block the training</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    )}
+                  />
+                </div>
+              </IfFeature>
+            )}
             <SwitchField
               control={form.control}
               name="auto_promote"

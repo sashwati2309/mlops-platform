@@ -16,6 +16,7 @@ import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { StatusBadge } from "@/components/common/status-badge";
 import { TimeAgo } from "@/components/common/time-ago";
+import { LineageView } from "@/components/lineage/lineage-view";
 import { GateDecisionCard } from "@/components/models/gate-decision";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
 import { Badge } from "@/components/ui/badge";
@@ -225,6 +226,23 @@ export default function VersionDetailPage() {
         </Card>
       )}
 
+      <IfFeature feature="lineage">
+        <Card className="mb-4">
+          <CardHeader>
+            <div>
+              <CardTitle>Lineage</CardTitle>
+              <CardDescription>
+                From the data and the job that made v{v.version} to the predictions it served and
+                the drift reports about them
+              </CardDescription>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <LineageView model={name} version={v.version} />
+          </CardContent>
+        </Card>
+      </IfFeature>
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
@@ -264,7 +282,7 @@ export default function VersionDetailPage() {
           <Card>
             <CardHeader>
               <div>
-                <CardTitle>Lineage</CardTitle>
+                <CardTitle>Training data</CardTitle>
                 <CardDescription>Where this version came from</CardDescription>
               </div>
             </CardHeader>

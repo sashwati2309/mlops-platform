@@ -59,7 +59,7 @@ export function buildStages({
 
   const only = model ? models[0] : undefined;
   const page = (tab = "") => (model ? `/models/${encodeURIComponent(model)}${tab}` : undefined);
-  const training = running("train", "retrain_pipeline");
+  const training = running("train", "retrain_pipeline", "tune");
   const retraining = running("retrain_pipeline");
   const checking = running("drift_check", "accuracy_check", "retrain_pipeline");
   const { labels, traffic } = live;
@@ -92,7 +92,7 @@ export function buildStages({
     label: "Training",
     status: training
       ? { label: "Running", tone: "info" }
-      : queued("train", "retrain_pipeline")
+      : queued("train", "retrain_pipeline", "tune")
         ? { label: "Queued", tone: "info" }
         : { label: "Idle", tone: "neutral" },
     ...(only
@@ -231,6 +231,7 @@ const DOING: Record<JobType, string> = {
   seed_demo: "Creating the demo",
   batch_predict: "Scoring a file with",
   accuracy_check: "Checking live accuracy:",
+  tune: "Trying every algorithm for",
 };
 
 /** The one sentence in the middle of the map: the most important thing that happens now. */

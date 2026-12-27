@@ -68,6 +68,9 @@ export const api = {
     }),
   updateCardText: (name: string, body: Partial<T.ModelCardTexts>) =>
     http.put<T.ModelCardText>(`/models/${enc(name)}/card`, body),
+  /** Without a version: the model's newest 20 versions. */
+  getLineage: (name: string, version?: number) =>
+    http.get<T.LineageGraph>(`/models/${enc(name)}/lineage`, { version }),
 
   // 7.5 experiments & runs
   listExperiments: () => http.get<T.Experiment[]>("/experiments"),
@@ -143,6 +146,7 @@ export const api = {
     return http.post<T.Dataset>("/datasets", form);
   },
   getDataset: (id: number) => http.get<T.DatasetDetail>(`/datasets/${id}`),
+  checkDataset: (id: number) => http.post<T.DataCheckReport>(`/datasets/${id}/checks`),
   /** Admin only; 409 `dataset_in_use` while it is a model's reference. */
   deleteDataset: (id: number) => http.delete(`/datasets/${id}`),
   setReference: (name: string, datasetId: number) =>

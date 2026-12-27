@@ -1,19 +1,22 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Boxes, ExternalLink, FlaskConical, HardDrive, Server, Database, Cog } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ErrorState } from "@/components/common/states";
+import { LineageView } from "@/components/lineage/lineage-view";
 import { LiveControls, useModelParam } from "@/components/live/live-controls";
 import { SystemMap } from "@/components/live/system-map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   qk,
   useDatasets,
+  useFeature,
   useEvents,
   useLive,
   useOverview,
@@ -128,8 +131,44 @@ function PlatformRow() {
 
 const COMPONENTS = { database: "database", mlflow: "MLflow", worker: "worker" } as const;
 
+/** The lineage layer: every version of the chosen model, from its data to its drift reports. */
+function LineageLayer({ model, label }: { model: string | undefined; label: string | undefined }) {
+  return (
+    <section aria-labelledby="lineage-layer" className="mt-10">
+      <h2 id="lineage-layer" className="mb-3 text-center text-xs font-medium text-muted-foreground">
+        {model ? `Lineage of ${label ?? model}` : "Lineage"}
+      </h2>
+      <Card>
+        <CardContent className="pt-5">
+          {model ? (
+            <LineageView model={model} />
+          ) : (
+            <p className="text-[13px] text-muted-foreground">
+              Choose a model above to trace each of its versions from the data it learned from to
+              the drift reports about its predictions.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
+
 export default function SystemMapPage() {
   const [model, setModel] = useModelParam();
+  const [params, setParams] = useSearchParams();
+  const lineageOn = useFeature("lineage") === true;
+  const showLineage = lineageOn && params.get("layer") === "lineage";
+  const setLineage = (on: boolean) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (on) next.set("layer", "lineage");
+        else next.delete("layer");
+        return next;
+      },
+      { replace: true },
+    );
   const [paused, setPaused] = useState(false);
   const live = useLive(model, paused);
   const overview = useOverview();
@@ -199,7 +238,26 @@ export default function SystemMapPage() {
           }
         />
       ) : (
-        <SystemMap stages={buildStages(input)} headline={headline(input, down)} moving={!paused} />
+        <>
+          {lineageOn && (
+            <div className="mb-4 flex items-center justify-end gap-2">
+              <label htmlFor="lineage-layer-switch" className="text-xs text-muted-foreground">
+                Lineage layer
+              </label>
+              <Switch
+                id="lineage-layer-switch"
+                checked={showLineage}
+                onCheckedChange={setLineage}
+              />
+            </div>
+          )}
+          <SystemMap
+            stages={buildStages(input)}
+            headline={headline(input, down)}
+            moving={!paused}
+          />
+          {showLineage && <LineageLayer model={model} label={models[0]?.display_name} />}
+        </>
       )}
       <PlatformRow />
     </>

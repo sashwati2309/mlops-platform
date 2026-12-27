@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 const PAGE = 20;
 const LAUNCHABLE: LaunchableJob[] = [
   "train",
+  "tune",
   "drift_check",
   "retrain_pipeline",
   "simulate_traffic",
@@ -122,6 +123,7 @@ export default function JobsListPage() {
                     "seed_demo",
                     "batch_predict",
                     "accuracy_check",
+                    "tune",
                   ] as const
                 ).map((t) => (
                   <SelectItem key={t} value={t}>

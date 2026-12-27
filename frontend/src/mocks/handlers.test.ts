@@ -356,6 +356,111 @@ describe("jobs (§7.6)", () => {
   });
 });
 
+describe("lineage, data checks and tuning (X-08)", () => {
+  const finishAll = (db: ReturnType<typeof getDb>) => {
+    const t0 = Date.now();
+    for (let i = 1; i <= 12; i++) db.tick(t0 + i * 10 * 60_000);
+  };
+
+  it("traces a version from its data to its drift reports", async () => {
+    asViewer();
+    const m = getDb().model("iris-classifier")!;
+    const champion = m.versions.find((v) => v.aliases.includes("champion"))!;
+    const graph = await api.getLineage("iris-classifier", champion.version);
+    expect(graph.version).toBe(champion.version);
+    const kinds = new Set(graph.nodes.map((n) => n.kind));
+    for (const kind of ["dataset", "run", "version", "predictions"]) expect(kinds).toContain(kind);
+    const ids = new Set(graph.nodes.map((n) => n.id));
+    for (const e of graph.edges) {
+      expect(ids).toContain(e.source);
+      expect(ids).toContain(e.target);
+    }
+    expect(graph.nodes.find((n) => n.kind === "version")!.link).toBe(
+      `/models/iris-classifier/versions/${champion.version}`,
+    );
+    const whole = await api.getLineage("iris-classifier");
+    expect(whole.version).toBeNull();
+    expect(whole.nodes.filter((n) => n.kind === "version")).toHaveLength(m.versions.length);
+    // The drift retrain of the story is joined to the report that started it.
+    expect(whole.edges.some((e) => e.kind === "triggered")).toBe(true);
+    await expect(api.getLineage("iris-classifier", 999)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("checks training data, warns by default and blocks when the policy says so", async () => {
+    const db = getDb();
+    const m = db.model("iris-classifier")!;
+    const historic = db.jobs.find((j) => j.model_name === m.name && j.type === "retrain_pipeline");
+    expect(historic?.data_checks?.status).toBe("warning"); // drifted production rows
+    expect(historic?.data_checks?.checks.find((c) => c.key === "ranges")?.passed).toBe(false);
+
+    asEditor();
+    await api.updatePolicy(m.name, { ...m.policy, data_check_policy: "block" });
+    m.injected = { features: { petal_length: 1, petal_width: 1 }, at: Date.now() };
+    const job = await api.createJob({ type: "train", model_name: m.name, params: {} });
+    finishAll(db);
+    const done = await api.getJob(job.id);
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/^Data checks failed and the policy blocks training/);
+    expect(done.data_checks?.status).toBe("failed");
+    await expect(
+      api.updatePolicy(m.name, { ...m.policy, data_check_policy: "maybe" as "warn" }),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("checks a dataset from its page", async () => {
+    asEditor();
+    const datasets = await api.listDatasets("iris-classifier");
+    const upload = datasets.find((d) => d.kind !== "reference")!;
+    const report = await api.checkDataset(upload.id);
+    expect(report.source).toBe("dataset");
+    expect(report.checks.map((c) => c.key)).toEqual([
+      "missing_values",
+      "types",
+      "ranges",
+      "new_categories",
+    ]);
+    expect((await api.getDataset(upload.id)).checks).toEqual(report);
+    asViewer();
+    await expect(api.checkDataset(upload.id)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("tunes: a leaderboard while it runs, the winner trained and gated", async () => {
+    const db = getDb();
+    asEditor();
+    await expect(
+      api.createJob({
+        type: "tune",
+        model_name: "wine-cultivar-classifier",
+        params: { max_trials: 0 },
+      }),
+    ).rejects.toMatchObject({ status: 422, code: "invalid_params" });
+    const job = await api.createJob({
+      type: "tune",
+      model_name: "wine-cultivar-classifier",
+      params: { algorithms: ["random_forest", "logistic_regression"], max_trials: 3 },
+    });
+    finishAll(db);
+    const done = await api.getJob(job.id);
+    expect(done.status).toBe("succeeded");
+    const tuning = done.result!.tuning!;
+    expect(tuning.trials).toHaveLength(6);
+    expect(tuning.trials.slice(0, 2).map((t) => t.hyperparams)).toEqual([{}, {}]);
+    const best = tuning.trials.find((t) => t.index === tuning.best_index)!;
+    expect(best.rank).toBe(1);
+    expect(done.result!.version).toBeDefined();
+    expect(done.result!.decision).toBeDefined();
+
+    asAdmin();
+    await api.updateFeature("tuning", false);
+    asEditor();
+    await expect(
+      api.createJob({ type: "tune", model_name: "wine-cultivar-classifier", params: {} }),
+    ).rejects.toMatchObject({ status: 403, code: "feature_disabled" });
+    asAdmin();
+    await api.updateFeature("tuning", true);
+  });
+});
+
 describe("serving & feedback (§7.7)", () => {
   it("predicts deterministically and validates the schema", async () => {
     asEditor();

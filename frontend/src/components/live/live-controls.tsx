@@ -22,7 +22,16 @@ export function useModelParam(): [string | undefined, (model: string | undefined
   const [params, setParams] = useSearchParams();
   return [
     params.get("model") || undefined,
-    (model) => setParams(model ? { model } : {}, { replace: true }),
+    (model) =>
+      setParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (model) next.set("model", model);
+          else next.delete("model");
+          return next;
+        },
+        { replace: true },
+      ),
   ];
 }
 

@@ -1,4 +1,4 @@
-import { Brain, Radar, RefreshCcw, Waves, type LucideIcon } from "lucide-react";
+import { Brain, Radar, RefreshCcw, Trophy, Waves, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -25,7 +25,8 @@ import {
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { toastError } from "@/lib/notify";
-import { useCreateJob, useModel, useModels } from "@/lib/api/hooks";
+import { Segmented } from "@/components/ui/segmented";
+import { useCreateJob, useFeature, useModel, useModels } from "@/lib/api/hooks";
 import type { Algorithm, JobParams, LaunchableJobType } from "@/lib/api/types";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +39,12 @@ const TYPES: { value: LaunchableJob; label: string; description: string; icon: L
     label: "Train",
     description: "Fit a new version and run the promotion gate",
     icon: Brain,
+  },
+  {
+    value: "tune",
+    label: "Try all algorithms",
+    description: "Train every algorithm with several settings, keep the best",
+    icon: Trophy,
   },
   {
     value: "drift_check",
@@ -57,6 +64,19 @@ const TYPES: { value: LaunchableJob; label: string; description: string; icon: L
     description: "Send synthetic requests, optionally drifted",
     icon: Waves,
   },
+];
+
+const ALGORITHMS: { value: Algorithm; label: string }[] = [
+  { value: "random_forest", label: "Random forest" },
+  { value: "gradient_boosting", label: "Gradient boosting" },
+  { value: "logistic_regression", label: "Logistic regression" },
+];
+
+const BUDGETS = [
+  { value: "60", label: "1 minute" },
+  { value: "300", label: "5 minutes" },
+  { value: "600", label: "10 minutes" },
+  { value: "1800", label: "30 minutes" },
 ];
 
 interface HyperSpec {
@@ -247,6 +267,12 @@ function LaunchJobForm({
   const [drift, setDrift] = useState(0.4);
   const [driftFeaturesState, setDriftFeatures] = useState<string[] | null>(null);
   const [labelFraction, setLabelFraction] = useState(0.5);
+  const [tuneAlgorithms, setTuneAlgorithms] = useState<Algorithm[]>(ALGORITHMS.map((a) => a.value));
+  const [search, setSearch] = useState<"grid" | "random">("grid");
+  const [maxTrials, setMaxTrials] = useState(4);
+  const [budget, setBudget] = useState("300");
+  const tuning = useFeature("tuning") !== false;
+  const types = TYPES.filter((t) => t.value !== "tune" || tuning);
 
   const includeFeedback = includeFeedbackState ?? policy?.include_feedback ?? true;
   const windowHours = windowState ?? policy?.window_hours ?? 24;
@@ -289,6 +315,15 @@ function LaunchJobForm({
           algorithm,
           hyperparams,
         };
+      case "tune":
+        return {
+          algorithms: tuneAlgorithms,
+          search,
+          max_trials: maxTrials,
+          time_budget_s: Number(budget),
+          include_feedback: includeFeedback,
+          ...(autoPromote !== "policy" && { auto_promote: autoPromote === "on" }),
+        };
       case "simulate_traffic":
         return {
           n,
@@ -318,6 +353,24 @@ function LaunchJobForm({
   };
 
   const showTraining = type === "train" || type === "retrain_pipeline";
+  const autoPromoteField = (
+    <Field
+      label="Auto-promote"
+      htmlFor="auto-promote"
+      hint={`Policy default: ${policy?.auto_promote ? "on" : "off"}. When on, a candidate that passes the gate becomes champion.`}
+    >
+      <Select value={autoPromote} onValueChange={(v) => setAutoPromote(v as typeof autoPromote)}>
+        <SelectTrigger id="auto-promote">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="policy">Use model policy</SelectItem>
+          <SelectItem value="on">Always auto-promote</SelectItem>
+          <SelectItem value="off">Never — keep as challenger</SelectItem>
+        </SelectContent>
+      </Select>
+    </Field>
+  );
   const features = model.data?.schema.features ?? [];
 
   return (
@@ -334,9 +387,12 @@ function LaunchJobForm({
           <div
             role="radiogroup"
             aria-label="Job type"
-            className="grid grid-cols-2 gap-2 md:grid-cols-4"
+            className={cn(
+              "grid grid-cols-2 gap-2",
+              types.length > 4 ? "sm:grid-cols-3" : "md:grid-cols-4",
+            )}
           >
-            {TYPES.map((t) => (
+            {types.map((t) => (
               <button
                 key={t.value}
                 type="button"
@@ -419,27 +475,103 @@ function LaunchJobForm({
               checked={includeFeedback}
               onChange={setIncludeFeedback}
             />
-            {type === "train" && (
+            {type === "train" && autoPromoteField}
+          </div>
+        )}
+
+        {type === "tune" && (
+          <div className="space-y-4">
+            <fieldset>
+              <legend className="mb-2 text-[13px] font-medium">Algorithms</legend>
+              <div className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-3">
+                {ALGORITHMS.map((a) => (
+                  <div key={a.value} className="flex items-center gap-2 text-[13px]">
+                    <Checkbox
+                      id={`tune-${a.value}`}
+                      checked={tuneAlgorithms.includes(a.value)}
+                      onCheckedChange={(c) =>
+                        setTuneAlgorithms(
+                          c
+                            ? ALGORITHMS.map((x) => x.value).filter(
+                                (x) => x === a.value || tuneAlgorithms.includes(x),
+                              )
+                            : tuneAlgorithms.filter((x) => x !== a.value),
+                        )
+                      }
+                    />
+                    <label htmlFor={`tune-${a.value}`}>{a.label}</label>
+                  </div>
+                ))}
+              </div>
+              {!tuneAlgorithms.length && (
+                <p className="mt-1.5 text-xs text-danger" role="alert">
+                  Choose at least one algorithm.
+                </p>
+              )}
+            </fieldset>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <SliderField
+                id="tune-trials"
+                label="Settings per algorithm"
+                min={1}
+                max={20}
+                step={1}
+                value={maxTrials}
+                onChange={setMaxTrials}
+                hint={`Up to ${maxTrials * tuneAlgorithms.length} trials. Each algorithm starts with its defaults.`}
+              />
               <Field
-                label="Auto-promote"
-                htmlFor="auto-promote"
-                hint={`Policy default: ${policy?.auto_promote ? "on" : "off"}. When on, a candidate that passes the gate becomes champion.`}
+                label="Time budget"
+                htmlFor="tune-budget"
+                hint="No new trial starts after this. The final training and the gate follow."
               >
-                <Select
-                  value={autoPromote}
-                  onValueChange={(v) => setAutoPromote(v as typeof autoPromote)}
-                >
-                  <SelectTrigger id="auto-promote">
+                <Select value={budget} onValueChange={setBudget}>
+                  <SelectTrigger id="tune-budget">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="policy">Use model policy</SelectItem>
-                    <SelectItem value="on">Always auto-promote</SelectItem>
-                    <SelectItem value="off">Never — keep as challenger</SelectItem>
+                    {BUDGETS.map((b) => (
+                      <SelectItem key={b.value} value={b.value}>
+                        {b.label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </Field>
-            )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[13px] font-medium" id="tune-search-label">
+                  Search
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {search === "grid"
+                    ? "Combinations from a small grid per algorithm."
+                    : "Values drawn at random from ranges per algorithm."}
+                </p>
+              </div>
+              <Segmented
+                label="Search"
+                value={search}
+                onChange={setSearch}
+                options={[
+                  { value: "grid", label: "Grid" },
+                  { value: "random", label: "Random" },
+                ]}
+              />
+            </div>
+            <SwitchRow
+              id="include-feedback"
+              label="Include labelled production data"
+              description="Train on the reference dataset plus predictions that received ground-truth labels."
+              checked={includeFeedback}
+              onChange={setIncludeFeedback}
+            />
+            {autoPromoteField}
+            <p className="text-xs text-muted-foreground">
+              Trials are scored on part of the training rows. The best one is trained again,
+              registered as a candidate and judged by the promotion gate like any training.
+            </p>
           </div>
         )}
 
@@ -554,7 +686,7 @@ function LaunchJobForm({
           size="sm"
           onClick={submit}
           loading={createJob.isPending}
-          disabled={!modelName}
+          disabled={!modelName || (type === "tune" && !tuneAlgorithms.length)}
         >
           Launch {TYPES.find((t) => t.value === type)?.label.toLowerCase()}
         </Button>

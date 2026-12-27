@@ -7,8 +7,11 @@ import { formatActor } from "@/components/common/event-item";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
+import { DataChecksCard } from "@/components/data-checks/data-checks-card";
+import { IfFeature } from "@/components/common/feature-gate";
 import { BatchDownloadButton } from "@/components/jobs/batch-download";
 import { JobStatusCell } from "@/components/jobs/job-status";
+import { TuningLeaderboard } from "@/components/jobs/tuning-leaderboard";
 import { GateDecisionCard } from "@/components/models/gate-decision";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -380,7 +383,19 @@ export default function JobDetailPage() {
       )}
 
       <div className="space-y-4">
+        {j.data_checks && (
+          <IfFeature feature="data_checks">
+            <DataChecksCard report={j.data_checks} context="job" />
+          </IfFeature>
+        )}
         <DecisionCard job={j} />
+        {j.result?.tuning && (
+          <TuningLeaderboard
+            tuning={j.result.tuning}
+            modelName={j.model_name}
+            version={j.result.version}
+          />
+        )}
         <ResultSummary job={j} />
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
           <LogViewer job={j} />

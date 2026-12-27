@@ -852,6 +852,20 @@ export const handlers = [
       });
     }),
   ),
+  http.get(
+    `${API}/models/:name/lineage`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "lineage");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const raw = new URL(request.url).searchParams.get("version");
+      const version = raw === null ? undefined : Number(raw);
+      if (version !== undefined && !m.versions.some((v) => v.version === version))
+        return notFound(`Version ${raw} of '${m.name}'`);
+      return HttpResponse.json(db.lineage(m, version));
+    }),
+  ),
   http.put(
     `${API}/models/:name/card`,
     route<{ name: string }, Partial<T.ModelCardTexts>>("editor", ({ db, params, body, user }) => {
@@ -989,12 +1003,23 @@ export const handlers = [
         "simulate_traffic",
         "seed_demo",
         "accuracy_check",
+        "tune",
       ];
       if (!body || !valid.includes(body.type))
         return error(422, "validation_error", "Unknown job type.", { field: "type" });
       if (body.type === "accuracy_check") {
         const off = featureOff(db, "accuracy_alerts");
         if (off) return off;
+      }
+      if (body.type === "tune") {
+        const off = featureOff(db, "tuning");
+        if (off) return off;
+        const p = (body.params ?? {}) as T.TuneJobParams;
+        const bad =
+          (p.algorithms !== undefined && !p.algorithms.length) ||
+          (p.max_trials !== undefined && (p.max_trials < 1 || p.max_trials > 20)) ||
+          (p.time_budget_s !== undefined && (p.time_budget_s < 10 || p.time_budget_s > 3600));
+        if (bad) return error(422, "invalid_params", "Invalid params for a tune job");
       }
       const m = db.model(body.model_name);
       if (!m) return notFound(`Model '${body.model_name}'`);
@@ -1374,6 +1399,7 @@ export const handlers = [
         csv,
         createdBy: user.email,
       });
+      if (ds.model_name && kind !== "reference" && db.featureOn("data_checks")) db.checkDataset(ds); // a first look for the dataset page, as the API does
       return HttpResponse.json(publicDataset(ds), { status: 201 });
     }),
   ),
@@ -1386,7 +1412,27 @@ export const handlers = [
         ...publicDataset(ds),
         profile: db.datasetProfile(ds),
         preview: db.datasetRows(ds).slice(0, 50),
+        checks: db.featureOn("data_checks") ? (ds.checks ?? null) : null,
       });
+    }),
+  ),
+  http.post(
+    `${API}/datasets/:id/checks`,
+    route<{ id: string }>("editor", ({ db, params }) => {
+      const off = featureOff(db, "data_checks");
+      if (off) return off;
+      const ds = db.datasets.find((d) => d.id === Number(params.id));
+      if (!ds) return notFound(`Dataset #${params.id}`);
+      const report = db.checkDataset(ds);
+      if (report === "no_model")
+        return error(
+          409,
+          "no_model",
+          "This dataset belongs to no model, so there is no reference to check it against",
+        );
+      if (report === "no_reference")
+        return error(409, "no_reference", "The model has no reference dataset to check against");
+      return HttpResponse.json(report);
     }),
   ),
   http.delete(
@@ -1507,6 +1553,11 @@ export const handlers = [
       const nextDrop = drop === undefined ? m.policy.accuracy_drop : drop;
       if (nextFloor === null && nextDrop === null && !errs.accuracy_floor)
         errs.accuracy_floor = "set an absolute floor, an allowed drop or both";
+      if (
+        body.data_check_policy !== undefined &&
+        !["warn", "block"].includes(body.data_check_policy)
+      )
+        errs.data_check_policy = "must be one of warn, block";
       if (Object.keys(errs).length)
         return error(422, "validation_error", "Policy is invalid.", { fields: errs });
       const changed = Object.entries(body)

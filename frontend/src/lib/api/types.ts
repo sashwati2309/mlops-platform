@@ -528,7 +528,8 @@ export type JobType =
   | "simulate_traffic"
   | "seed_demo"
   | "batch_predict"
-  | "accuracy_check";
+  | "accuracy_check"
+  | "tune";
 /** What POST /jobs accepts; a batch starts with an upload instead. */
 export type LaunchableJobType = Exclude<JobType, "batch_predict">;
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -605,8 +606,22 @@ export interface BatchPredictJobParams {
   version: number;
 }
 
+/** `tune` (feature `tuning`): try every algorithm with several settings, train the best. */
+export interface TuneJobParams {
+  algorithms?: Algorithm[];
+  search?: "grid" | "random";
+  /** Trials per algorithm, 1–20. */
+  max_trials?: number;
+  /** No new trial starts after this many seconds (10–3600). */
+  time_budget_s?: number;
+  include_feedback?: boolean;
+  auto_promote?: boolean;
+  seed?: number;
+}
+
 export type JobParams =
   | TrainJobParams
+  | TuneJobParams
   | DriftCheckJobParams
   | RetrainJobParams
   | AccuracyCheckJobParams
@@ -639,7 +654,120 @@ export interface JobResult {
   n_rows?: number;
   n_failed?: number;
   expires_at?: ISODateString;
+  // tune
+  tuning?: TuningResult;
   [key: string]: unknown;
+}
+
+export interface TuningTrial {
+  index: number;
+  algorithm: Algorithm;
+  /** Settings changed from the algorithm's defaults; `{}` = the defaults. */
+  hyperparams: Record<string, number | string | boolean | null>;
+  status: "ok" | "failed" | "skipped";
+  /** Scored on validation rows, never on the hold-out. */
+  metrics: Partial<Record<string, number>>;
+  fit_s: number | null;
+  error: string | null;
+  /** Within every guardrail of the best trial. */
+  eligible: boolean;
+  /** 1 = the winner; null until the search ends, and for failed or skipped trials. */
+  rank: number | null;
+  run_id: string | null;
+}
+
+export interface TuningResult {
+  metric: string;
+  search: "grid" | "random";
+  seed: number;
+  algorithms: Algorithm[];
+  max_trials: number;
+  time_budget_s: number;
+  parent_run_id: string;
+  trials: TuningTrial[];
+  /** True while the search runs: the list grows. */
+  running: boolean;
+  n_trials: number;
+  n_succeeded?: number;
+  n_failed?: number;
+  n_skipped?: number;
+  best_index?: number;
+  best_run_id?: string | null;
+  notes?: string[];
+  n_fit_rows?: number;
+  n_validation_rows?: number;
+  search_s?: number;
+  budget_exhausted?: boolean;
+}
+
+export type DataCheckKey = "missing_values" | "types" | "ranges" | "new_categories";
+
+export interface DataCheckIssue {
+  message: string;
+  feature: string | null;
+  value: number | null;
+  limit: number | null;
+}
+
+export interface DataCheck {
+  key: DataCheckKey;
+  label: string;
+  passed: boolean;
+  n_issues: number;
+  issues: DataCheckIssue[];
+  details: Record<string, unknown>;
+}
+
+/** Data checks before training (feature `data_checks`), on a job or a dataset. */
+export interface DataCheckReport {
+  status: "passed" | "warning" | "failed";
+  policy: DataCheckPolicy;
+  summary: string;
+  n_issues: number;
+  source: "training" | "dataset";
+  checked_at: ISODateString;
+  job_id: number | null;
+  model_name: string | null;
+  dataset_id: number | null;
+  reference_dataset_id: number | null;
+  n_rows: number;
+  n_reference_rows: number;
+  n_production_rows: number;
+  thresholds: Record<string, number>;
+  checks: DataCheck[];
+}
+
+export type DataCheckPolicy = "warn" | "block";
+
+export type LineageNodeKind =
+  "dataset" | "feedback" | "job" | "run" | "version" | "predictions" | "drift_report";
+
+export interface LineageNode {
+  /** `<kind>:<key>`, stable between calls. */
+  id: string;
+  kind: LineageNodeKind;
+  label: string;
+  timestamp: ISODateString | null;
+  /** Console path of the node's page. */
+  link: string | null;
+  status: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface LineageEdge {
+  source: string;
+  target: string;
+  kind: "trained" | "logged" | "produced" | "registered" | "served" | "checked" | "triggered";
+}
+
+/** GET /models/{name}/lineage (feature `lineage`). */
+export interface LineageGraph {
+  model_name: string;
+  version: number | null;
+  nodes: LineageNode[];
+  edges: LineageEdge[];
+  truncated: boolean;
+  generated_at: ISODateString;
 }
 
 export interface Job {
@@ -659,6 +787,8 @@ export interface Job {
   finished_at: ISODateString | null;
   duration_s: number | null;
   cancel_requested?: boolean;
+  /** Data checks run before training; also kept when the job failed on them. */
+  data_checks?: DataCheckReport | null;
 }
 
 export interface CreateJobRequest {
@@ -869,6 +999,8 @@ export interface DatasetProfile {
 export interface DatasetDetail extends Dataset {
   profile: DatasetProfile;
   preview: Record<string, number | string | null>[];
+  /** The newest data check of this file; null while `data_checks` is off or never checked. */
+  checks?: DataCheckReport | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -904,6 +1036,8 @@ export interface Policy {
   accuracy_window_hours?: number;
   accuracy_min_labels?: number;
   accuracy_action?: AccuracyAction;
+  /** What problems found by the data checks before training do (feature `data_checks`). */
+  data_check_policy?: DataCheckPolicy;
   updated_at: ISODateString | null;
   updated_by: string | null;
 }
@@ -987,7 +1121,8 @@ export type EventType =
   | "alert_channel.deleted"
   | "feature.changed"
   | "ai.settings_changed"
-  | "ai.disconnected";
+  | "ai.disconnected"
+  | "data_checks.failed";
 
 export interface Event {
   id: number;

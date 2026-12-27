@@ -1,9 +1,11 @@
-import { Anchor, BarChart3, Database, Trash2, TriangleAlert } from "lucide-react";
+import { Anchor, BarChart3, Database, ShieldCheck, Trash2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 import { SERIES } from "@/components/charts/chart-kit";
+import { DataChecksCard } from "@/components/data-checks/data-checks-card";
 import { formatActor } from "@/components/common/event-item";
+import { IfFeature } from "@/components/common/feature-gate";
 import { PermissionGate } from "@/components/common/permission-gate";
 import { ErrorState } from "@/components/common/states";
 import { TimeAgo } from "@/components/common/time-ago";
@@ -25,7 +27,13 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { buttonVariants } from "@/components/ui/button";
 import { toastError } from "@/lib/notify";
-import { useDataset, useDeleteDataset, useModel, useSetReference } from "@/lib/api/hooks";
+import {
+  useCheckDataset,
+  useDataset,
+  useDeleteDataset,
+  useModel,
+  useSetReference,
+} from "@/lib/api/hooks";
 import type { FeatureProfile } from "@/lib/api/types";
 import { formatNumber, formatPercent } from "@/lib/format";
 
@@ -59,6 +67,7 @@ export default function DatasetDetailPage() {
   const navigate = useNavigate();
   const [confirm, setConfirm] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const check = useCheckDataset(Number(id));
 
   if (ds.isError) return <ErrorState error={ds.error} onRetry={() => ds.refetch()} />;
   if (ds.isPending) return <Skeleton className="h-[480px] rounded-xl" />;
@@ -130,6 +139,48 @@ export default function DatasetDetailPage() {
             numeric features only; non-numeric or unused columns are dropped.
           </p>
         </div>
+      )}
+
+      {d.model_name && (
+        <IfFeature feature="data_checks">
+          {(() => {
+            const button = (
+              <PermissionGate capability="upload">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={check.isPending}
+                  onClick={async () => {
+                    try {
+                      const report = await check.mutateAsync();
+                      toast.success("Data checks done", { description: report.summary });
+                    } catch (err) {
+                      toastError(err, { title: "Couldn't check the dataset" });
+                    }
+                  }}
+                >
+                  <ShieldCheck /> {d.checks ? "Check again" : "Check against the reference"}
+                </Button>
+              </PermissionGate>
+            );
+            return d.checks ? (
+              <DataChecksCard
+                report={d.checks}
+                context="dataset"
+                action={button}
+                className="mb-4"
+              />
+            ) : (
+              <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4">
+                <p className="text-[13px] text-muted-foreground">
+                  Not checked yet. Data checks compare a file with the reference of its model:
+                  missing values, types, ranges and new classes.
+                </p>
+                {button}
+              </Card>
+            );
+          })()}
+        </IfFeature>
       )}
 
       <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

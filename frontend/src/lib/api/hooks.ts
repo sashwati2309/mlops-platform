@@ -31,6 +31,7 @@ export const qk = {
   versions: (name: string) => ["models", name, "versions"] as const,
   version: (name: string, v: number) => ["models", name, "versions", v] as const,
   card: (name: string, v: number) => ["models", name, "versions", v, "card"] as const,
+  lineage: (name: string, v?: number) => ["models", name, "lineage", v ?? "all"] as const,
   compare: (name: string, vs: number[]) => ["models", name, "compare", vs.join(",")] as const,
   traffic: (name: string, hours: number, bucket: number) =>
     ["models", name, "traffic", hours, bucket] as const,
@@ -192,6 +193,16 @@ export function useModelCard(name: string, version: number) {
   return useQuery({
     queryKey: qk.card(name, version),
     queryFn: () => api.getCard(name, version),
+    staleTime: MINUTE,
+  });
+}
+
+/** The lineage graph of a model, or of one version; off when `enabled` is false. */
+export function useLineage(name: string | undefined, version?: number, enabled = true) {
+  return useQuery({
+    queryKey: qk.lineage(name ?? "", version),
+    queryFn: () => api.getLineage(name!, version),
+    enabled: !!name && enabled,
     staleTime: MINUTE,
   });
 }
@@ -529,6 +540,16 @@ export function useDataset(id: number | undefined) {
     queryFn: () => api.getDataset(id!),
     enabled: !!id,
     staleTime: 5 * MINUTE,
+  });
+}
+
+export function useCheckDataset(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.checkDataset(id),
+    onSuccess: (checks) => {
+      qc.setQueryData<T.DatasetDetail>(qk.dataset(id), (d) => (d ? { ...d, checks } : d));
+    },
   });
 }
 

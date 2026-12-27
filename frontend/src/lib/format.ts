@@ -173,6 +173,7 @@ const JOB_TYPE_LABELS: Record<string, string> = {
   seed_demo: "Seed demo",
   batch_predict: "Batch predictions",
   accuracy_check: "Accuracy check",
+  tune: "Try all algorithms",
 };
 
 export function humanizeJobType(type: string): string {

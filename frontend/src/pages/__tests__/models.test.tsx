@@ -285,7 +285,8 @@ describe("Versions", () => {
     await findHeading("Version 4");
     expect(screen.getByRole("table", { name: /Confusion matrix/ })).toBeInTheDocument();
     expect(screen.getByText("Feature importance")).toBeInTheDocument();
-    expect(screen.getByText("Lineage")).toBeInTheDocument();
+    expect(screen.getByText("Training data")).toBeInTheDocument();
+    expect(await screen.findByText("Lineage")).toBeInTheDocument();
     // The gate's verdict comes from the retrain job; the auto-promotion adds no separate reason.
     expect(await screen.findByText("Promotion gate · Beat the champion")).toBeInTheDocument();
     expect(screen.getByText(/beats champion 0.887/)).toBeInTheDocument();

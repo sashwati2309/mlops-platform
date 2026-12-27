@@ -16,6 +16,8 @@ const PAGES: [string, string][] = [
   ["versions", "/models/iris-classifier/versions"],
   ["batch predictions", "/models/iris-classifier/batch"],
   ["model card", "/models/iris-classifier/versions/4/card"],
+  ["version with lineage", "/models/iris-classifier/versions/4"],
+  ["system map, lineage layer", "/map?model=iris-classifier&layer=lineage"],
   ["model monitoring", "/models/iris-classifier/monitoring"],
   ["policy", "/models/breast-cancer-screening/policy"],
   ["experiments", "/experiments"],

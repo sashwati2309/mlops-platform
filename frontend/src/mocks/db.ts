@@ -12,6 +12,7 @@ import {
   sampleRow,
   type DatasetDef,
 } from "./data/datasets";
+import { runDataChecks } from "./data-checks";
 import { DEFAULT_THRESHOLDS, featureDrift, predictionDrift } from "./data/drift";
 import {
   ADMIN,
@@ -106,6 +107,8 @@ interface JobRec extends T.Job {
   /** Applied when the job finishes (mutates state, returns result). */
   effect?: () => T.JobResult;
   startedMs: number | null;
+  /** A tune job's trials, published on the job as the search runs. */
+  tuning?: T.TuningResult;
 }
 
 interface RunRec extends T.RunDetail {
@@ -114,6 +117,8 @@ interface RunRec extends T.RunDetail {
 
 interface DatasetRec extends T.Dataset {
   createdMs: number;
+  /** The newest data check of this file (`datasets.checks`). */
+  checks?: T.DataCheckReport | null;
   rows: Record<string, number | string | null>[] | null;
   generator?: {
     def: DatasetDef;
@@ -410,6 +415,24 @@ const FEATURES: T.Feature[] = (
       true,
     ],
     [
+      "lineage",
+      "Lineage",
+      "Traces a version from its data and run to its predictions and drift reports.",
+      true,
+    ],
+    [
+      "data_checks",
+      "Data checks",
+      "Checks training data for missing values, wrong types, unusual ranges and new classes.",
+      true,
+    ],
+    [
+      "tuning",
+      "Try all algorithms",
+      "One job that trains several algorithms and settings and compares them.",
+      true,
+    ],
+    [
       "accuracy_alerts",
       "Accuracy alerts",
       "Alerts or retrains when live accuracy falls, not only when the input data drifts.",
@@ -468,6 +491,8 @@ export class MockDb {
   /** Failed sign-in timestamps per lower-cased email (login rate limiting). */
   loginFailures: Record<string, number[]> = {};
   private seq = { job: 0, report: 0, event: 0, user: 0, key: 0, dataset: 0, accuracy: 0 };
+  /** Every trial of a tune job, revealed one by one while it runs. */
+  private tuningTrials = new Map<number, T.TuningTrial[]>();
   private pendingEvents: Omit<T.Event, "id">[] = [];
 
   constructor(now = Date.now()) {
@@ -478,6 +503,7 @@ export class MockDb {
     this.buildDatasets();
     this.buildMiscHistory();
     this.finalizeHistory();
+    this.attachHistoricChecks();
   }
 
   // --- building ------------------------------------------------------------
@@ -611,6 +637,7 @@ export class MockDb {
       accuracy_window_hours: 24,
       accuracy_min_labels: 30,
       accuracy_action: "alert",
+      data_check_policy: "warn",
       updated_at: iso(createdMs + 10 * MIN),
       updated_by: ADMIN,
       ...story.policy,
@@ -1950,6 +1977,7 @@ export class MockDb {
       seed_demo: 9_000,
       batch_predict: 6_000,
       accuracy_check: 3_000,
+      tune: 30_000,
     };
     const job: JobRec = {
       id: ++this.seq.job,
@@ -1981,8 +2009,11 @@ export class MockDb {
   /** Decide a job's outcome up front, so logs can stream while it "runs". */
   private planJob(job: JobRec, m: ModelRec, forcedAccuracy?: number) {
     const r = rngFor("plan", job.id, m.name);
-    const trainPlan = (from: number) => {
-      const params = job.params as T.TrainJobParams;
+    const trainPlan = (
+      from: number,
+      chosen?: { algorithm: T.Algorithm; hyperparams: T.TrainJobParams["hyperparams"] },
+    ) => {
+      const params = { ...(job.params as T.TrainJobParams), ...chosen };
       const champ = m.versions.find((v) => v.aliases.includes("champion")) ?? null;
       const algorithm = params.algorithm ?? (champ?.algorithm as T.Algorithm) ?? "random_forest";
       const base = champ?.metrics.accuracy ?? 0.93;
@@ -2022,6 +2053,8 @@ export class MockDb {
           n_train: String(nTrain),
           n_test: String(Math.round(nTrain / 4)),
           n_production_rows: String(nProd),
+          "dataset.reference_dataset_id": String(m.referenceDatasetId ?? ""),
+          "dataset.n_production_rows": String(nProd),
         },
       };
       return {
@@ -2049,6 +2082,31 @@ export class MockDb {
       const plan = trainPlan(0);
       job.plannedLogs = plan.logs;
       job.effect = () => this.applyTrain(m, job, plan);
+      this.planChecks(job, m, plan.nProd);
+    } else if (job.type === "tune") {
+      const tuning = this.planTuning(job, m);
+      const best = tuning.trials[tuning.best_index!]!;
+      const plan = trainPlan(0.72, { algorithm: best.algorithm, hyperparams: best.hyperparams });
+      const trialLines: [number, string][] = tuning.trials.map((t, i) => [
+        0.05 + (0.65 * (i + 1)) / tuning.trials.length,
+        `INFO  Trial ${i + 1}/${tuning.trials.length} ${t.algorithm} ${Object.keys(t.hyperparams).length ? hyperString(t.hyperparams) : "defaults"}: ${tuning.metric} ${(t.metrics[tuning.metric] ?? 0).toFixed(4)}`,
+      ]);
+      job.plannedLogs = [
+        [0, "INFO  job claimed by driftwise-worker-1 (tune)"],
+        [
+          0.03,
+          `INFO  Tuning ${m.name}: ${tuning.algorithms.join(", ")}, up to ${tuning.max_trials} trial(s) each, ${tuning.search} search, ${tuning.time_budget_s}s budget, seed ${tuning.seed}, by ${tuning.metric}`,
+        ],
+        ...trialLines,
+        [
+          0.71,
+          `INFO  Best: ${best.algorithm} ${Object.keys(best.hyperparams).length ? hyperString(best.hyperparams) : "defaults"} (trial ${best.index + 1}); training it on all training rows`,
+        ],
+        ...plan.logs.filter(([f]) => f > 0),
+      ];
+      job.tuning = { ...tuning, trials: [], running: true };
+      job.effect = () => ({ ...this.applyTrain(m, job, plan), tuning });
+      this.planChecks(job, m, plan.nProd);
     } else if (job.type === "drift_check" || job.type === "retrain_pipeline") {
       const { shifts, windowHours } = driftPlan();
       const preview = this.makeReport(m, Date.now(), shifts, windowHours);
@@ -2074,6 +2132,7 @@ export class MockDb {
       if (willTrain && !preview.datasetDrift)
         driftLines.push([0.33, "INFO  force=true → retraining even though no drift was detected"]);
       job.plannedLogs = [...driftLines, ...(plan ? plan.logs : [])];
+      if (plan) this.planChecks(job, m, plan.nProd, 0.34);
       job.effect = () => {
         const report = this.makeReport(m, Date.now(), shifts, windowHours);
         this.reports.push(report);
@@ -2345,6 +2404,11 @@ export class MockDb {
       const elapsed = (now - (job.startedMs ?? now)) * speed;
       job.progress = round(Math.min(0.99, elapsed / job.durationMs), 3);
       job.logs = renderLogs(job.plannedLogs, job.durationMs, job.progress);
+      if (job.tuning) {
+        const all = this.tuningTrials.get(job.id) ?? [];
+        const done = Math.min(all.length, Math.floor(((job.progress - 0.05) / 0.65) * all.length));
+        job.result = { tuning: { ...job.tuning, trials: all.slice(0, Math.max(0, done)) } };
+      }
       if (elapsed >= job.durationMs)
         this.finishJob(job, (job.startedMs ?? now) + job.durationMs / speed);
     }
@@ -3007,6 +3071,479 @@ export class MockDb {
     };
   }
 
+  featureOn(key: T.FeatureKey): boolean {
+    return !!this.features.find((f) => f.key === key)?.enabled;
+  }
+
+  // --- data checks (core/data_checks.py) --------------------------------------
+
+  /** Drift in "drift units" per feature at a time: the story's, or traffic sent with drift. */
+  private shiftsAt(m: ModelRec, atMs: number): Record<string, number> {
+    const hoursAgo = Math.max(0, (this.bootMs - atMs) / H);
+    const fresh = m.injected && atMs - m.injected.at < m.policy.window_hours * H;
+    return Object.fromEntries(
+      m.def.features.map((f) => [
+        f.name,
+        Math.max(
+          m.story ? m.story.drift(hoursAgo, f.name) : 0,
+          fresh ? (m.injected!.features[f.name] ?? 0) : 0,
+        ),
+      ]),
+    );
+  }
+
+  /** The reference rows plus a sample of the labelled production rows a training would use. */
+  private trainingChecks(m: ModelRec, nProd: number, jobId: number, atMs: number) {
+    const ref = this.datasets.find((d) => d.id === m.referenceDatasetId);
+    const refRows = ref ? this.datasetRows(ref) : [];
+    const rng = rngFor("checks", m.name, jobId);
+    const shifts = this.shiftsAt(m, atMs);
+    const production = Array.from({ length: Math.min(nProd, 600) }, () => {
+      const cls = sampleClass(m.def, rng.float());
+      return { ...sampleRow(m.def, rng, cls, shifts), [m.def.target]: m.def.classNames[cls]! };
+    });
+    return runDataChecks({
+      rows: [...refRows, ...production],
+      features: m.def.features.map((f) => f.name),
+      target: m.def.target,
+      classNames: m.def.classNames,
+      reference: ref ? this.datasetProfile(ref) : null,
+      policy: m.policy.data_check_policy ?? "warn",
+      facts: {
+        source: "training",
+        checked_at: iso(atMs),
+        job_id: jobId,
+        model_name: m.name,
+        dataset_id: ref?.id ?? null,
+        reference_dataset_id: ref?.id ?? null,
+        n_rows: refRows.length + nProd,
+        n_reference_rows: refRows.length,
+        n_production_rows: nProd,
+      },
+    });
+  }
+
+  /** Data checks before a training job; a failed check under `block` fails the job early. */
+  private planChecks(job: JobRec, m: ModelRec, nProd: number, from = 0) {
+    if (!this.featureOn("data_checks")) return;
+    const report = this.trainingChecks(m, nProd, job.id, Date.now());
+    job.data_checks = report;
+    const at = from + 0.02;
+    const lines: [number, string][] = [
+      [at, `INFO  Data checks: ${report.status} ${report.summary}`],
+      ...report.checks.flatMap((c) =>
+        c.issues.map((i): [number, string] => [at, `WARN  Data check ${c.key}: ${i.message}`]),
+      ),
+    ];
+    const ref = this.datasets.find((d) => d.id === report.reference_dataset_id);
+    const record = () => {
+      if (ref) ref.checks = report;
+      if (report.status === "passed") return;
+      this.addEvent({
+        type: "data_checks.failed",
+        severity: report.status === "failed" ? "error" : "warning",
+        model_name: m.name,
+        title: `Data checks ${report.status === "failed" ? "stopped" : "warned about"} a training of ${m.displayName}`,
+        message: report.summary,
+        payload: { job_id: job.id, status: report.status, n_issues: report.n_issues },
+        actor: job.created_by,
+      });
+    };
+    if (report.status === "failed") {
+      const error = `Data checks failed and the policy blocks training: ${report.summary} See the data checks on this job, or set the model's data check policy to warn.`;
+      job.plannedLogs = [
+        ...job.plannedLogs.filter(([f]) => f < at),
+        ...lines,
+        [at + 0.01, `ERROR ${error}`],
+      ];
+      job.durationMs = Math.max(2_500, Math.round(job.durationMs * (at + 0.02)));
+      job.plannedLogs = job.plannedLogs.map(([f, l]) => [Math.min(1, f / (at + 0.02)), l]);
+      job.tuning = undefined;
+      job.effect = () => {
+        record();
+        throw new Error(error);
+      };
+      return;
+    }
+    job.plannedLogs = [...job.plannedLogs, ...lines].sort((a, b) => a[0] - b[0]);
+    const effect = job.effect;
+    job.effect = () => {
+      record();
+      return effect ? effect() : {};
+    };
+  }
+
+  /** Seeded history: the trainings of the story were checked as well. */
+  private attachHistoricChecks() {
+    if (!this.featureOn("data_checks")) return;
+    for (const job of [...this.jobs].sort((a, b) => a.createdMs - b.createdMs)) {
+      const m = this.model(job.model_name);
+      const v = m?.versions.find((x) => x.version === job.result?.version);
+      if (!m || !v || job.data_checks || job.status !== "succeeded") continue;
+      if (job.type !== "train" && job.type !== "retrain_pipeline") continue;
+      job.data_checks = this.trainingChecks(m, v.n_production_rows ?? 0, job.id, job.createdMs);
+      const ref = this.datasets.find((d) => d.id === job.data_checks!.reference_dataset_id);
+      if (ref) ref.checks = job.data_checks;
+    }
+  }
+
+  /** `POST /datasets/{id}/checks`: the file against its model's reference. */
+  checkDataset(ds: DatasetRec): T.DataCheckReport | "no_model" | "no_reference" {
+    const m = ds.model_name ? this.model(ds.model_name) : undefined;
+    if (!m) return "no_model";
+    const ref = this.datasets.find((d) => d.id === m.referenceDatasetId);
+    if (!ref) return "no_reference";
+    ds.checks = runDataChecks({
+      rows: this.datasetRows(ds),
+      features: m.def.features.map((f) => f.name),
+      target: m.def.target,
+      classNames: m.def.classNames,
+      reference: this.datasetProfile(ref),
+      policy: m.policy.data_check_policy ?? "warn",
+      facts: {
+        source: "dataset",
+        model_name: m.name,
+        dataset_id: ds.id,
+        reference_dataset_id: ref.id,
+        n_reference_rows: ref.n_rows,
+        n_production_rows: 0,
+      },
+    });
+    return ds.checks;
+  }
+
+  // --- tuning (core/tuning.py) -------------------------------------------------
+
+  private planTuning(job: JobRec, m: ModelRec): T.TuningResult {
+    const p = job.params as T.TuneJobParams;
+    const all: T.Algorithm[] = ["random_forest", "gradient_boosting", "logistic_regression"];
+    const algorithms = p.algorithms?.length ? [...new Set(p.algorithms)] : all;
+    const maxTrials = Math.max(1, Math.min(20, p.max_trials ?? 4));
+    const search = p.search ?? "grid";
+    const seed = p.seed ?? 42;
+    const rng = rngFor("tune", m.name, job.id, seed);
+    const space: Record<T.Algorithm, Record<string, (number | string | null)[]>> = {
+      random_forest: {
+        n_estimators: [100, 300],
+        max_depth: [null, 4, 8],
+        min_samples_leaf: [1, 3],
+        max_features: ["sqrt", 0.6],
+      },
+      gradient_boosting: {
+        n_estimators: [100, 200],
+        learning_rate: [0.05, 0.1, 0.2],
+        max_depth: [2, 3, 4],
+        subsample: [1, 0.8],
+      },
+      logistic_regression: { C: [0.1, 0.3, 1, 3, 10], class_weight: [null, "balanced"] },
+    };
+    const offset: Record<T.Algorithm, number> = {
+      random_forest: 0.004,
+      gradient_boosting: 0.002,
+      logistic_regression: -0.01,
+    };
+    const champ = m.versions.find((v) => v.aliases.includes("champion"));
+    const base = champ?.metrics.accuracy ?? 0.93;
+    const perAlgo = algorithms.map((a) => {
+      const seen = new Set<string>(["{}"]);
+      const list: Record<string, number | string | null>[] = [{}];
+      for (let tries = 0; list.length < maxTrials && tries < maxTrials * 20; tries++) {
+        const pick = Object.fromEntries(
+          Object.entries(space[a]).map(([k, vals]) => [k, vals[rng.int(0, vals.length - 1)]!]),
+        );
+        const key = JSON.stringify(pick);
+        if (!seen.has(key)) {
+          seen.add(key);
+          list.push(pick);
+        }
+      }
+      return list;
+    });
+    const trials: T.TuningTrial[] = [];
+    for (let round_ = 0; round_ < maxTrials; round_++)
+      algorithms.forEach((a, i) => {
+        const hyperparams = perAlgo[i]![round_];
+        if (!hyperparams) return;
+        const acc = round(Math.min(0.995, base + offset[a] + rng.range(-0.02, 0.015)));
+        trials.push({
+          index: trials.length,
+          algorithm: a,
+          hyperparams,
+          status: "ok",
+          metrics: metricsFor(
+            acc,
+            `${m.name}-tune-${job.id}-${trials.length}`,
+            m.def.classNames.length,
+          ),
+          fit_s: round(rng.range(0.04, 0.9), 3),
+          error: null,
+          eligible: false,
+          rank: null,
+          // The mock keeps no MLflow runs for trials: no link that would lead nowhere.
+          run_id: null,
+        });
+      });
+    this.tuningTrials.set(job.id, structuredClone(trials));
+    // Selection as in select_best: guardrails against the best trial, then the primary metric.
+    const metric = m.policy.promotion_metric;
+    const sign = isLowerBetter(metric) ? 1 : -1;
+    const tolerance = m.policy.guardrail_tolerance ?? 0.05;
+    const guards = m.policy.guardrail_metrics ?? [];
+    const best = Object.fromEntries(
+      guards.map((g) => {
+        const values = trials.map((t) => t.metrics[g]).filter((v): v is number => v !== undefined);
+        return [g, isLowerBetter(g) ? Math.min(...values) : Math.max(...values)];
+      }),
+    );
+    for (const t of trials)
+      t.eligible = guards.every((g) => {
+        const v = t.metrics[g];
+        if (v === undefined) return true;
+        return (isLowerBetter(g) ? v - best[g]! : best[g]! - v) <= tolerance + 1e-9;
+      });
+    const key = (t: T.TuningTrial) => [
+      t.eligible ? 0 : 1,
+      sign * (t.metrics[metric] ?? 0),
+      ...guards.map((g) => (isLowerBetter(g) ? 1 : -1) * (t.metrics[g] ?? 0)),
+      t.index,
+    ];
+    const ordered = [...trials].sort((a, b) => {
+      const [ka, kb] = [key(a), key(b)];
+      for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i]! - kb[i]!;
+      return 0;
+    });
+    ordered.forEach((t, i) => (t.rank = i + 1));
+    job.durationMs = 6_000 + 900 * trials.length;
+    const winner = ordered[0]!;
+    return {
+      metric,
+      search,
+      seed,
+      algorithms,
+      max_trials: maxTrials,
+      time_budget_s: p.time_budget_s ?? 300,
+      parent_run_id: runIdFor(m.name, "tune", job.id),
+      trials,
+      running: false,
+      n_trials: trials.length,
+      n_succeeded: trials.length,
+      n_failed: 0,
+      n_skipped: 0,
+      best_index: winner.index,
+      best_run_id: null,
+      notes: trials.some((t) => t.eligible)
+        ? []
+        : [
+            "No trial stayed within every guardrail of the best trial; the best by the primary metric was chosen.",
+          ],
+      n_fit_rows: Math.round(m.def.nRows * 0.6),
+      n_validation_rows: Math.round(m.def.nRows * 0.2),
+      search_s: round(
+        trials.reduce((a, t) => a + (t.fit_s ?? 0), 0),
+        3,
+      ),
+      budget_exhausted: false,
+    };
+  }
+
+  // --- lineage (services/lineage.py) -------------------------------------------
+
+  /** Predictions a version served: the hours it was champion, plus live rows. */
+  private served(m: ModelRec, v: VersionRec) {
+    const promotions = m.versions
+      .filter((x) => x.promotedMs !== null)
+      .sort((a, b) => a.promotedMs! - b.promotedMs!);
+    let count = 0;
+    let labelled = 0;
+    let first: number | null = null;
+    let last: number | null = null;
+    if (v.promotedMs !== null) {
+      const next = promotions.find((x) => x.promotedMs! > v.promotedMs!)?.promotedMs ?? Infinity;
+      for (const b of m.buckets)
+        if (b.count && b.t + H > v.promotedMs && b.t < next) {
+          count += b.count;
+          labelled += b.labeled;
+          first ??= Math.max(b.t, v.promotedMs);
+          last = Math.min(b.t + H, next, Date.now());
+        }
+    }
+    for (const p of m.live)
+      if (p.model_version === v.version) {
+        count++;
+        if (p.label) labelled++;
+        const t = Date.parse(p.created_at);
+        first = first === null ? t : Math.min(first, t);
+        last = last === null ? t : Math.max(last, t);
+      }
+    return { count, labelled, first, last };
+  }
+
+  lineage(m: ModelRec, version?: number): T.LineageGraph {
+    const nodes = new Map<string, T.LineageNode>();
+    const edges: T.LineageEdge[] = [];
+    const node = (
+      n: Omit<T.LineageNode, "details" | "timestamp" | "link" | "status"> & Partial<T.LineageNode>,
+    ) => {
+      if (!nodes.has(n.id))
+        nodes.set(n.id, { timestamp: null, link: null, status: null, details: {}, ...n });
+      return n.id;
+    };
+    const edge = (source: string, target: string, kind: T.LineageEdge["kind"]) => {
+      if (!edges.some((e) => e.source === source && e.target === target && e.kind === kind))
+        edges.push({ source, target, kind });
+    };
+    const newest = [...m.versions].sort((a, b) => b.version - a.version);
+    const chosen =
+      version !== undefined ? newest.filter((v) => v.version === version) : newest.slice(0, 20);
+    const perVersion = version !== undefined ? 10 : 3;
+    const reportNode = (r: ReportRec) =>
+      node({
+        id: `drift_report:${r.id}`,
+        kind: "drift_report",
+        label: `Drift report #${r.id}`,
+        timestamp: iso(r.t),
+        link: `/monitoring/reports/${r.id}`,
+        status: r.datasetDrift ? "drift" : "no_drift",
+        details: {
+          drift_share: r.share,
+          n_drifted: r.nDrifted,
+          n_features: r.features.length,
+          version: r.version,
+        },
+      });
+    for (const v of [...chosen].reverse()) {
+      const vid = node({
+        id: `version:${v.version}`,
+        kind: "version",
+        label: `v${v.version}`,
+        timestamp: v.created_at,
+        link: `/models/${m.name}/versions/${v.version}`,
+        status: v.aliases.includes("champion") ? "champion" : v.status,
+        details: { algorithm: v.algorithm, trigger: v.trigger, metrics: v.metrics },
+      });
+      const upstream: string[] = [];
+      const datasetId = Number(v.params["dataset.reference_dataset_id"] ?? m.referenceDatasetId);
+      const ds = this.datasets.find((d) => d.id === datasetId);
+      if (datasetId)
+        upstream.push(
+          node({
+            id: `dataset:${datasetId}`,
+            kind: "dataset",
+            label: ds?.name ?? `Dataset #${datasetId}`,
+            timestamp: ds?.created_at ?? null,
+            link: ds ? `/datasets/${ds.id}` : null,
+            status: ds ? (ds.checks?.status ?? null) : "deleted",
+            details: { rows: ds?.n_rows ?? null, role: "reference" },
+          }),
+        );
+      if (v.n_production_rows)
+        upstream.push(
+          node({
+            id: `feedback:${v.version}`,
+            kind: "feedback",
+            label: "Labelled predictions",
+            link: `/models/${m.name}/predictions`,
+            details: { rows: v.n_production_rows },
+          }),
+        );
+      let producedBy = vid;
+      if (v.run_id) {
+        const run = node({
+          id: `run:${v.run_id}`,
+          kind: "run",
+          label: `MLflow run ${v.run_id.slice(0, 8)}`,
+          timestamp: v.created_at,
+          link: `/runs/${v.run_id}`,
+          details: { run_id: v.run_id },
+        });
+        edge(run, vid, "registered");
+        producedBy = run;
+      }
+      const job = this.jobs.find(
+        (j) =>
+          j.model_name === m.name &&
+          j.status === "succeeded" &&
+          ["train", "retrain_pipeline", "tune"].includes(j.type) &&
+          j.result?.version === v.version,
+      );
+      if (job) {
+        const labels: Record<string, string> = {
+          train: "Training",
+          retrain_pipeline: "Retrain pipeline",
+          tune: "Tuning",
+        };
+        const jid = node({
+          id: `job:${job.id}`,
+          kind: "job",
+          label: `${labels[job.type]} job #${job.id}`,
+          timestamp: job.started_at ?? job.created_at,
+          link: `/jobs/${job.id}`,
+          status: job.status,
+          details: {
+            type: job.type,
+            trigger: job.trigger,
+            data_checks: job.data_checks?.status ?? null,
+          },
+        });
+        edge(jid, producedBy, producedBy === vid ? "produced" : "logged");
+        producedBy = jid;
+        const reportId =
+          (job.params as { drift_report_id?: number }).drift_report_id ??
+          (job.type === "retrain_pipeline" ? job.result?.report_id : undefined);
+        const report = this.reports.find((r) => r.id === reportId && r.model === m.name);
+        if (report) {
+          reportNode(report);
+          edge(`drift_report:${report.id}`, jid, "triggered");
+        }
+      }
+      for (const u of upstream) edge(u, producedBy, "trained");
+      const served = this.served(m, v);
+      let from = vid;
+      if (served.count) {
+        from = node({
+          id: `predictions:${v.version}`,
+          kind: "predictions",
+          label: `${served.count.toLocaleString("en-US")} predictions`,
+          timestamp: served.last === null ? null : iso(served.last),
+          link: `/models/${m.name}/predictions`,
+          details: {
+            count: served.count,
+            labelled: served.labelled,
+            first: served.first === null ? null : iso(served.first),
+            last: served.last === null ? null : iso(served.last),
+          },
+        });
+        edge(vid, from, "served");
+      }
+      const reports = this.reports
+        .filter((r) => r.model === m.name && r.version === v.version)
+        .sort((a, b) => b.t - a.t);
+      for (const r of reports.slice(0, perVersion)) edge(from, reportNode(r), "checked");
+      if (reports.length > perVersion) {
+        const hidden = reports.length - perVersion;
+        edge(
+          from,
+          node({
+            id: `more_reports:${v.version}`,
+            kind: "drift_report",
+            label: `${hidden} older drift report${hidden === 1 ? "" : "s"}`,
+            link: `/models/${m.name}/monitoring`,
+            details: { count: hidden },
+          }),
+          "checked",
+        );
+      }
+    }
+    return {
+      model_name: m.name,
+      version: version ?? null,
+      nodes: [...nodes.values()],
+      edges,
+      truncated: version === undefined && newest.length > chosen.length,
+      generated_at: iso(Date.now()),
+    };
+  }
+
   job(j: JobRec): T.Job {
     const {
       createdMs: _a,
@@ -3014,6 +3551,7 @@ export class MockDb {
       plannedLogs: _c,
       effect: _d,
       startedMs: _e,
+      tuning: _f,
       ...rest
     } = j;
     return rest;
