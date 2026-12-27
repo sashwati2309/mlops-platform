@@ -27,9 +27,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VIRTUAL_ENV=/opt/venv
 
 WORKDIR /src
-# backend/requirements.lock is used as constraints: the libraries a model depends on get the same
-# versions as in the platform. docker/notebooks/requirements.in lists what the workspace adds.
-COPY backend/requirements.lock docker/notebooks/requirements.in ./
+# docker/notebooks/requirements.in lists what the workspace adds. docker/notebooks/requirements.lock
+# pins the whole tree and was compiled with backend/requirements.lock as constraints, so the
+# libraries a model depends on get the same versions as in the platform. Refresh both locks together
+# (backend/README.md, "Lock files").
+COPY docker/notebooks/requirements.in docker/notebooks/requirements.lock ./
 COPY clients/python/pyproject.toml clients/python/README.md ./client/
 COPY clients/python/src ./client/src
 RUN --mount=type=secret,id=extra_ca,required=false \

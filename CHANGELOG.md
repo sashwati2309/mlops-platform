@@ -85,6 +85,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   MLflow and scikit-learn, and three example notebooks. It binds to `127.0.0.1`, always needs a token
   or password and gets no platform secrets. With `DRIFTWISE_NOTEBOOK_URL` and the switch *Notebooks*
   on, the console links to it and offers "Open in notebook" code for models and datasets.
+  The image installs from its own lock (`docker/notebooks/requirements.lock`), compiled against the
+  backend's lock so shared libraries have the platform's versions.
 
 ### Changed
 

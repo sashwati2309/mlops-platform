@@ -242,6 +242,21 @@ uv pip compile backend/pyproject.toml --extra postgres --extra dev --universal -
 Add `--upgrade-package <name>` to bump a single dependency (for example after a security
 advisory) while keeping everything else where it is.
 
+The optional JupyterLab image has a third lock, `docker/notebooks/requirements.lock`, which
+`docker/notebooks.Dockerfile` installs with (`--constraint requirements.lock -r requirements.in
+./client`). It is compiled with `backend/requirements.lock` as constraints, so MLflow,
+scikit-learn, pandas and NumPy match the platform and a model trained in a notebook loads the same
+way in Driftwise. Refresh it right after the two backend locks, from the repository root:
+
+```bash
+uv pip compile docker/notebooks/requirements.in clients/python/pyproject.toml \
+  -c backend/requirements.lock --universal --python-version 3.12 \
+  -o docker/notebooks/requirements.lock
+```
+
+`tests/unit/test_notebooks_profile.py` fails when a package pinned in both locks has two different
+versions.
+
 ## Database migrations
 
 Migrations live in `src/driftwise/db/alembic` (shipped inside the package). They run on start-up

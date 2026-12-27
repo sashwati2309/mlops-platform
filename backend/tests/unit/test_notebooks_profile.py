@@ -92,6 +92,36 @@ def test_the_examples_only_use_what_the_image_installs() -> None:
         assert re.search(rf"^{package}\b", wanted, flags=re.M), package
 
 
+# ---------------------------------------------------------------------------------- lock file
+def _pins(path: Path) -> dict[str, set[str]]:
+    """``name -> versions`` of a uv lock (a universal lock may pin one name per marker)."""
+    pins: dict[str, set[str]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if found := re.match(r"^([A-Za-z0-9_.-]+)==([^\s;]+)", line):
+            pins.setdefault(found[1].lower(), set()).add(found[2])
+    return pins
+
+
+def test_the_image_installs_from_its_own_lock() -> None:
+    lock = REPO / "docker" / "notebooks" / "requirements.lock"
+    header = lock.read_text(encoding="utf-8").splitlines()[1]
+    # The command that refreshes it is in the file itself (and in backend/README.md).
+    assert "uv pip compile docker/notebooks/requirements.in clients/python/pyproject.toml" in header
+    assert "-c backend/requirements.lock" in header
+    pins = _pins(lock)
+    for package in ("jupyterlab", "mlflow", "scikit-learn", "pandas", "matplotlib", "httpx"):
+        assert len(pins.get(package, ())) == 1, package
+    # Everything the platform also runs gets the platform's version.
+    platform = _pins(REPO / "backend" / "requirements.lock")
+    differ = {n: v for n, v in pins.items() if n in platform and not v <= platform[n]}
+    assert not differ, differ
+    dockerfile = (REPO / "docker" / "notebooks.Dockerfile").read_text(encoding="utf-8")
+    copied = [line for line in dockerfile.splitlines() if line.startswith("COPY")]
+    assert "COPY docker/notebooks/requirements.in docker/notebooks/requirements.lock ./" in copied
+    assert "--constraint requirements.lock" in dockerfile
+    assert not any("backend/requirements.lock" in line for line in copied), copied
+
+
 # ------------------------------------------------------------------------------- start script
 def _start_module() -> ModuleType:
     path = REPO / "docker" / "notebooks" / "start.py"

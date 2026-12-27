@@ -1018,3 +1018,19 @@ optional env entries per backend pod. By hand: a short `encryptionKey` and
 `config.DRIFTWISE_ENCRYPTION_KEY` are refused by the schema; empty values put no `encryption-*` key in
 the Secret; `encryptionOldKeys` renders comma-separated; changing the key changes
 `checksum/secret` (pods restart). **Not run:** `scripts/test-helm.sh` (needs kind and the images).
+
+**3. Notebooks image lock.** `docker/notebooks/requirements.lock` (compiled with
+`uv pip compile docker/notebooks/requirements.in clients/python/pyproject.toml -c backend/requirements.lock
+--universal --python-version 3.12 -o docker/notebooks/requirements.lock`, uv 0.14.0);
+`docker/notebooks.Dockerfile` now copies it and uses it as the only constraint (it already carries the
+backend pins). Shared libraries match the platform (mlflow 3.19.0, scikit-learn 1.10.0, pandas 3.1.2,
+numpy 2.5.5, httpx 0.29.0); jupyterlab 4.7.0. Refresh documented in `backend/README.md` ("Dependency
+lock files"), right after the two backend locks. CHANGELOG notes it under the JupyterLab entry.
+**Tests:** `test_notebooks_profile.py::test_the_image_installs_from_its_own_lock` (header holds the
+compile command; the five packages and httpx pinned once; every package pinned in both locks has the
+platform's version; the Dockerfile copies the lock and no longer the backend lock).
+**Ran:** the new test and the whole file (17 passed, 1 skipped: needs jupyter_server); a real install
+of the image's set into a throwaway Python 3.12 venv (`uv pip install --constraint
+docker/notebooks/requirements.lock -r docker/notebooks/requirements.in ./clients/python`), then
+`jupyter lab --version` (4.7.0) and the Dockerfile's import check, OK. **Not run:** the Docker build
+(coordinator builds the image).
