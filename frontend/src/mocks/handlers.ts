@@ -33,7 +33,7 @@ type Via = "session" | "api_key";
 const SESSION_ONLY = /\/api\/v1\/(api-keys|users|alert-channels|auth\/password)(\/|$)/;
 
 /** Write routes open to `predict` keys (`@predict_access` in the API); other writes need `full`. */
-const PREDICT_ROUTES = /\/(predict|feedback)$/;
+const PREDICT_ROUTES = /\/(predict|feedback|explain|batch-predictions)$/;
 const ACCESS_RANK: Record<T.ApiKeyAccess, number> = { read: 0, predict: 1, full: 2 };
 
 function error(

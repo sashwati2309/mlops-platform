@@ -570,7 +570,8 @@ container after `make demo` and `make mcp` (key needed, limited keys, the switch
 The Helm chart does not contain the MCP server. Actions with confirmation are for later.
 **Next / caveats:** the image was not built here: run `docker compose --profile mcp build mcp`, then `make demo`
 and `make mcp`. The Helm chart does not contain the MCP server. Actions with confirmation are for later.
-### X-10a — Model cards  (2026-12-27, branch `local/x-cards`)
+
+### X-10a — Model cards  (2026-12-27, branch `release/15-model-insight`)
 **What:** feature `model_cards`: page `/models/:name/versions/:version/card`, `GET
 …/versions/{v}/card?format=json|md`, `PUT /models/{name}/card`, table `model_card_texts` (migration
 `0009`), event `model.card_updated`. The demo models have texts.
@@ -584,7 +585,7 @@ light theme (`globals.css` limits the dark tokens to screens).
 **Tests:** `test_model_cards.py`, `model-card.test.tsx`, `e2e/model-tools.spec.ts`.
 **Next / caveats:** the texts have no version history.
 
-### X-10b — "Why this prediction?"  (2026-12-27, branch `local/x-cards`)
+### X-10a — "Why this prediction?"  (2026-12-27, branch `release/15-model-insight`)
 **What:** feature `explanations`: `core/explain.py`, `POST /models/{name}/explain`, a chart in the
 Playground and in the new details dialog of the prediction log.
 **Why:** a single prediction can be questioned, and global feature importance does not answer that.
@@ -594,13 +595,13 @@ difference. `explain_row` takes a frame and a function that returns one number p
 covers regression, text and missing inputs; tests prove that with plain scikit-learn pipelines. The
 service passes the probability of the predicted class, as the API has only classifiers with numeric
 inputs. Limits: 200 samples, 20,000 scored rows, no new chunk after 10 s. 30 inputs take about 0.1 s.
-Same role as `predict`. Versions other than the champion are loaded for each request and not cached.
+Same role and API key level as `predict`. Versions other than the champion are loaded for each request and not cached.
 **Tests:** `test_explain.py` (linear model and an interaction with known answers), `test_explanations.py`,
 `explanations.test.tsx`, `e2e/model-tools.spec.ts`.
 **Next / caveats:** when regression models arrive, `services/explanations.py` must pass the predicted
 value instead of a probability, and `Contribution.value` must allow text and null.
 
-### X-10c — Batch predictions  (2026-12-27, branch `local/x-cards`)
+### X-10c — Batch predictions  (2026-12-27, branch `release/15-model-insight`)
 **What:** feature `batch_scoring`: `services/batch.py`, job type `batch_predict`, `POST
 /batch-predictions`, `GET /batch-predictions/{job_id}/download`, page `/models/:name/batch` (from the
 Playground and the model menu), setting `DRIFTWISE_BATCH_RETENTION_DAYS`. No migration.

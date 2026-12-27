@@ -8,7 +8,7 @@ from fastapi import APIRouter, File, Form, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from driftwise.api.deps import CtxDep, Editor, SessionDep, require_feature
+from driftwise.api.deps import CtxDep, Editor, SessionDep, predict_access, require_feature
 from driftwise.api.routers.jobs import job_out
 from driftwise.api.schemas.common import error_responses
 from driftwise.api.schemas.jobs import Job
@@ -29,6 +29,7 @@ router = APIRouter(
     summary="Score a CSV",
     responses=error_responses(401, 403, 404, 409, 413, 422),
 )
+@predict_access
 async def create_batch(
     principal: Editor,
     ctx: CtxDep,

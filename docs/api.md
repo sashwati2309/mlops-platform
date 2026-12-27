@@ -58,7 +58,7 @@ A key also has an **access level**, which only ever narrows that role, and an op
 | `access` | Allows |
 |---|---|
 | `read` | Every `GET` route the role allows |
-| `predict` | Also `POST …/predict`, `POST /predictions/{id}/feedback` and `POST /models/{name}/feedback` |
+| `predict` | Also `POST …/predict`, `POST …/explain`, `POST /batch-predictions`, `POST /predictions/{id}/feedback` and `POST /models/{name}/feedback` |
 | `full` | Everything the role allows. The default, and what keys from before version 1.1 have |
 
 A call above the level answers `403 insufficient_scope` with `required_access` and `key_access` in

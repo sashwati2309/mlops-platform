@@ -229,6 +229,7 @@ const DOING: Record<JobType, string> = {
   drift_check: "Checking for drift:",
   simulate_traffic: "Sending test traffic to",
   seed_demo: "Creating the demo",
+  batch_predict: "Scoring a file with",
 };
 
 /** The one sentence in the middle of the map: the most important thing that happens now. */

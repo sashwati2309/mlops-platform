@@ -2244,7 +2244,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2335,7 +2335,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3196,7 +3196,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3754,7 +3754,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3864,7 +3864,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
@@ -7587,13 +7587,21 @@
             "title": "Id"
           },
           "type": {
-            "type": "string",
-            "enum": [
-              "train",
-              "drift_check",
-              "retrain_pipeline",
-              "simulate_traffic",
-              "seed_demo"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "train",
+                  "drift_check",
+                  "retrain_pipeline",
+                  "simulate_traffic",
+                  "seed_demo"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "batch_predict"
+              }
             ],
             "title": "Type"
           },

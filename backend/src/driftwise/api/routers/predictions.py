@@ -83,6 +83,7 @@ def predict(
     dependencies=[require_feature("explanations")],
     responses=error_responses(401, 403, 404, 409, 422),
 )
+@predict_access
 def explain(
     name: str, body: ExplainRequest, _: Editor, ctx: CtxDep, session: SessionDep
 ) -> Explanation:

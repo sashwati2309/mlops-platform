@@ -377,6 +377,8 @@ SESSION_ONLY = {
 #: conscious decision (``@predict_access`` on the route).
 PREDICT_ACCESS = {
     ("POST", f"{API}/models/{{name}}/predict"),
+    ("POST", f"{API}/models/{{name}}/explain"),
+    ("POST", f"{API}/batch-predictions"),
     ("POST", f"{API}/predictions/{{prediction_id}}/feedback"),
     ("POST", f"{API}/models/{{name}}/feedback"),
 }
