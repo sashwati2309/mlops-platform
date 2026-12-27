@@ -842,6 +842,103 @@ export const handlers = [
       return HttpResponse.json(db.version(m, v, true));
     }),
   ),
+  // --- shadow tests (X-09) ------------------------------------------------------
+  http.get(
+    `${API}/models/:name/shadow-tests`,
+    route<{ name: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      const url = new URL(request.url);
+      const version = Number(url.searchParams.get("version") ?? 0);
+      const status = url.searchParams.get("status");
+      const items = db.shadowTests
+        .filter((t) => t.modelName === m.name)
+        .map((t) => db.shadowTest(t))
+        .filter((t) => (!version || t.version === version) && (!status || t.status === status))
+        .sort((a, b) => b.id - a.id);
+      return HttpResponse.json(paginate(items, url));
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/shadow-tests`,
+    route<{ name: string }, T.ShadowTestCreate>("editor", ({ db, params, body, user }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const m = db.model(params.name);
+      if (!m) return notFound(`Model '${params.name}'`);
+      if (m.archivedMs !== null) return modelArchived(m.name);
+      if (!(body.sample_rate > 0 && body.sample_rate <= 1))
+        return error(422, "validation_error", "sample_rate must be above 0 and at most 1.");
+      if (body.max_requests != null && !(body.max_requests >= 1))
+        return error(422, "validation_error", "max_requests must be at least 1.");
+      if (body.ends_at && Date.parse(body.ends_at) <= Date.now())
+        return error(422, "invalid_shadow_test", "ends_at must be in the future");
+      const v = m.versions.find((x) => x.version === body.version);
+      if (!v) return notFound(`Version ${body.version} of '${m.name}'`);
+      const champion = m.versions.find((x) => x.aliases.includes("champion"));
+      if (!champion)
+        return error(409, "no_champion", `Model '${m.name}' has no champion to compare with`);
+      if (champion.version === v.version)
+        return error(
+          409,
+          "shadow_is_champion",
+          `v${v.version} is the champion; shadow-test another version`,
+        );
+      const running = db.runningShadow(m);
+      if (running)
+        return error(
+          409,
+          "shadow_running",
+          `Shadow test #${running.id} of v${running.version} is still running; stop it first`,
+          { test_id: running.id },
+        );
+      const rec = db.startShadow(m, body, user.email);
+      return HttpResponse.json(db.shadowTest(rec), { status: 201 });
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/shadow-tests/:id`,
+    route<{ name: string; id: string }>("viewer", ({ db, params }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const rec = db.shadowTests.find(
+        (t) => t.modelName === params.name && t.id === Number(params.id),
+      );
+      if (!rec) return notFound(`Shadow test ${params.id} of '${params.name}'`);
+      return HttpResponse.json(db.shadowTest(rec));
+    }),
+  ),
+  http.post(
+    `${API}/models/:name/shadow-tests/:id/stop`,
+    route<{ name: string; id: string }>("editor", ({ db, params, user }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const rec = db.shadowTests.find(
+        (t) => t.modelName === params.name && t.id === Number(params.id),
+      );
+      if (!rec) return notFound(`Shadow test ${params.id} of '${params.name}'`);
+      if (rec.status !== "running")
+        return error(409, "shadow_not_running", `Shadow test #${rec.id} is already ${rec.status}`);
+      db.finishShadow(rec, "manual", user.email);
+      return HttpResponse.json(db.shadowTest(rec));
+    }),
+  ),
+  http.get(
+    `${API}/models/:name/shadow-tests/:id/rows`,
+    route<{ name: string; id: string }>("viewer", ({ db, params, request }) => {
+      const off = featureOff(db, "shadow");
+      if (off) return off;
+      const rec = db.shadowTests.find(
+        (t) => t.modelName === params.name && t.id === Number(params.id),
+      );
+      if (!rec) return notFound(`Shadow test ${params.id} of '${params.name}'`);
+      const url = new URL(request.url);
+      const rows = db.shadowRowList(rec, url.searchParams.get("disagreements") === "true");
+      return HttpResponse.json(paginate(rows, url));
+    }),
+  ),
   http.get(
     `${API}/models/:name/versions/:v/card`,
     route<{ name: string; v: string }>("viewer", ({ db, params, request }) => {

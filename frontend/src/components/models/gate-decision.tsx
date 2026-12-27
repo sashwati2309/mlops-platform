@@ -1,4 +1,4 @@
-import { CheckCircle2, ShieldAlert, ShieldX, XCircle } from "lucide-react";
+import { CheckCircle2, Ghost, ShieldAlert, ShieldX, XCircle } from "lucide-react";
 import { MetricDelta } from "@/components/common/metric-delta";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,6 +25,7 @@ export const DECISION_COPY: Readonly<Record<string, { title: string; tone: Tone 
   guardrail_failed: { title: "Failed a guardrail", tone: "danger" },
   below_floor: { title: "Below the metric floor", tone: "danger" },
   metric_missing: { title: "Promotion metric missing", tone: "danger" },
+  shadow_not_passed: { title: "Waiting for a shadow test", tone: "info" },
 };
 
 export function decisionCopy(reason: string): { title: string; tone: Tone } {
@@ -120,9 +121,11 @@ export function GateDecisionCard({
     ? CheckCircle2
     : d.reason === "guardrail_failed"
       ? ShieldAlert
-      : copy.tone === "danger"
-        ? XCircle
-        : ShieldX;
+      : d.reason === "shadow_not_passed"
+        ? Ghost
+        : copy.tone === "danger"
+          ? XCircle
+          : ShieldX;
   const cells: [string, React.ReactNode, string?][] = [
     [`Candidate · ${metricLabel(d.metric)}`, formatMetric(d.metric, d.candidate_value)],
     [
@@ -144,7 +147,9 @@ export function GateDecisionCard({
                 ? "bg-success-soft text-success"
                 : copy.tone === "danger"
                   ? "bg-danger-soft text-danger"
-                  : "bg-warning-soft text-warning",
+                  : copy.tone === "info"
+                    ? "bg-info-soft text-info"
+                    : "bg-warning-soft text-warning",
             )}
           >
             <Icon className="size-4" aria-hidden />
@@ -172,6 +177,20 @@ export function GateDecisionCard({
               Guardrails — the candidate must not regress on these beyond the allowed amount
             </p>
             <GuardrailTable guardrails={d.guardrails} />
+          </div>
+        )}
+        {d.shadow && (
+          <div className="rounded-lg border border-border bg-subtle px-3.5 py-3 text-[13px]">
+            <p className="font-medium">
+              Shadow test {d.shadow.passed ? "passed" : "not passed"}
+              {d.shadow.test_id != null && (
+                <span className="font-normal text-muted-foreground"> · #{d.shadow.test_id}</span>
+              )}
+            </p>
+            <p className="mt-0.5 text-muted-foreground">
+              The policy requires a passed shadow test against the champion
+              {d.shadow.message ? `: ${d.shadow.message}.` : "."}
+            </p>
           </div>
         )}
         {footer}

@@ -40,6 +40,7 @@ const ROUTES: { path: string; as?: Role }[] = [
   { path: "/models/iris-classifier/versions/4/card" },
   { path: "/models/iris-classifier/batch" },
   { path: "/map?model=iris-classifier&layer=lineage" },
+  { path: "/models/breast-cancer-screening/versions/4" },
   { path: "/models/iris-classifier/compare?versions=3,4,5" },
   { path: "/experiments" },
   { path: "/jobs" },

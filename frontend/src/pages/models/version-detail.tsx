@@ -18,6 +18,7 @@ import { StatusBadge } from "@/components/common/status-badge";
 import { TimeAgo } from "@/components/common/time-ago";
 import { LineageView } from "@/components/lineage/lineage-view";
 import { GateDecisionCard } from "@/components/models/gate-decision";
+import { ShadowPanel } from "@/components/models/shadow-panel";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -188,7 +189,13 @@ export default function VersionDetailPage() {
                 ? "Promoted"
                 : decision.promote
                   ? "Passed the gate"
-                  : "Rejected"
+                  : decision.reason === "shadow_not_passed"
+                    ? v.status === "rejected"
+                      ? "Rejected after its shadow test"
+                      : v.promoted_at
+                        ? "Promoted after its shadow test"
+                        : "Waiting for its shadow test"
+                    : "Rejected"
             }
             action={
               <Button variant="ghost" size="xs" asChild>
@@ -199,6 +206,14 @@ export default function VersionDetailPage() {
             }
           />
         </div>
+      )}
+
+      {model.data && (
+        <IfFeature feature="shadow">
+          <div className="mb-4">
+            <ShadowPanel model={model.data} version={v.version} />
+          </div>
+        </IfFeature>
       )}
 
       {(v.promoted_at || (!decision && v.reason)) && (

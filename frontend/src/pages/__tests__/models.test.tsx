@@ -105,7 +105,14 @@ describe("Model detail", () => {
     const m = getDb().model("breast-cancer-screening")!;
     expect(m.versions.find((v) => v.version === 4)!.aliases).toContain("champion");
     expect(m.versions.find((v) => v.version === 3)!.aliases).toContain("previous");
-    expect(getDb().events.at(-1)!.message).toBe("Clinical sign-off");
+    expect(getDb().events.findLast((e) => e.type === "model.promoted")!.message).toBe(
+      "Clinical sign-off",
+    );
+    // Its shadow test has nothing left to compare once it is the champion.
+    expect(getDb().events.at(-1)).toMatchObject({
+      type: "shadow.stopped",
+      payload: { reason: "promoted" },
+    });
   });
 
   it("renders the versions timeline and rolls back", async () => {

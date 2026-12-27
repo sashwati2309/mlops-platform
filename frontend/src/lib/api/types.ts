@@ -547,7 +547,8 @@ export type PromotionReason =
   | "below_floor"
   | "did_not_beat_champion"
   | "metric_missing"
-  | "guardrail_failed";
+  | "guardrail_failed"
+  | "shadow_not_passed";
 
 /**
  * One secondary metric the candidate must not regress on (W4 contract §7). `tolerance` is the
@@ -572,6 +573,19 @@ export interface PromotionDecision {
   delta: number | null;
   /** Present when the policy has guardrail metrics and there was a champion to compare with. */
   guardrails?: GuardrailCheck[];
+  /** Present when the policy requires a passed shadow test and there was a champion. */
+  shadow?: GateShadow | null;
+}
+
+/** The shadow test the gate looked at (`decision.shadow` in a train job result). */
+export interface GateShadow {
+  required: boolean;
+  test_id: number | null;
+  rule: ShadowRule;
+  passed: boolean;
+  reason: ShadowReason | null;
+  message: string;
+  checks?: ShadowCheck[];
 }
 
 export interface TrainJobParams {
@@ -683,6 +697,8 @@ export interface JobResult {
   metrics?: Metrics;
   decision?: PromotionDecision;
   promoted?: boolean;
+  /** Shadow test the gate started for this candidate (decision `shadow_not_passed`). */
+  shadow_test_id?: number | null;
   // drift_check
   report_id?: number;
   dataset_drift?: boolean;
@@ -1088,6 +1104,14 @@ export interface Policy {
   accuracy_action?: AccuracyAction;
   /** What problems found by the data checks before training do (feature `data_checks`). */
   data_check_policy?: DataCheckPolicy;
+  /** The gate also wants a passed shadow test (older APIs omit the shadow fields). */
+  require_shadow?: boolean;
+  shadow_min_samples?: number;
+  /** 0 does not check agreement. */
+  shadow_min_agreement?: number;
+  /** 0 does not check accuracy. */
+  shadow_min_labeled?: number;
+  shadow_min_accuracy_delta?: number;
   updated_at: ISODateString | null;
   updated_by: string | null;
 }
@@ -1173,7 +1197,10 @@ export type EventType =
   | "ai.settings_changed"
   | "ai.disconnected"
   | "data_checks.failed"
-  | "demo.started";
+  | "demo.started"
+  | "shadow.started"
+  | "shadow.stopped"
+  | "shadow.completed";
 
 export interface Event {
   id: number;
@@ -1332,3 +1359,111 @@ export type AssistantEvent =
   | { event: "delta"; data: { text: string } }
   | { event: "error"; data: { code: string; message: string } }
   | { event: "done"; data: { message: ChatMessage } };
+
+// ---------------------------------------------------------------------------
+// Shadow tests (X-09)
+// ---------------------------------------------------------------------------
+
+export type ShadowStatus = "running" | "stopped" | "completed";
+export type ShadowReason =
+  "passed" | "too_few_samples" | "too_few_labels" | "low_agreement" | "accuracy_dropped";
+export type ShadowFinishReason =
+  "manual" | "budget" | "time" | "evidence" | "promoted" | "replaced" | "archived";
+
+export interface LatencySummary {
+  mean_ms: number | null;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface ShadowStats {
+  samples: number;
+  agreements: number;
+  labeled: number;
+  champion_correct: number;
+  shadow_correct: number;
+  agreement_rate: number | null;
+  champion_accuracy: number | null;
+  shadow_accuracy: number | null;
+  /** Shadow accuracy minus champion accuracy on the same labelled rows. */
+  accuracy_delta: number | null;
+  champion_latency: LatencySummary;
+  shadow_latency: LatencySummary;
+}
+
+export interface ShadowCheck {
+  name: "samples" | "labels" | "agreement" | "accuracy_delta";
+  required: number;
+  actual: number | null;
+  passed: boolean;
+}
+
+export interface ShadowVerdict {
+  passed: boolean;
+  reason: ShadowReason;
+  message: string;
+  checks: ShadowCheck[];
+}
+
+export interface ShadowRule {
+  min_samples: number;
+  min_agreement: number;
+  min_labeled: number;
+  min_accuracy_delta: number;
+}
+
+export interface ShadowTest {
+  id: number;
+  model_name: string;
+  version: number;
+  champion_version: number | null;
+  status: ShadowStatus;
+  sample_rate: number;
+  max_requests: number | null;
+  ends_at: ISODateString | null;
+  origin: "manual" | "gate";
+  auto_promote: boolean;
+  requests_sampled: number;
+  rows_scored: number;
+  dropped: number;
+  errors: number;
+  last_error: string | null;
+  started_by: string | null;
+  started_at: ISODateString;
+  finished_at: ISODateString | null;
+  finished_by: string | null;
+  finish_reason: ShadowFinishReason | null;
+  stats: ShadowStats;
+  verdict: ShadowVerdict;
+  rule: ShadowRule;
+  required_by_gate: boolean;
+  result: {
+    stats: ShadowStats;
+    verdict: ShadowVerdict;
+    rule: ShadowRule;
+    promoted?: boolean;
+  } | null;
+}
+
+export interface ShadowTestCreate {
+  version: number;
+  sample_rate: number;
+  max_requests?: number | null;
+  ends_at?: ISODateString | null;
+}
+
+export interface ShadowRow {
+  prediction_id: string;
+  created_at: ISODateString;
+  features: Record<string, number>;
+  champion_version: number;
+  champion_prediction: string;
+  champion_probabilities: Record<string, number> | null;
+  champion_latency_ms: number;
+  shadow_version: number;
+  shadow_prediction: string;
+  shadow_probabilities: Record<string, number> | null;
+  shadow_latency_ms: number;
+  agrees: boolean;
+  label: string | null;
+}

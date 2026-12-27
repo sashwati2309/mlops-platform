@@ -25,6 +25,7 @@ import {
   TrendingDown,
   TrendingUp,
   FlaskConical,
+  Ghost,
   type LucideIcon,
 } from "lucide-react";
 import { createElement } from "react";
@@ -62,6 +63,9 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   "alert_channel.created": BellRing,
   "alert_channel.updated": BellRing,
   "alert_channel.deleted": BellOff,
+  "shadow.started": Ghost,
+  "shadow.stopped": Ghost,
+  "shadow.completed": Ghost,
 };
 
 const SEVERITY_TONE: Record<string, string> = {

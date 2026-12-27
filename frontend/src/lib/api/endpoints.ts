@@ -73,6 +73,23 @@ export const api = {
   getLineage: (name: string, version?: number) =>
     http.get<T.LineageGraph>(`/models/${enc(name)}/lineage`, { version }),
 
+  // shadow tests (X-09)
+  listShadowTests: (
+    name: string,
+    params: { version?: number; status?: T.ShadowStatus; limit?: number; offset?: number } = {},
+  ) => http.get<T.Paginated<T.ShadowTest>>(`/models/${enc(name)}/shadow-tests`, params),
+  getShadowTest: (name: string, id: number) =>
+    http.get<T.ShadowTest>(`/models/${enc(name)}/shadow-tests/${id}`),
+  startShadowTest: (name: string, body: T.ShadowTestCreate) =>
+    http.post<T.ShadowTest>(`/models/${enc(name)}/shadow-tests`, body),
+  stopShadowTest: (name: string, id: number) =>
+    http.post<T.ShadowTest>(`/models/${enc(name)}/shadow-tests/${id}/stop`),
+  listShadowRows: (
+    name: string,
+    id: number,
+    params: { disagreements?: boolean; limit?: number; offset?: number } = {},
+  ) => http.get<T.Paginated<T.ShadowRow>>(`/models/${enc(name)}/shadow-tests/${id}/rows`, params),
+
   // 7.5 experiments & runs
   listExperiments: () => http.get<T.Experiment[]>("/experiments"),
   listRuns: (params: { model?: string; experiment_id?: string; limit?: number } = {}) =>

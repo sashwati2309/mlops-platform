@@ -7,6 +7,7 @@ export type Capability =
   | "promote"
   | "predict"
   | "model_card"
+  | "shadow"
   | "feedback"
   | "upload"
   | "policy"
@@ -24,6 +25,7 @@ const EDITOR_CAPS: Capability[] = [
   "promote",
   "predict",
   "model_card",
+  "shadow",
   "feedback",
   "upload",
   "policy",

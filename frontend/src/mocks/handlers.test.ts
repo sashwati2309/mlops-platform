@@ -818,3 +818,53 @@ describe("live accuracy (X-10b)", () => {
     expect(again.window_hours).toBe(12);
   });
 });
+
+describe("shadow tests (X-09)", () => {
+  const M = "breast-cancer-screening";
+
+  it("lists the demo test, stops it and starts another", async () => {
+    asViewer();
+    const listed = await api.listShadowTests(M);
+    expect(listed.total).toBe(1);
+    const [demo] = listed.items;
+    expect(demo).toMatchObject({ id: 1, version: 4, champion_version: 3, status: "running" });
+    expect(demo!.stats.samples).toBeGreaterThan(0);
+    expect(demo!.verdict.checks.map((c) => c.name)).toEqual(["samples", "agreement"]);
+    expect((await api.listShadowTests(M, { version: 3 })).total).toBe(0);
+    await expect(api.stopShadowTest(M, 1)).rejects.toMatchObject({ status: 403 });
+
+    asEditor();
+    await expect(api.startShadowTest(M, { version: 4, sample_rate: 0.5 })).rejects.toMatchObject({
+      status: 409,
+      code: "shadow_running",
+    });
+    const stopped = await api.stopShadowTest(M, 1);
+    expect(stopped).toMatchObject({ status: "stopped", finish_reason: "manual" });
+    expect(stopped.result?.verdict.reason).toBe(stopped.verdict.reason);
+    await expect(api.stopShadowTest(M, 1)).rejects.toMatchObject({ code: "shadow_not_running" });
+    await expect(api.startShadowTest(M, { version: 3, sample_rate: 0.5 })).rejects.toMatchObject({
+      code: "shadow_is_champion",
+    });
+    await expect(
+      api.startShadowTest(M, { version: 4, sample_rate: 0.5, ends_at: "2000-01-01T00:00:00Z" }),
+    ).rejects.toMatchObject({ status: 422, code: "invalid_shadow_test" });
+    const started = await api.startShadowTest(M, {
+      version: 4,
+      sample_rate: 1,
+      max_requests: 10,
+    });
+    expect(started).toMatchObject({ id: 2, status: "running", max_requests: 10, origin: "manual" });
+    const rows = await api.listShadowRows(M, 1, { disagreements: true });
+    expect(rows.items.every((r) => !r.agrees)).toBe(true);
+    expect(getDb().events.at(-1)?.type).toBe("shadow.started");
+  });
+
+  it("answers 403 feature_disabled while the part is off", async () => {
+    asViewer();
+    getDb().features.find((f) => f.key === "shadow")!.enabled = false;
+    await expect(api.listShadowTests(M)).rejects.toMatchObject({
+      status: 403,
+      code: "feature_disabled",
+    });
+  });
+});

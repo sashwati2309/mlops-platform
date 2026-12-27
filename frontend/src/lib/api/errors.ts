@@ -169,6 +169,10 @@ export const ERROR_DESCRIBERS: Readonly<Record<string, Describer>> = {
   last_admin: keep("Last admin"),
   result_not_ready: keep("No result yet"),
   result_expired: keep("Result deleted"),
+  shadow_running: keep("A shadow test is running"),
+  shadow_is_champion: keep("That's the champion"),
+  shadow_not_running: keep("Shadow test already ended"),
+  invalid_shadow_test: keep("Check the shadow test"),
   job_finished: keep("Job already finished"),
   demo_story_running: keep("Already running"),
   demo_story_cooldown: (err) => ({

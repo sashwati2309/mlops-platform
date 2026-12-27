@@ -32,6 +32,9 @@ export const qk = {
   version: (name: string, v: number) => ["models", name, "versions", v] as const,
   card: (name: string, v: number) => ["models", name, "versions", v, "card"] as const,
   lineage: (name: string, v?: number) => ["models", name, "lineage", v ?? "all"] as const,
+  shadowTests: (name: string, params: object) => ["models", name, "shadow", params] as const,
+  shadowRows: (name: string, id: number, params: object) =>
+    ["models", name, "shadow", "rows", id, params] as const,
   compare: (name: string, vs: number[]) => ["models", name, "compare", vs.join(",")] as const,
   traffic: (name: string, hours: number, bucket: number) =>
     ["models", name, "traffic", hours, bucket] as const,
@@ -229,6 +232,62 @@ export function useUpdateCardText(name: string) {
       void qc.invalidateQueries({ queryKey: qk.versions(name) }); // the texts are on every card
       void qc.invalidateQueries({ queryKey: ["events"] });
     },
+  });
+}
+
+// --- shadow tests (X-09) -----------------------------------------------------
+
+/** Live numbers: polls every 5 s while a listed test runs. */
+export function useShadowTests(
+  name: string | undefined,
+  params: { version?: number; limit?: number } = {},
+  options: { enabled?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: qk.shadowTests(name ?? "", params),
+    queryFn: () => api.listShadowTests(name!, params),
+    enabled: !!name && options.enabled !== false,
+    staleTime: 5_000,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((t) => t.status === "running") ? 5_000 : false,
+    refetchIntervalInBackground: false,
+  });
+}
+
+export function useShadowRows(
+  name: string,
+  id: number | undefined,
+  params: { disagreements?: boolean; limit?: number } = {},
+  options: { live?: boolean } = {},
+) {
+  return useQuery({
+    queryKey: qk.shadowRows(name, id ?? 0, params),
+    queryFn: () => api.listShadowRows(name, id!, params),
+    enabled: !!id,
+    staleTime: 5_000,
+    placeholderData: keepPreviousData,
+    refetchInterval: options.live ? 5_000 : false,
+  });
+}
+
+function invalidateShadow(qc: QueryClient, name: string) {
+  void qc.invalidateQueries({ queryKey: ["models", name, "shadow"] });
+  void qc.invalidateQueries({ queryKey: ["events"] });
+}
+
+export function useStartShadowTest(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: T.ShadowTestCreate) => api.startShadowTest(name, body),
+    onSuccess: () => invalidateShadow(qc, name),
+  });
+}
+
+export function useStopShadowTest(name: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.stopShadowTest(name, id),
+    onSuccess: () => invalidateShadow(qc, name),
   });
 }
 

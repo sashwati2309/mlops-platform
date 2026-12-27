@@ -453,6 +453,12 @@ const FEATURES: T.Feature[] = (
       true,
     ],
     [
+      "shadow",
+      "Shadow testing",
+      "A challenger scores live requests in the background before it is approved.",
+      true,
+    ],
+    [
       "ai_insights",
       "Insights",
       "Short notes next to key charts and tables. Rule-based without an AI service; with one, they send summary numbers (never prediction rows) to it.",
@@ -477,6 +483,120 @@ const FEATURES: T.Feature[] = (
 }));
 
 // ---------------------------------------------------------------------------
+// Shadow tests (mirrors backend core/shadow.py)
+// ---------------------------------------------------------------------------
+
+/** The shadow fields of a new policy (backend `services/policies.py`). */
+export const DEFAULT_SHADOW_POLICY = {
+  require_shadow: false,
+  shadow_min_samples: 200,
+  shadow_min_agreement: 0.9,
+  shadow_min_labeled: 0,
+  shadow_min_accuracy_delta: 0,
+} satisfies Partial<T.Policy>;
+
+export interface ShadowTestRec {
+  id: number;
+  modelName: string;
+  version: number;
+  championVersion: number;
+  status: T.ShadowStatus;
+  sampleRate: number;
+  maxRequests: number | null;
+  endsMs: number | null;
+  origin: "manual" | "gate";
+  autoPromote: boolean;
+  startedMs: number;
+  startedBy: string;
+  finishedMs: number | null;
+  finishedBy: string | null;
+  finishReason: T.ShadowFinishReason | null;
+  /** Simulated behaviour of the candidate. */
+  agreement: number;
+  latencyFactor: number;
+  rows: number | null;
+  result: T.ShadowTest["result"];
+}
+
+const pp = (v: number) => `${v * 100 >= 0 ? "+" : "-"}${Math.abs(v * 100).toFixed(1)} pp`;
+
+export function shadowRule(policy: T.Policy): T.ShadowRule {
+  return {
+    min_samples: policy.shadow_min_samples ?? DEFAULT_SHADOW_POLICY.shadow_min_samples,
+    min_agreement: policy.shadow_min_agreement ?? DEFAULT_SHADOW_POLICY.shadow_min_agreement,
+    min_labeled: policy.shadow_min_labeled ?? DEFAULT_SHADOW_POLICY.shadow_min_labeled,
+    min_accuracy_delta:
+      policy.shadow_min_accuracy_delta ?? DEFAULT_SHADOW_POLICY.shadow_min_accuracy_delta,
+  };
+}
+
+/** `judge()` of the backend: the same order of checks and the same messages. */
+export function judgeShadow(s: T.ShadowStats, rule: T.ShadowRule): T.ShadowVerdict {
+  const accuracy = rule.min_labeled > 0;
+  const checks: T.ShadowCheck[] = [
+    {
+      name: "samples",
+      required: rule.min_samples,
+      actual: s.samples,
+      passed: s.samples >= rule.min_samples,
+    },
+  ];
+  if (accuracy)
+    checks.push({
+      name: "labels",
+      required: rule.min_labeled,
+      actual: s.labeled,
+      passed: s.labeled >= rule.min_labeled,
+    });
+  if (rule.min_agreement > 0)
+    checks.push({
+      name: "agreement",
+      required: rule.min_agreement,
+      actual: s.agreement_rate,
+      passed: s.agreement_rate !== null && s.agreement_rate >= rule.min_agreement - 1e-9,
+    });
+  if (accuracy)
+    checks.push({
+      name: "accuracy_delta",
+      required: rule.min_accuracy_delta,
+      actual: s.accuracy_delta,
+      passed: s.accuracy_delta !== null && s.accuracy_delta >= rule.min_accuracy_delta - 1e-9,
+    });
+  const failed = (name: T.ShadowCheck["name"]) => checks.some((c) => c.name === name && !c.passed);
+  const verdict = (reason: T.ShadowReason, message: string): T.ShadowVerdict => ({
+    passed: reason === "passed",
+    reason,
+    message,
+    checks,
+  });
+  if (failed("samples"))
+    return verdict(
+      "too_few_samples",
+      `the shadow test has ${s.samples} of the ${rule.min_samples} rows it needs`,
+    );
+  if (failed("labels"))
+    return verdict(
+      "too_few_labels",
+      `the shadow test has ${s.labeled} of the ${rule.min_labeled} labelled rows it needs to compare accuracy`,
+    );
+  if (failed("agreement"))
+    return verdict(
+      "low_agreement",
+      `the versions agree on ${pct(s.agreement_rate ?? 0)} of ${s.samples} rows, below the required ${pct(rule.min_agreement)}`,
+    );
+  if (failed("accuracy_delta"))
+    return verdict(
+      "accuracy_dropped",
+      `on ${s.labeled} labelled rows the shadow is ${pp(s.accuracy_delta ?? 0)} against the champion, below the required ${pp(rule.min_accuracy_delta)}`,
+    );
+  const parts = [`${s.samples} rows`];
+  if (s.agreement_rate !== null) parts.push(`agreement ${pct(s.agreement_rate)}`);
+  if (s.accuracy_delta !== null)
+    parts.push(`accuracy ${pp(s.accuracy_delta)} on ${s.labeled} labelled rows`);
+  return verdict("passed", `the shadow test passed: ${parts.join(", ")}`);
+}
+
+// ---------------------------------------------------------------------------
 // Database
 // ---------------------------------------------------------------------------
 
@@ -493,6 +613,7 @@ export class MockDb {
   /** Uploads and results of batch predictions, by file id. */
   batchFiles = new Map<string, { columns: string[]; rows: string[][] }>();
   batchResults = new Map<string, string>();
+  shadowTests: ShadowTestRec[] = [];
   /** By features: what the log shows for generated rows, so that `explain` agrees with it. */
   private loggedProbabilities = new Map<string, number[]>();
   jobs: JobRec[] = [];
@@ -520,6 +641,7 @@ export class MockDb {
     for (const story of STORIES) this.buildModel(story);
     this.buildDatasets();
     this.buildMiscHistory();
+    this.buildShadowDemo();
     this.finalizeHistory();
     this.attachHistoricChecks();
   }
@@ -656,6 +778,7 @@ export class MockDb {
       accuracy_min_labels: 30,
       accuracy_action: "alert",
       data_check_policy: "warn",
+      ...DEFAULT_SHADOW_POLICY,
       updated_at: iso(createdMs + 10 * MIN),
       updated_by: ADMIN,
       ...story.policy,
@@ -3014,6 +3137,249 @@ export class MockDb {
     };
   }
 
+  // --- shadow tests ------------------------------------------------------------
+
+  /** The demo's story: the waiting challenger of breast-cancer-screening answers in the shadow. */
+  private buildShadowDemo() {
+    const bc = this.models.find((m) => m.name === "breast-cancer-screening");
+    const challenger = bc?.versions.find((v) => v.aliases.includes("challenger"));
+    const champion = bc?.versions.find((v) => v.aliases.includes("champion"));
+    if (!bc || !challenger || !champion) return;
+    const startedMs = this.ago(5);
+    this.shadowTests.push({
+      id: 1,
+      modelName: bc.name,
+      version: challenger.version,
+      championVersion: champion.version,
+      status: "running",
+      sampleRate: 0.25,
+      maxRequests: null,
+      endsMs: startedMs + 72 * H,
+      origin: "manual",
+      autoPromote: false,
+      startedMs,
+      startedBy: EDITOR,
+      finishedMs: null,
+      finishedBy: null,
+      finishReason: null,
+      agreement: 0.962,
+      latencyFactor: 1.35,
+      rows: null,
+      result: null,
+    });
+    this.event({
+      type: "shadow.started",
+      severity: "info",
+      model_name: bc.name,
+      title: `${bc.displayName} v${challenger.version} shadow test started`,
+      message: `Against champion v${champion.version}: 25% of requests, until ${iso(
+        startedMs + 72 * H,
+      )
+        .slice(0, 16)
+        .replace("T", " ")} UTC`,
+      payload: { test_id: 1, version: challenger.version, champion_version: champion.version },
+      actor: EDITOR,
+      at: startedMs,
+    });
+  }
+
+  /** Rows scored so far: about three sampled rows a minute at a 100% rate. */
+  private shadowRows(rec: ShadowTestRec, now = Date.now()): number {
+    if (rec.rows !== null) return rec.rows;
+    const end = Math.min(now, rec.finishedMs ?? now, rec.endsMs ?? now);
+    const rows = Math.floor(((end - rec.startedMs) / MIN) * 3 * rec.sampleRate);
+    return Math.max(0, rec.maxRequests !== null ? Math.min(rows, rec.maxRequests) : rows);
+  }
+
+  shadowStats(rec: ShadowTestRec): T.ShadowStats {
+    const m = this.model(rec.modelName)!;
+    const champ = m.versions.find((v) => v.version === rec.championVersion);
+    const shadow = m.versions.find((v) => v.version === rec.version);
+    const samples = this.shadowRows(rec);
+    const agreements = Math.round(samples * rec.agreement);
+    const labeled = Math.floor(samples * m.labelFraction * 0.6);
+    const championCorrect = Math.round(labeled * (champ?.metrics.accuracy ?? 0.9));
+    const shadowCorrect = Math.round(labeled * (shadow?.metrics.accuracy ?? 0.9));
+    const latency = (base: number) =>
+      samples
+        ? {
+            mean_ms: +base.toFixed(4),
+            p50_ms: +(base * 0.9).toFixed(4),
+            p95_ms: +(base * 1.8).toFixed(4),
+          }
+        : { mean_ms: null, p50_ms: null, p95_ms: null };
+    const rate = (a: number, b: number) => (b ? +(a / b).toFixed(6) : null);
+    return {
+      samples,
+      agreements,
+      labeled,
+      champion_correct: championCorrect,
+      shadow_correct: shadowCorrect,
+      agreement_rate: rate(agreements, samples),
+      champion_accuracy: rate(championCorrect, labeled),
+      shadow_accuracy: rate(shadowCorrect, labeled),
+      accuracy_delta: rate(shadowCorrect - championCorrect, labeled),
+      champion_latency: latency(m.latencyMs),
+      shadow_latency: latency(m.latencyMs * rec.latencyFactor),
+    };
+  }
+
+  /** Close a running test whose budget or end time is reached (the worker's sweep). */
+  private settleShadow(rec: ShadowTestRec) {
+    if (rec.status !== "running") return;
+    const now = Date.now();
+    if (rec.maxRequests !== null && this.shadowRows(rec, now) >= rec.maxRequests)
+      this.finishShadow(rec, "budget", "system");
+    else if (rec.endsMs !== null && now >= rec.endsMs)
+      this.finishShadow(rec, "time", "system", rec.endsMs);
+  }
+
+  finishShadow(rec: ShadowTestRec, reason: T.ShadowFinishReason, actor: string, at = Date.now()) {
+    const m = this.model(rec.modelName)!;
+    const rule = shadowRule(m.policy);
+    const stats = this.shadowStats(rec);
+    const verdict = judgeShadow(stats, rule);
+    const completed = reason === "budget" || reason === "time" || reason === "evidence";
+    rec.rows = this.shadowRows(rec, at);
+    rec.status = completed ? "completed" : "stopped";
+    rec.finishedMs = at;
+    rec.finishedBy = actor;
+    rec.finishReason = reason;
+    rec.result = { stats, verdict, rule };
+    this.addEvent({
+      type: completed ? "shadow.completed" : "shadow.stopped",
+      severity: !completed ? "info" : verdict.passed ? "success" : "warning",
+      model_name: m.name,
+      title: `${m.displayName} v${rec.version} shadow test ${completed ? "completed" : "stopped"}`,
+      message: verdict.message.charAt(0).toUpperCase() + verdict.message.slice(1) + ".",
+      payload: { test_id: rec.id, version: rec.version, reason, verdict, stats },
+      actor,
+    });
+  }
+
+  shadowTest(rec: ShadowTestRec): T.ShadowTest {
+    this.settleShadow(rec);
+    const m = this.model(rec.modelName)!;
+    const rule = shadowRule(m.policy);
+    const stats = this.shadowStats(rec);
+    const sampled = rec.status === "running" ? stats.samples : (rec.result?.stats.samples ?? 0);
+    return {
+      id: rec.id,
+      model_name: rec.modelName,
+      version: rec.version,
+      champion_version: rec.championVersion,
+      status: rec.status,
+      sample_rate: rec.sampleRate,
+      max_requests: rec.maxRequests,
+      ends_at: rec.endsMs === null ? null : iso(rec.endsMs),
+      origin: rec.origin,
+      auto_promote: rec.autoPromote,
+      requests_sampled: sampled,
+      rows_scored: sampled,
+      dropped: 0,
+      errors: 0,
+      last_error: null,
+      started_by: rec.startedBy,
+      started_at: iso(rec.startedMs),
+      finished_at: rec.finishedMs === null ? null : iso(rec.finishedMs),
+      finished_by: rec.finishedBy,
+      finish_reason: rec.finishReason,
+      stats,
+      verdict: judgeShadow(stats, rule),
+      rule,
+      required_by_gate: !!m.policy.require_shadow,
+      result: rec.result,
+    };
+  }
+
+  /** Synthetic rows of a test, newest first, consistent with its numbers. */
+  shadowRowList(rec: ShadowTestRec, disagreements: boolean): T.ShadowRow[] {
+    const m = this.model(rec.modelName)!;
+    const classes = m.def.classNames;
+    const stats = this.shadowStats(rec);
+    const end = rec.finishedMs ?? Math.min(Date.now(), rec.endsMs ?? Date.now());
+    const span = Math.max(1, end - rec.startedMs);
+    const out: T.ShadowRow[] = [];
+    const disagreeEvery =
+      stats.samples > stats.agreements
+        ? Math.max(1, Math.floor(stats.samples / (stats.samples - stats.agreements)))
+        : Infinity;
+    for (let i = 0; i < stats.samples && out.length < 200; i++) {
+      const agrees = (i + 1) % disagreeEvery !== 0;
+      if (disagreements && agrees) continue;
+      const champ = classes[i % classes.length]!;
+      const shadow = agrees ? champ : classes[(i + 1) % classes.length]!;
+      const labelled = i % 3 === 0;
+      out.push({
+        prediction_id: `shadow-${rec.id}-${i}`,
+        created_at: iso(end - (span * i) / Math.max(1, stats.samples)),
+        features: Object.fromEntries(
+          m.def.features.map((f, j) => [f.name, +(j + i / 10).toFixed(2)]),
+        ),
+        champion_version: rec.championVersion,
+        champion_prediction: champ,
+        champion_probabilities: null,
+        champion_latency_ms: m.latencyMs,
+        shadow_version: rec.version,
+        shadow_prediction: shadow,
+        shadow_probabilities: null,
+        shadow_latency_ms: +(m.latencyMs * rec.latencyFactor).toFixed(4),
+        agrees,
+        label: labelled ? (i % 2 ? shadow : champ) : null,
+      });
+    }
+    return out;
+  }
+
+  startShadow(
+    m: ModelRec,
+    input: {
+      version: number;
+      sample_rate: number;
+      max_requests?: number | null;
+      ends_at?: string | null;
+    },
+    actor: string,
+  ): ShadowTestRec {
+    const champion = m.versions.find((v) => v.aliases.includes("champion"))!;
+    const rec: ShadowTestRec = {
+      id: this.shadowTests.reduce((n, t) => Math.max(n, t.id), 0) + 1,
+      modelName: m.name,
+      version: input.version,
+      championVersion: champion.version,
+      status: "running",
+      sampleRate: input.sample_rate,
+      maxRequests: input.max_requests ?? null,
+      endsMs: input.ends_at ? Date.parse(input.ends_at) : null,
+      origin: "manual",
+      autoPromote: false,
+      startedMs: Date.now(),
+      startedBy: actor,
+      finishedMs: null,
+      finishedBy: null,
+      finishReason: null,
+      agreement: 0.9 + ((input.version * 7) % 9) / 100,
+      latencyFactor: 1.2,
+      rows: null,
+      result: null,
+    };
+    this.shadowTests.push(rec);
+    this.addEvent({
+      type: "shadow.started",
+      severity: "info",
+      model_name: m.name,
+      title: `${m.displayName} v${input.version} shadow test started`,
+      message: `Against champion v${champion.version}: ${Math.round(input.sample_rate * 100)}% of requests`,
+      payload: { test_id: rec.id, version: input.version, champion_version: champion.version },
+      actor,
+    });
+    return rec;
+  }
+
+  runningShadow(m: ModelRec): ShadowTestRec | undefined {
+    return this.shadowTests.find((t) => t.modelName === m.name && t.status === "running");
+  }
+
   promote(m: ModelRec, version: number, actor: string, reason: string | null): VersionRec {
     const v = m.versions.find((x) => x.version === version)!;
     const now = Date.now();
@@ -3042,6 +3408,8 @@ export class MockDb {
       payload: { version, previous: current?.version ?? null },
       actor,
     });
+    const shadow = this.runningShadow(m);
+    if (shadow?.version === version) this.finishShadow(shadow, "promoted", "system");
     return v;
   }
 

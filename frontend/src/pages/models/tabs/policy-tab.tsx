@@ -1,7 +1,15 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Bot, Gauge, Info, Lock, Radar, Save, ShieldCheck, Undo2 } from "lucide-react";
 import { useEffect } from "react";
-import { Controller, useForm, useWatch, type Control, type FieldPath } from "react-hook-form";
+import {
+  Controller,
+  useForm,
+  useWatch,
+  type Control,
+  type FieldErrors,
+  type FieldPath,
+  type UseFormRegister,
+} from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { formatActor } from "@/components/common/event-item";
@@ -69,6 +77,17 @@ const policySchema = z
     accuracy_action: z.enum(["alert", "retrain", "both"]).optional(),
     // Optional: only present when the API has data checks (X-08).
     data_check_policy: z.enum(["warn", "block"]).optional(),
+    // Optional: only present when the API has shadow tests (X-09).
+    require_shadow: z.boolean().optional(),
+    shadow_min_samples: z
+      .number()
+      .int("A whole number")
+      .min(10, "At least 10 rows")
+      .max(1_000_000)
+      .optional(),
+    shadow_min_agreement: z.number().min(0).max(1).optional(),
+    shadow_min_labeled: z.number().int("A whole number").min(0).max(1_000_000).optional(),
+    shadow_min_accuracy_delta: z.number().min(-1).max(1).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.accuracy_floor === null && v.accuracy_drop === null)
@@ -165,6 +184,93 @@ function GuardrailFields({
         tooltip="Largest allowed worsening of each guardrail metric, in its own units: a rise in log loss, or a drop in a ratio such as ROC AUC (0.01 = 1 pp)."
         disabled={disabled}
       />
+    </div>
+  );
+}
+
+/** The shadow-test requirement of the promotion gate (X-09). */
+function ShadowFields({
+  control,
+  register,
+  errors,
+  disabled,
+}: {
+  control: Control<PolicyUpdate>;
+  register: UseFormRegister<PolicyUpdate>;
+  errors: FieldErrors<PolicyUpdate>;
+  disabled?: boolean;
+}) {
+  const required = useWatch({ control, name: "require_shadow" });
+  const shadowOn = useFeature("shadow");
+  return (
+    <div className="space-y-5 border-t border-border pt-5">
+      <SwitchField
+        control={control}
+        name="require_shadow"
+        label="Require a passed shadow test"
+        description="A candidate that beats the champion first answers live requests in the background. It is promoted only when its shadow test meets the checks below."
+        disabled={disabled}
+      />
+      {required && shadowOn === false && (
+        <p className="rounded-md bg-warning-soft/60 px-3 py-2 text-xs text-warning">
+          Shadow testing is switched off under Settings → Features, so candidates that need one wait
+          as challengers until it is switched on again.
+        </p>
+      )}
+      <div className={required ? "space-y-5" : "pointer-events-none space-y-5 opacity-50"}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="Rows to score"
+            htmlFor="policy-shadow-samples"
+            error={errors.shadow_min_samples?.message}
+            hint="Scored by both versions."
+          >
+            <Input
+              id="policy-shadow-samples"
+              type="number"
+              min={10}
+              {...register("shadow_min_samples", { valueAsNumber: true })}
+              aria-invalid={!!errors.shadow_min_samples}
+            />
+          </Field>
+          <Field
+            label="Labelled rows"
+            htmlFor="policy-shadow-labeled"
+            error={errors.shadow_min_labeled?.message}
+            hint="0 does not compare accuracy."
+          >
+            <Input
+              id="policy-shadow-labeled"
+              type="number"
+              min={0}
+              {...register("shadow_min_labeled", { valueAsNumber: true })}
+              aria-invalid={!!errors.shadow_min_labeled}
+            />
+          </Field>
+        </div>
+        <SliderControl
+          control={control}
+          name="shadow_min_agreement"
+          label="Minimum agreement"
+          min={0}
+          max={1}
+          step={0.01}
+          format={(v) => (v === 0 ? "not checked" : `${Math.round(v * 100)}%`)}
+          tooltip="Share of rows where the shadow predicts the same class as the champion. Needs no labels, so it is known from the first request. 0 does not check it."
+          disabled={disabled}
+        />
+        <SliderControl
+          control={control}
+          name="shadow_min_accuracy_delta"
+          label="Accuracy vs champion"
+          min={-0.05}
+          max={0.05}
+          step={0.005}
+          format={(v) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v * 100).toFixed(1)} pp`}
+          tooltip="On labelled rows, shadow accuracy minus champion accuracy must be at least this. −1.0 pp allows the shadow to be one point less accurate. Only checked with labelled rows above 0."
+          disabled={disabled}
+        />
+      </div>
     </div>
   );
 }
@@ -519,6 +625,7 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
   });
   // Older APIs have no guardrail fields; then the settings are hidden and never sent.
   const hasGuardrails = model.policy.guardrail_metrics !== undefined;
+  const hasShadow = model.policy.require_shadow !== undefined;
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-4">
@@ -804,6 +911,14 @@ export function PolicyTab({ model }: { model: ModelDetail }) {
               <GuardrailFields
                 control={form.control}
                 primary={primaryMetric}
+                disabled={!editable}
+              />
+            )}
+            {hasShadow && (
+              <ShadowFields
+                control={form.control}
+                register={form.register}
+                errors={errors}
                 disabled={!editable}
               />
             )}

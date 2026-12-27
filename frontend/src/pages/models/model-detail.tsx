@@ -4,6 +4,7 @@ import {
   BookOpenCheck,
   ChevronDown,
   FileSpreadsheet,
+  Ghost,
   GitCompareArrows,
   Play,
   Radar,
@@ -18,6 +19,7 @@ import { LaunchJobDialog } from "@/components/jobs/launch-job-dialog";
 import { ArchiveDialog } from "@/components/models/archive-dialog";
 import { DemoStoryPanel, SimulateDriftButton } from "@/components/models/demo-story";
 import { PromoteDialog, RollbackDialog } from "@/components/models/promote-dialogs";
+import { StartShadowDialog } from "@/components/models/shadow-panel";
 import { IfFeature } from "@/components/common/feature-gate";
 import { ModelAccuracyBadge } from "@/components/models/accuracy-card";
 import { modelSnippet, NotebookDialog } from "@/components/common/notebook-link";
@@ -40,10 +42,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toastError } from "@/lib/notify";
 import {
   useDatasets,
+  useFeature,
   useModel,
   useNotebookLink,
   useRunDriftCheck,
   useSetArchived,
+  useShadowTests,
   useVersions,
 } from "@/lib/api/hooks";
 import { useAuth } from "@/lib/auth";
@@ -79,6 +83,10 @@ export default function ModelDetailPage() {
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const [notebookOpen, setNotebookOpen] = useState(false);
   const notebookUrl = useNotebookLink();
+  const [shadowOpen, setShadowOpen] = useState(false);
+  const shadowOn = useFeature("shadow") === true;
+  const shadowTests = useShadowTests(name, { limit: 5 }, { enabled: shadowOn });
+  const runningShadow = shadowTests.data?.items.find((t) => t.status === "running");
   const tab: Tab = (MODEL_TABS as readonly string[]).includes(tabParam ?? "")
     ? (tabParam as Tab)
     : "overview";
@@ -256,6 +264,21 @@ export default function ModelDetailPage() {
                     </DropdownMenuItem>
                   )}
                   {!archived && (
+                    <IfFeature feature="shadow">
+                      <DropdownMenuItem
+                        disabled={
+                          !can("shadow") ||
+                          !champion ||
+                          !!runningShadow ||
+                          list.every((v) => v.aliases.includes("champion"))
+                        }
+                        onSelect={() => setShadowOpen(true)}
+                      >
+                        <Ghost /> Start shadow test…
+                      </DropdownMenuItem>
+                    </IfFeature>
+                  )}
+                  {!archived && (
                     <IfFeature feature="batch_scoring">
                       <DropdownMenuItem onSelect={() => navigate(`/models/${m.name}/batch`)}>
                         <FileSpreadsheet /> Batch predictions
@@ -317,8 +340,12 @@ export default function ModelDetailPage() {
               Challenger v{challenger.version} is waiting for review
             </p>
             <p className="text-[13px] text-muted-foreground">
-              {displayReason(challenger.reason) ??
-                "It passed the promotion gate but auto-promote is off for this model."}
+              {runningShadow?.version === challenger.version
+                ? runningShadow.origin === "gate"
+                  ? `It beat the champion and now answers live requests in a shadow test (#${runningShadow.id}) before the gate lets it through.`
+                  : `It answers live requests in a shadow test (#${runningShadow.id}); see the numbers below.`
+                : (displayReason(challenger.reason) ??
+                  "It passed the promotion gate but auto-promote is off for this model.")}
             </p>
           </div>
           <div className="flex gap-2">
@@ -385,6 +412,14 @@ export default function ModelDetailPage() {
           champion={champion}
           open={promoteOpen}
           onOpenChange={setPromoteOpen}
+        />
+      )}
+      {m && shadowOpen && (
+        <StartShadowDialog
+          model={m}
+          versions={list}
+          open={shadowOpen}
+          onOpenChange={setShadowOpen}
         />
       )}
       {m && (

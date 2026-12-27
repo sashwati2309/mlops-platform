@@ -10,7 +10,9 @@ import {
   SERIES,
 } from "@/components/charts/chart-kit";
 import { TrafficCharts } from "@/components/charts/traffic-charts";
+import { IfFeature } from "@/components/common/feature-gate";
 import { ErrorState } from "@/components/common/states";
+import { ShadowPanel } from "@/components/models/shadow-panel";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -58,6 +60,11 @@ export function OverviewTab({ model }: { model: ModelDetail }) {
   return (
     <div className="space-y-4">
       <InsightNotes target={{ kind: "model", name: model.name }} />
+      {!model.archived_at && (
+        <IfFeature feature="shadow">
+          <ShadowPanel model={model} />
+        </IfFeature>
+      )}
       <div className="grid gap-4 xl:grid-cols-5">
         <Card className="xl:col-span-2">
           <CardHeader>

@@ -86,3 +86,26 @@ test("simulated drift runs the loop and says it is simulated @mobile", async ({ 
   await steps.getByRole("link", { name: "Open the drift report" }).click();
   await expect(page.getByText("Simulated traffic.")).toBeVisible();
 });
+
+test("a challenger's shadow test can be watched, stopped and started again @mobile", async ({
+  page,
+}) => {
+  await startSignedIn(page, "editor", "dark");
+  await page.goto("/models/breast-cancer-screening");
+  const panel = page.getByRole("region", { name: "Shadow tests" });
+  await expect(panel.getByText(/Shadow test #1/)).toBeVisible();
+  await expect(panel.getByText("Agreement", { exact: true }).first()).toBeVisible();
+  await settle(page, 0);
+  await noSidewaysScroll(page);
+
+  await panel.getByRole("button", { name: "Show disagreements" }).click();
+  await expect(panel.getByRole("table", { name: /disagree/ })).toBeVisible();
+
+  await panel.getByRole("button", { name: "Stop" }).click();
+  await expect(panel.getByText("Stopped")).toBeVisible();
+  await panel.getByRole("button", { name: "Start shadow test" }).click();
+  const dialog = page.getByRole("dialog", { name: /Start a shadow test/ });
+  await dialog.getByRole("spinbutton", { name: /Share of requests/ }).fill("10");
+  await dialog.getByRole("button", { name: "Start test" }).click();
+  await expect(panel.getByText(/10% of live requests/)).toBeVisible();
+});
