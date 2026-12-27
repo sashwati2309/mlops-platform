@@ -33,9 +33,10 @@ JOB_TYPES = (
     "simulate_traffic",
     "seed_demo",
     "batch_predict",
+    "accuracy_check",
 )
 JOB_STATUSES = ("queued", "running", "succeeded", "failed", "cancelled")
-JOB_TRIGGERS = ("manual", "schedule", "drift", "api", "seed")
+JOB_TRIGGERS = ("manual", "schedule", "drift", "accuracy", "api", "seed")
 PREDICTION_SOURCES = ("api", "ui", "simulator")
 DATASET_KINDS = ("reference", "training", "upload")
 SEVERITIES = ("info", "success", "warning", "error")
@@ -294,8 +295,43 @@ class Policy(Base):
     )
     guardrail_tolerance: Mapped[float] = mapped_column(Float, default=0.05)
     include_feedback: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Live accuracy checks (migration 0011, see ``services/accuracy.py``).
+    accuracy_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    #: Lowest acceptable live accuracy, 0 to 1; ``None`` = no absolute floor.
+    accuracy_floor: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: Largest allowed fall below the champion's hold-out accuracy, in accuracy points.
+    accuracy_drop: Mapped[float | None] = mapped_column(Float, nullable=True, default=0.05)
+    accuracy_window_hours: Mapped[int] = mapped_column(Integer, default=24)
+    accuracy_min_labels: Mapped[int] = mapped_column(Integer, default=30)
+    #: ``alert`` | ``retrain`` | ``both``
+    accuracy_action: Mapped[str] = mapped_column(String(20), default="alert")
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
     updated_by: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+
+class AccuracyCheck(Base):
+    """Result of one live accuracy check of the champion (migration 0011)."""
+
+    __tablename__ = "accuracy_checks"
+    __table_args__ = (Index("ix_accuracy_checks_model_created", "model_name", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    model_name: Mapped[str] = mapped_column(String(200))
+    #: The champion whose labelled predictions were counted; ``None`` without a champion.
+    model_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    window_end: Mapped[datetime] = mapped_column(UTCDateTime)
+    n_labeled: Mapped[int] = mapped_column(Integer, default=0)
+    n_correct: Mapped[int] = mapped_column(Integer, default=0)
+    accuracy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: The champion's accuracy on its hold-out data when it was trained.
+    baseline: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: The accuracy below which the check counts as ``low`` (the stricter of floor and drop).
+    threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    #: ``ok`` | ``low`` | ``insufficient_labels`` | ``no_threshold`` | ``no_champion``
+    status: Mapped[str] = mapped_column(String(30))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class ModelCardText(Base):
@@ -430,6 +466,7 @@ __all__ = [
     "AIMessage",
     "AISettings",
     "AIUsage",
+    "AccuracyCheck",
     "AlertChannel",
     "AlertDelivery",
     "ApiKey",

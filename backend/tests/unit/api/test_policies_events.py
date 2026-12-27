@@ -47,6 +47,51 @@ def test_update_policy_emits_event_with_diff(session: Any) -> None:
     assert [p.model_name for p in policies.list_enabled(session)] == ["m"]
 
 
+def test_accuracy_rule_defaults_and_validation(session: Any) -> None:
+    policy = policies.get_policy(session, "m")
+    assert policy.accuracy_enabled
+    assert (policy.accuracy_floor, policy.accuracy_drop) == (None, 0.05)
+    assert (policy.accuracy_window_hours, policy.accuracy_min_labels) == (24, 30)
+    assert policy.accuracy_action == "alert"
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(
+            session,
+            "m",
+            {"accuracy_floor": 1.5, "accuracy_drop": 0.9, "accuracy_window_hours": 0,
+             "accuracy_min_labels": 0, "accuracy_action": "page"},
+            actor="a",
+        )  # fmt: skip
+    assert set(info.value.details["fields"]) == {
+        "accuracy_floor",
+        "accuracy_drop",
+        "accuracy_window_hours",
+        "accuracy_min_labels",
+        "accuracy_action",
+    }
+
+
+def test_accuracy_floor_and_drop_can_be_cleared_but_not_both(session: Any) -> None:
+    policy = policies.update_policy(session, "m", {"accuracy_floor": 0.8}, actor="a")
+    assert policy.accuracy_floor == 0.8
+    policy = policies.update_policy(session, "m", {"accuracy_drop": None}, actor="a")
+    assert policy.accuracy_drop is None  # explicit null clears this field ...
+    policy = policies.update_policy(session, "m", {"window_hours": None}, actor="a")
+    assert policy.window_hours == 24  # ... while other fields ignore it
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(session, "m", {"accuracy_floor": None}, actor="a")
+    assert "floor" in info.value.details["fields"]["accuracy_floor"]
+    with pytest.raises(ValidationFailedError) as info:
+        policies.update_policy(
+            session, "m", {"accuracy_floor": None, "accuracy_drop": None}, actor="a"
+        )
+    assert set(info.value.details["fields"]) == {"accuracy_floor"}
+    # Swapping in one update is fine.
+    policy = policies.update_policy(
+        session, "m", {"accuracy_floor": None, "accuracy_drop": 0.1}, actor="a"
+    )
+    assert (policy.accuracy_floor, policy.accuracy_drop) == (None, 0.1)
+
+
 def test_event_filters_and_pagination(session: Any) -> None:
     now = utcnow()
     for i in range(5):

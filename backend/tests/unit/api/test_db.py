@@ -48,6 +48,7 @@ EXPECTED_TABLES = {
     "drift_reports",
     "events",
     "policies",
+    "accuracy_checks",
     "worker_heartbeats",
     "alembic_version",
 }
@@ -106,6 +107,53 @@ def test_api_key_limits_migration_keeps_existing_keys(tmp_path: Path) -> None:
             with database.engine.connect() as conn:
                 rows = conn.execute(text("SELECT id, revoked_at FROM api_keys ORDER BY id")).all()
             assert [(i, revoked is None) for i, revoked in rows] == [(1, True), (2, False)]
+        finally:
+            database.dispose()
+
+
+def test_accuracy_migration_gives_existing_policies_the_defaults(tmp_path: Path) -> None:
+    """0011: old policies get the accuracy defaults; a downgrade removes the new job type only."""
+    from sqlalchemy import text
+
+    with app_database(tmp_path) as url:
+        database = Database(url)
+        try:
+            migrate.upgrade(database.engine, "0009")
+            with database.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO policies (id, model_name, enabled, "
+                        "drift_check_interval_minutes, window_hours, min_samples, "
+                        "drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, "
+                        "auto_promote, promotion_metric, promotion_min_delta, include_feedback, "
+                        "updated_at) VALUES (1, 'm', true, 60, 24, 50, 0.5, 0.05, 0.2, true, "
+                        "true, 'accuracy', 0.005, true, CURRENT_TIMESTAMP)"
+                    )
+                )
+            migrate.upgrade(database.engine)
+            job = (
+                "INSERT INTO jobs (id, type, model_name, status, trigger, params, logs, progress, "
+                "created_at, cancel_requested) VALUES ({}, '{}', 'm', 'succeeded', '{}', '{{}}', "
+                "'', 1, CURRENT_TIMESTAMP, false)"
+            )
+            with database.engine.begin() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT accuracy_enabled, accuracy_floor, accuracy_drop, "
+                        "accuracy_window_hours, accuracy_min_labels, accuracy_action "
+                        "FROM policies"
+                    )
+                ).one()
+                assert tuple(row) == (True, None, 0.05, 24, 30, "alert")
+                conn.execute(text(job.format(1, "accuracy_check", "schedule")))
+                conn.execute(text(job.format(2, "retrain_pipeline", "accuracy")))
+            migrate.downgrade(database.engine, "0009")
+            with database.engine.connect() as conn:
+                jobs = conn.execute(text("SELECT id, trigger FROM jobs")).all()
+                columns = {c["name"] for c in inspect(conn).get_columns("policies")}
+            assert [tuple(j) for j in jobs] == [(2, "accuracy")]
+            assert not any(c.startswith("accuracy_") for c in columns)
+            assert "accuracy_checks" not in inspect(database.engine).get_table_names()
         finally:
             database.dispose()
 

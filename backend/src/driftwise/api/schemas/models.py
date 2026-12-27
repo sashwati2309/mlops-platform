@@ -92,12 +92,35 @@ class Policy(Schema):
         examples=[0.05],
     )
     include_feedback: bool = Field(description="Train on labelled production data too.")
+    accuracy_enabled: bool = Field(
+        description="Run scheduled live accuracy checks (part `accuracy_alerts`)."
+    )
+    accuracy_floor: float | None = Field(
+        description="Lowest acceptable live accuracy, 0 to 1; null for no absolute floor.",
+        examples=[0.8],
+    )
+    accuracy_drop: float | None = Field(
+        description="Largest allowed fall below the champion's hold-out accuracy, in accuracy "
+        "points (0.05 = 5 points); null to use only the floor. With both, the higher "
+        "threshold wins.",
+        examples=[0.05],
+    )
+    accuracy_window_hours: int = Field(description="Labelled predictions of this many hours.")
+    accuracy_min_labels: int = Field(description="Fewer labels than this decide nothing.")
+    accuracy_action: Literal["alert", "retrain", "both"] = Field(
+        description="When accuracy falls: `alert` (warning event for alert channels), "
+        "`retrain` (queue a retrain, event as info) or `both`."
+    )
     updated_at: datetime
     updated_by: str | None = None
 
 
 class PolicyUpdate(Schema):
-    """Policy fields to change; omitted fields keep their current value."""
+    """Policy fields to change; omitted or `null` fields keep their current value, except
+    `accuracy_floor` and `accuracy_drop`, which `null` clears.
+
+    Changing an `accuracy_*` field answers `403 feature_disabled` while the part
+    `accuracy_alerts` is off."""
 
     enabled: bool | None = None
     drift_check_interval_minutes: int | None = Field(default=None, ge=1, le=10080)
@@ -115,6 +138,16 @@ class PolicyUpdate(Schema):
     )
     guardrail_tolerance: float | None = Field(default=None, ge=0.0, le=1.0)
     include_feedback: bool | None = None
+    accuracy_enabled: bool | None = None
+    accuracy_floor: float | None = Field(
+        default=None, ge=0.0, le=1.0, description="`null` removes the floor."
+    )
+    accuracy_drop: float | None = Field(
+        default=None, ge=0.0, le=0.5, description="`null` removes the relative rule."
+    )
+    accuracy_window_hours: int | None = Field(default=None, ge=1, le=2160)
+    accuracy_min_labels: int | None = Field(default=None, ge=1, le=1_000_000)
+    accuracy_action: Literal["alert", "retrain", "both"] | None = None
 
 
 class ModelDetail(ModelSummary):

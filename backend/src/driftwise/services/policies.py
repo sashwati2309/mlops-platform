@@ -16,6 +16,7 @@ from driftwise.core.promotion import (
     Guardrail,
     PromotionPolicy,
 )
+from driftwise.core.quality import ACTIONS as ACCURACY_ACTIONS
 from driftwise.db.models import MLModel, Policy
 from driftwise.errors import NotFoundError, ValidationFailedError
 from driftwise.services import events
@@ -41,7 +42,23 @@ RANGES: dict[str, Range] = {
     "psi_threshold": Range(0.01, 10.0),
     "promotion_min_delta": Range(0.0, 0.5),
     "guardrail_tolerance": Range(0.0, 1.0),
+    "accuracy_floor": Range(0.0, 1.0),
+    "accuracy_drop": Range(0.0, 0.5),
+    "accuracy_window_hours": Range(1, 24 * 90),
+    "accuracy_min_labels": Range(1, 1_000_000),
 }
+
+#: Settings of the optional part ``accuracy_alerts``: changing them needs the part switched on.
+ACCURACY_FIELDS = (
+    "accuracy_enabled",
+    "accuracy_floor",
+    "accuracy_drop",
+    "accuracy_window_hours",
+    "accuracy_min_labels",
+    "accuracy_action",
+)
+#: Fields that an explicit ``null`` clears (every other ``null`` means "keep").
+NULLABLE_FIELDS = ("accuracy_floor", "accuracy_drop")
 
 EDITABLE_FIELDS = (
     "enabled",
@@ -58,6 +75,7 @@ EDITABLE_FIELDS = (
     "guardrail_metrics",
     "guardrail_tolerance",
     "include_feedback",
+    *ACCURACY_FIELDS,
 )
 
 
@@ -78,6 +96,12 @@ def default_policy(model_name: str, actor: str | None = None) -> Policy:
         guardrail_metrics=list(DEFAULT_GUARDRAIL_METRICS),
         guardrail_tolerance=DEFAULT_GUARDRAIL_TOLERANCE,
         include_feedback=True,
+        accuracy_enabled=True,
+        accuracy_floor=None,
+        accuracy_drop=0.05,
+        accuracy_window_hours=24,
+        accuracy_min_labels=30,
+        accuracy_action="alert",
         updated_by=actor,
     )
 
@@ -115,8 +139,11 @@ def find_policy(session: Session, model_name: str) -> Policy:
     return policy
 
 
-def validate_changes(changes: dict[str, Any]) -> None:
-    """Raise ``ValidationFailedError`` listing every out-of-range field."""
+def validate_changes(changes: dict[str, Any], current: Policy | None = None) -> None:
+    """Raise ``ValidationFailedError`` listing every out-of-range field.
+
+    ``current`` is the stored policy, for rules about the result of a partial update.
+    """
     problems: dict[str, str] = {}
     for key, value in changes.items():
         if key not in EDITABLE_FIELDS:
@@ -135,6 +162,13 @@ def validate_changes(changes: dict[str, Any]) -> None:
                 problems[key] = f"must be a list drawn from {', '.join(PROMOTION_METRICS)}"
             elif len(set(value)) != len(value):
                 problems[key] = "must not repeat a metric"
+        if key == "accuracy_action" and value not in ACCURACY_ACTIONS:
+            problems[key] = f"must be one of {', '.join(ACCURACY_ACTIONS)}"
+    if current is not None and not problems:
+        merged = {f: changes.get(f, getattr(current, f)) for f in ACCURACY_FIELDS}
+        if merged["accuracy_floor"] is None and merged["accuracy_drop"] is None:
+            message = "set an absolute floor, an allowed drop or both"
+            problems["accuracy_floor" if "accuracy_floor" in changes else "accuracy_drop"] = message
     if problems:
         raise ValidationFailedError(
             "Invalid policy settings", code="invalid_policy", details={"fields": problems}
@@ -144,10 +178,13 @@ def validate_changes(changes: dict[str, Any]) -> None:
 def update_policy(
     session: Session, model_name: str, changes: dict[str, Any], *, actor: str | None
 ) -> Policy:
-    """Apply a partial update (``None`` values are ignored) and emit ``policy.updated``."""
-    changes = {k: v for k, v in changes.items() if v is not None}
-    validate_changes(changes)
+    """Apply a partial update and emit ``policy.updated``.
+
+    ``None`` keeps a field as it is, except for :data:`NULLABLE_FIELDS`, which it clears.
+    """
+    changes = {k: v for k, v in changes.items() if v is not None or k in NULLABLE_FIELDS}
     policy = get_policy(session, model_name)
+    validate_changes(changes, policy)
     diff: dict[str, Any] = {}
     for key, value in changes.items():
         if key == "guardrail_metrics":

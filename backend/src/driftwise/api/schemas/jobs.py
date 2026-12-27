@@ -11,7 +11,7 @@ from driftwise.api.schemas.common import Schema
 
 #: Jobs that ``POST /jobs`` launches. ``batch_predict`` starts with an upload instead.
 LaunchableJobType = Literal[
-    "train", "drift_check", "retrain_pipeline", "simulate_traffic", "seed_demo"
+    "train", "drift_check", "retrain_pipeline", "simulate_traffic", "seed_demo", "accuracy_check"
 ]
 JobType = LaunchableJobType | Literal["batch_predict"]
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
@@ -24,7 +24,7 @@ class Job(Schema):
     type: JobType
     model_name: str | None = None
     status: JobStatus
-    trigger: str = Field(description="manual | schedule | drift | api | seed")
+    trigger: str = Field(description="manual | schedule | drift | accuracy | api | seed")
     params: dict[str, Any]
     result: dict[str, Any] | None = None
     error: str | None = None
@@ -60,6 +60,15 @@ class DriftCheckParams(Schema):
     min_samples: int | None = Field(default=None, ge=2, le=1_000_000)
 
 
+class AccuracyCheckParams(Schema):
+    window_hours: int | None = Field(
+        default=None, ge=1, le=2160, description="Default: the policy's `accuracy_window_hours`."
+    )
+    min_labels: int | None = Field(
+        default=None, ge=1, le=1_000_000, description="Default: the policy's `accuracy_min_labels`."
+    )
+
+
 class RetrainParams(TrainParams, DriftCheckParams):
     force: bool = False
     drift_report_id: int | None = None
@@ -84,4 +93,5 @@ PARAMS_BY_TYPE: dict[str, type[Schema]] = {
     "retrain_pipeline": RetrainParams,
     "simulate_traffic": SimulateParams,
     "seed_demo": SeedParams,
+    "accuracy_check": AccuracyCheckParams,
 }

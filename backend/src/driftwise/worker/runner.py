@@ -186,7 +186,7 @@ class Worker:
         self._last_tick = now
         batch.remove_expired(self.ctx)
         with self.ctx.db.session() as session:
-            return scheduler.tick(session)
+            return scheduler.tick(session, settings=self.ctx.settings)
 
     # ------------------------------------------------------------------ execution
     def run_once(self) -> bool:

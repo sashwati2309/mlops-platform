@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from driftwise.errors import NotFoundError, ValidationFailedError
-from driftwise.services import batch, monitoring, simulation, training
+from driftwise.services import accuracy, batch, features, monitoring, simulation, training
 from driftwise.services import models as model_service
 from driftwise.worker.context import JobContext
 
@@ -60,13 +60,71 @@ def handle_drift_check(job: JobContext) -> dict[str, Any]:
         return outcome.as_result()
 
 
+def handle_accuracy_check(job: JobContext) -> dict[str, Any]:
+    p = job.params
+    with job.session() as session:
+        # A check queued before the part was switched off must not alert or retrain.
+        features.ensure_enabled(session, job.app.settings, accuracy.FEATURE)
+        model = _model(job, session)
+        outcome = accuracy.run_check(
+            job.app,
+            session,
+            model,
+            window_hours=p.get("window_hours"),
+            min_labels=p.get("min_labels"),
+            job_id=job.job_id,
+            actor=job.created_by,
+        )
+        return outcome.as_result()
+
+
+def _accuracy_reason(session: Any, check_id: Any) -> dict[str, Any]:
+    """The result fields of the accuracy check that triggered a retrain."""
+    from driftwise.db.models import AccuracyCheck
+
+    check = session.get(AccuracyCheck, int(check_id))
+    if check is None:
+        return {"accuracy_check_id": int(check_id), "reason": "accuracy"}
+    return {
+        "accuracy_check_id": check.id,
+        "reason": "accuracy",
+        "live_accuracy": check.accuracy,
+        "accuracy_threshold": check.threshold,
+        "n_labeled": check.n_labeled,
+    }
+
+
 def handle_retrain_pipeline(job: JobContext) -> dict[str, Any]:
-    """Drift check (or reuse the report that triggered us) → retrain if drifting or forced."""
+    """Drift check (or reuse the report that triggered us) → retrain if drifting or forced.
+
+    A retrain queued by an accuracy check (``accuracy_check_id``) trains without a drift check:
+    the fall in accuracy is the reason, whatever the inputs look like.
+    """
     p = job.params
     force = bool(p.get("force", False))
     with job.session() as session:
         model = _model(job, session)
         report_id = p.get("drift_report_id")
+        check_id = p.get("accuracy_check_id")
+        if check_id is not None:
+            reason = _accuracy_reason(session, check_id)
+            job.logger.info(
+                "Retraining %s because live accuracy fell (check %s)", model.name, check_id
+            )
+            job.progress(0.2)
+            train_result = training.run_training(
+                job.app,
+                session,
+                model,
+                algorithm=p.get("algorithm"),
+                hyperparams=p.get("hyperparams") or {},
+                include_feedback=p.get("include_feedback"),
+                auto_promote=p.get("auto_promote"),
+                trigger=job.trigger,
+                actor=job.created_by,
+                progress=lambda v: job.progress(0.2 + 0.8 * v),
+            )
+            return {**reason, **train_result, "retrained": True}
         if report_id is not None:
             try:
                 report = monitoring.get_report(session, int(report_id))
@@ -148,4 +206,5 @@ HANDLERS: dict[str, Handler] = {
     "simulate_traffic": handle_simulate_traffic,
     "seed_demo": handle_seed_demo,
     "batch_predict": handle_batch_predict,
+    "accuracy_check": handle_accuracy_check,
 }

@@ -27,7 +27,7 @@ from driftwise.api.schemas.models import (
 )
 from driftwise.errors import ValidationFailedError
 from driftwise.services import datasets as dataset_service
-from driftwise.services import model_cards, policies
+from driftwise.services import features, model_cards, policies
 from driftwise.services import models as model_service
 
 router = APIRouter(prefix="/models", tags=["models"])
@@ -316,12 +316,22 @@ def get_policy(name: str, _: Viewer, session: SessionDep) -> Policy:
     summary="Update the automation policy",
     responses=error_responses(401, 403, 404, 422),
 )
-def update_policy(name: str, body: PolicyUpdate, principal: Editor, session: SessionDep) -> Policy:
-    """Change drift-check cadence, thresholds, auto-retrain and the promotion gate."""
+def update_policy(
+    name: str, body: PolicyUpdate, principal: Editor, ctx: CtxDep, session: SessionDep
+) -> Policy:
+    """Change drift-check cadence, thresholds, auto-retrain, the promotion gate and the live
+    accuracy rule."""
     model = model_service.get_model(session, name)
-    policy = policies.update_policy(
-        session, model.name, body.model_dump(exclude_none=True), actor=principal.email
-    )
+    changes = body.model_dump(exclude_unset=True)
+    current = policies.get_policy(session, model.name)
+    if any(
+        key in policies.ACCURACY_FIELDS
+        and (value is not None or key in policies.NULLABLE_FIELDS)
+        and getattr(current, key) != value
+        for key, value in changes.items()
+    ):
+        features.ensure_enabled(session, ctx.settings, "accuracy_alerts")
+    policy = policies.update_policy(session, model.name, changes, actor=principal.email)
     return Policy.model_validate(model_service.policy_dict(policy))
 
 

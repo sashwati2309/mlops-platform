@@ -30,8 +30,8 @@ from sqlalchemy import func, select, update
 
 from driftwise.db.base import utcnow
 from driftwise.db.models import Dataset, Event, Job, MLModel, ModelCardText, Policy, User
+from driftwise.services import accuracy, events, monitoring, policies, training, users
 from driftwise.services import datasets as dataset_service
-from driftwise.services import events, monitoring, policies, training, users
 from driftwise.services import models as model_service
 from driftwise.services import predictions as prediction_service
 
@@ -377,8 +377,9 @@ def _seed_model(
         if policy is not None:
             policy.updated_at = created_at + timedelta(minutes=5)
             # Paused while the back-dated history is written (resumed by seed_demo): with no
-            # drift_check jobs yet, the worker's scheduler would queue a real, empty check.
+            # check jobs yet, the worker's scheduler would queue real, empty checks.
             policy.enabled = False
+            policy.accuracy_enabled = False
         session.commit()
 
         reference = dataset_service.load_reference(ctx, session, model)
@@ -451,6 +452,7 @@ def _seed_model(
             check_at = min(day_start + timedelta(hours=23, minutes=30), now - timedelta(minutes=5))
             if day_count < 2 or check_at <= day_start:
                 continue
+            _accuracy_check(ctx, session, model, at=check_at)
             outcome = monitoring.run_drift_check(
                 ctx,
                 session,
@@ -513,6 +515,25 @@ def _seed_model(
     return stats
 
 
+def _accuracy_check(ctx: AppContext, session: Session, model: MLModel, *, at: datetime) -> None:
+    """A scheduled live accuracy check at ``at``, with its job (events are history, not alerts)."""
+    outcome = accuracy.run_check(ctx, session, model, now=at, actor=DEMO_ACTOR, allow_retrain=False)
+    check = outcome.check
+    job = _record_job(
+        session,
+        type="accuracy_check",
+        model_name=model.name,
+        trigger="schedule",
+        started=at,
+        duration_s=0.3,
+        result=outcome.as_result(),
+        logs=f"Live accuracy of v{check.model_version}: {check.status} "
+        f"({check.n_labeled} labelled predictions)\n",
+    )
+    check.job_id = job.id
+    session.commit()
+
+
 def _final_scheduled_check(
     ctx: AppContext, session: Session, model: MLModel, spec: DemoModel, *, now: datetime
 ) -> bool:
@@ -534,6 +555,7 @@ def _final_scheduled_check(
     )
     if latest is not None and latest >= check_at - timedelta(minutes=10):
         return False  # today's end-of-day check is already recent
+    _accuracy_check(ctx, session, model, at=check_at)
     outcome = monitoring.run_drift_check(
         ctx, session, model, now=check_at, actor=DEMO_ACTOR, allow_auto_retrain=False
     )
@@ -612,12 +634,16 @@ def _sample_upload(ctx: AppContext, model_name: str, *, now: datetime) -> None:
 
 
 def _resume_schedule(ctx: AppContext, spec: DemoModel) -> None:
-    """Re-enable a seeded model's policy, keeping its back-dated ``updated_at``."""
+    """Re-enable a seeded model's scheduled checks, keeping its back-dated ``updated_at``."""
     with ctx.db.session() as session:
         session.execute(
             update(Policy)
             .where(Policy.model_name == spec.name)
-            .values(enabled=bool(spec.policy.get("enabled", True)), updated_at=Policy.updated_at)
+            .values(
+                enabled=bool(spec.policy.get("enabled", True)),
+                accuracy_enabled=bool(spec.policy.get("accuracy_enabled", True)),
+                updated_at=Policy.updated_at,
+            )
         )
         session.commit()
 

@@ -25,6 +25,7 @@ from driftwise.api.middleware import (
     SecurityHeadersMiddleware,
 )
 from driftwise.api.routers import (
+    accuracy,
     ai,
     alerts,
     assistant,
@@ -177,6 +178,7 @@ def create_app(settings: Settings | None = None, *, ctx: AppContext | None = Non
         predictions,
         batch,
         monitoring,
+        accuracy,
         jobs,
         experiments,
         datasets,

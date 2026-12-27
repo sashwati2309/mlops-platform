@@ -30,6 +30,8 @@ EVENT_TYPES = (
     "model.card_updated",
     "drift.detected",
     "drift.cleared",
+    "accuracy.dropped",
+    "accuracy.recovered",
     "retrain.triggered",
     "job.failed",
     "dataset.uploaded",

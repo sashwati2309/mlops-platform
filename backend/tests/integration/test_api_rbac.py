@@ -29,6 +29,7 @@ ENDPOINTS: list[tuple[str, str, dict[str, Any] | None, str]] = [
     ("GET", f"/models/{M}/drift/reports", None, "viewer"),
     ("GET", f"/models/{M}/drift/timeline", None, "viewer"),
     ("GET", f"/models/{M}/policy", None, "viewer"),
+    ("GET", f"/models/{M}/accuracy", None, "viewer"),
     ("GET", "/monitoring/summary", None, "viewer"),
     ("GET", "/live", None, "viewer"),
     ("GET", "/jobs", None, "viewer"),

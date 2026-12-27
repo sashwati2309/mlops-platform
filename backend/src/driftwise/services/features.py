@@ -109,8 +109,7 @@ FEATURES: dict[str, Feature] = {
         Feature(
             "accuracy_alerts",
             "Accuracy alerts",
-            "Reacts when live accuracy falls, not only when the input data drifts.",
-            available=False,
+            "Alerts or retrains when live accuracy falls, not only when the input data drifts.",
         ),
         Feature(
             "shadow",

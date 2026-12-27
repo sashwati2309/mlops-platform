@@ -7,12 +7,13 @@ from typing import Annotated
 from fastapi import APIRouter, Query, status
 from pydantic import ValidationError
 
-from driftwise.api.deps import Editor, SessionDep, Viewer
+from driftwise.api.deps import CtxDep, Editor, SessionDep, Viewer
 from driftwise.api.schemas.common import Page, error_responses
 from driftwise.api.schemas.jobs import PARAMS_BY_TYPE, Job, JobCreate
 from driftwise.db import models as orm
 from driftwise.db.models import JOB_STATUSES, JOB_TYPES
 from driftwise.errors import ValidationFailedError
+from driftwise.services import features
 from driftwise.services import jobs as job_service
 from driftwise.services import models as model_service
 
@@ -68,8 +69,14 @@ def list_jobs(
     summary="Launch a job",
     responses=error_responses(401, 403, 404, 409, 422),
 )
-def create_job(body: JobCreate, principal: Editor, session: SessionDep) -> Job:
-    """Queue `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic` or `seed_demo`."""
+def create_job(body: JobCreate, principal: Editor, ctx: CtxDep, session: SessionDep) -> Job:
+    """Queue `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo` or
+    `accuracy_check`.
+
+    `accuracy_check` answers `403 feature_disabled` while the part `accuracy_alerts` is off.
+    """
+    if body.type == "accuracy_check":
+        features.ensure_enabled(session, ctx.settings, "accuracy_alerts")
     try:
         params = PARAMS_BY_TYPE[body.type].model_validate(body.params)
     except ValidationError as exc:
