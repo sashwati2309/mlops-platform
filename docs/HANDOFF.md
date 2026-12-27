@@ -1,5 +1,7 @@
 # Handoff log
 
+> **Status 2026-12-27.** Start with [`RESUME.md`](RESUME.md) and [`STATUS.md`](STATUS.md).
+
 **Continuing the work? Start with [`STATUS.md`](STATUS.md).**
 
 One entry per task, newest at the bottom. Each entry says what changed, how it was tested,
