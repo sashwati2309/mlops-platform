@@ -2285,7 +2285,18 @@ export class MockDb {
       champion: champion
         ? {
             version: champion.version,
-            metrics: { ...champion.metrics, [decision!.metric]: decision!.champion_value! },
+            // Scored again on this version's held-back rows: all scores move together.
+            metrics:
+              champion.metrics[decision!.metric] === decision!.champion_value
+                ? champion.metrics
+                : {
+                    ...metricsFor(
+                      decision!.champion_value!,
+                      `${m.name}-v${champion.version}-on-v${v.version}`,
+                      m.def.classNames.length,
+                    ),
+                    [decision!.metric]: decision!.champion_value!,
+                  },
             same_data: true,
           }
         : null,
