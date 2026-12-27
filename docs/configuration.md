@@ -45,6 +45,8 @@ $env:DRIFTWISE_WEB_PORT = "8080"; docker compose up -d   # Windows PowerShell
 | Variable | Default | Used by | Production guidance |
 |---|---|---|---|
 | `DRIFTWISE_SECRET_KEY` | `dev-only-insecure-secret-key-change-me-…` | api, worker | **Required.** Signs login tokens (JWT, HS256). Use ≥ 48 random characters: `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Changing it signs everyone out. |
+| `DRIFTWISE_ENCRYPTION_KEY` | empty | api, worker | Encrypts stored secrets: the AI provider's key and the Vertex AI `service.json` ([AI connection](user-guide.md#ai-connection)). Any long random string (≥ 32 characters in production). Empty: a key derived from `DRIFTWISE_SECRET_KEY`, so changing that one makes the stored AI key unreadable (the console then asks for it again). Set a dedicated key to change the secret key without that. [Rotation](#rotating-the-encryption-key). |
+| `DRIFTWISE_ENCRYPTION_OLD_KEYS` | empty | api, worker | Comma-separated earlier encryption keys, still accepted for reading. Only needed while rotating. |
 | `DRIFTWISE_ADMIN_EMAIL` | `admin@driftwise.dev` | api | Bootstrap admin, created only when the user table is empty. Use a real mailbox. |
 | `DRIFTWISE_ADMIN_PASSWORD` | `driftwise` | api | **Required.** Only used for the bootstrap; change it in the console afterwards too. |
 | `POSTGRES_USER` | `driftwise` | postgres, api, worker, mlflow | Read once, when the `pgdata` volume is first created. |
@@ -84,6 +86,7 @@ receive; "bare default" is what the backend uses when the variable is not set at
 | `DRIFTWISE_BATCH_RETENTION_DAYS` | `7` | `7` | Days until the files of [batch predictions](user-guide.md#batch-predictions) are deleted from `DRIFTWISE_DATA_DIR/batch`. The worker that runs the scheduler does it. |
 | `DRIFTWISE_LOGIN_MAX_ATTEMPTS` | `5` | `5` | Failed logins per e-mail **and client IP** within the window before `POST /auth/login` answers `429 rate_limited` with `Retry-After`. A success resets the count; `0` disables the limit. The limiter is in memory, per API process. Behind proxies see [client IP addresses](deployment.md#client-ip-addresses-behind-proxies). |
 | `DRIFTWISE_LOGIN_WINDOW_SECONDS` | `300` | `300` | Sliding window, and lock-out length, for failed logins. |
+| `DRIFTWISE_AI_TIMEOUT_SECONDS` | `60` | `60` | Longest wait for one answer of the connected AI service (insights, assistant, connection test), 1 to 600. |
 | `DRIFTWISE_AUTO_MIGRATE` | not set (`true`) | `true` | Apply database migrations when the API and worker start. Set `false` to run `driftwise migrate` yourself (e.g. as a release step). |
 | `DRIFTWISE_DEMO_MODE` | `false` (`make demo` sets `true`) | `false` | Shows the demo banner and demo credentials hint. Keep `false` in production. |
 | `DRIFTWISE_LOG_LEVEL` | `INFO` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`. |
@@ -226,10 +229,31 @@ where they run: `DRIFTWISE_API_URL` (default `http://localhost:8000`) and `DRIFT
 
 ---
 
+## Rotating the encryption key
+
+Stored secrets (the AI provider's key, the Vertex AI `service.json`) are Fernet tokens
+(AES-128-CBC with HMAC-SHA256). Their key is derived with HKDF-SHA256 from
+`DRIFTWISE_ENCRYPTION_KEY`, or from `DRIFTWISE_SECRET_KEY` while that is empty. Reading tries
+every configured key; writing always uses the current one.
+
+1. Put the new key in `DRIFTWISE_ENCRYPTION_KEY` and the old one in
+   `DRIFTWISE_ENCRYPTION_OLD_KEYS`. When you set a dedicated key for the first time, the old one
+   is `DRIFTWISE_SECRET_KEY`, which is always tried, so `DRIFTWISE_ENCRYPTION_OLD_KEYS` can stay
+   empty.
+2. Restart the API and the worker, then re-encrypt:
+   `docker compose exec api driftwise rotate-secrets`.
+3. Remove the old key from `DRIFTWISE_ENCRYPTION_OLD_KEYS` and restart again.
+
+A key that is lost cannot be recovered: an admin enters the AI key again under
+**Settings → AI**, which shows a warning while a stored key cannot be read.
+
+---
+
 ## Production checklist
 
 1. `cp .env.example .env`, then set `DRIFTWISE_ENVIRONMENT=production`.
-2. Generate a new `DRIFTWISE_SECRET_KEY` (48+ random characters).
+2. Generate a new `DRIFTWISE_SECRET_KEY` (48+ random characters), and a separate
+   `DRIFTWISE_ENCRYPTION_KEY` if you will connect an AI service.
 3. Change `DRIFTWISE_ADMIN_PASSWORD`, `POSTGRES_PASSWORD` and `DRIFTWISE_OBJECT_STORE_SECRET_KEY`
    **before the first start** (Postgres reads its credentials only when its volume is created).
 4. Keep `DRIFTWISE_BIND_ADDRESS=127.0.0.1` and put a TLS reverse proxy in front of the web

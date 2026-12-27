@@ -79,6 +79,9 @@ the test that covers it.
   server never falls back to a key of its own. It listens on `127.0.0.1` by default and refuses unknown
   `Host` and `Origin` headers (DNS rebinding). Its container is non-root, with a read-only file system,
   no capabilities and `no-new-privileges`. What a tool reads goes to the AI service its user chose.
+* **AI settings** (`/api/v1/ai/settings`, `/api/v1/ai/usage`) and the **assistant**
+  (`/api/v1/assistant/...`) are session-only as well: an API key gets `403 session_required`, so a
+  leaked key can neither read nor change the AI connection nor spend its tokens.
 * **Unauthenticated endpoints** are only `/healthz`, `/readyz`, `/metrics`,
   `GET /api/v1/system/info`, `POST /api/v1/auth/login` and the API docs (`/api/docs`,
   `/api/redoc`, `/docs/oauth2-redirect`, `/api/v1/openapi.json`). Of these, `/readyz` and
@@ -129,6 +132,45 @@ the test that covers it.
   allowed on purpose, for self-hosted chat servers; the answer's body is never shown. An event's
   title, message and payload leave your network, so point channels only at services you trust.
 * The Driftwise images (backend, MLflow, web) run as **non-root** users.
+
+### AI providers (insights and assistant)
+
+Both parts are **off by default** (`ai_insights`, `ai_assistant`) and do nothing until an admin
+connects a service under **Settings → AI**. Without a connection, insights come from fixed rules
+and nothing leaves Driftwise.
+
+**What is sent, and only to the one service an admin connected:**
+
+| Part | Sent |
+|---|---|
+| Insights | The computed numbers of the page (model counts and names, drift status and shares, PSI and means of the most changed inputs, accuracies, failed-job counts) and the rule-based notes. Never prediction rows or dataset rows. |
+| Assistant | The question, up to 20 earlier messages of the same chat, the asker's name and role, the console path they are on, and the results of the read-only tools it calls: models and versions with scores and settings, drift reports with statistics, jobs with params, errors and up to 200 log lines, the activity log with actor e-mail addresses, live traffic numbers and MLflow runs. Single predictions (inputs and outputs) only while **Allow single predictions** is on. |
+| Connection test | A fixed one-line prompt. |
+
+**Keys.** API keys and the Vertex AI `service.json` are encrypted at rest with Fernet (AES-128-CBC
+and HMAC-SHA256), using a key derived with HKDF-SHA256 from `DRIFTWISE_ENCRYPTION_KEY` or, when that
+is empty, `DRIFTWISE_SECRET_KEY`. The API never returns them (`has_key` and the last four characters
+only), the activity log records which fields changed but never values, and they are kept out of logs
+and error texts (provider error messages are scrubbed of the key before they are shown). Tests capture
+the logs of every AI route and check that no key appears. Rotation: [configuration
+guide](docs/configuration.md#rotating-the-encryption-key). A database backup alone does not reveal a
+key; a backup together with the environment does.
+
+**Outbound requests.** The API calls the configured address with `httpx`, without following
+redirects (so a key is only sent to the host it was entered for), with
+`DRIFTWISE_AI_TIMEOUT_SECONDS` as the limit. An admin can enter any `http(s)` address for an
+OpenAI-compatible server, including private ones such as a local Ollama; only admins can.
+
+**Prompt injection.** Names, descriptions, event texts, errors and job logs are written by users and
+programs. Tool results reach the model between `<data source="...">` and `</data>`; inside, `<` and
+`>` are JSON escapes, so data cannot close the wrapper, and the system prompt tells the model to treat
+everything inside as data. The assistant has **no tool that changes anything**, and each tool runs
+with the asker's own role and the current feature switches, so an injected instruction can at most
+make it read what the asker could read anyway. AI insights are checked after the fact: a note with a
+number that is not in the facts is dropped.
+
+**Cost.** A monthly token limit (input plus output) stops new AI calls with `429 ai_limit_reached`;
+usage is shown per part under **Settings → AI**.
 
 ### Model artifacts
 
@@ -187,6 +229,8 @@ otherwise, with the reason logged). Keep MLflow and the object store on a privat
 * Token revocation has one-second resolution: a token issued in the same second as a password
   change survives until it expires.
 
+* AI providers cannot be forced to ignore instructions in data. The wrapper and the read-only tools
+  limit the damage to what the asker can read; answers can still be wrong or misleading.
 * The address check for alert webhooks looks the name up just before the call. A malicious DNS
   server could answer differently the second time; block the metadata address from the containers
   if you do not trust your admins.

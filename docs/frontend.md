@@ -332,3 +332,26 @@ The list lives in `backend/src/driftwise/services/features.py`. To add a part:
    `nav.ts`, and wrap buttons, cards and tabs elsewhere in `<IfFeature feature="key">`.
 3. Mock API: add it to `FEATURES` in `src/mocks/db.ts`.
 4. Docs: add a row to the table in the user guide under *Features*.
+
+## AI insights and assistant
+
+* `components/ai/insight-notes.tsx` — `<InsightNotes target={…} />` on the overview, the model
+  overview tab and the drift report. It asks for notes only while `ai_insights` is on, renders
+  nothing when off or failing, and labels them with the API's `label` ("Rule-based" or "AI"; the
+  badge's tooltip says why rule-based notes are shown although an AI is connected).
+* `components/ai/assistant-panel.tsx` — the **Ask** button in the top bar (only while
+  `ai_assistant` is on) and the side panel (a right `Sheet`): chat history with rename and delete,
+  streamed answers, the tool that is running, and **Data used** links. Links are only rendered for
+  console paths (`/…`, never `//…`); the answer itself is plain text with paragraphs and `- ` lists,
+  never HTML or Markdown, so text from the AI or from data cannot inject markup.
+* `lib/api/stream.ts` — `askAssistant()` posts the question with the session token and reads the
+  Server-Sent Events from the `fetch` body (`EventSource` can only GET and can't send headers).
+  `parseSSE()` is unit-tested. It works through the Vite dev proxy and nginx because the API sends
+  `X-Accel-Buffering: no` and `Cache-Control: no-transform`.
+* `pages/settings/ai.tsx` — Settings → AI (admins): provider, model, address, key or `service.json`
+  (read in the browser and sent as text), token limit, the data-sharing switch, **Test connection**
+  with the unsaved form, usage. The key field is always empty: the API only returns `key_hint`. A
+  save remounts the form (`key` = `updated_at`).
+* Mock API: `src/mocks/ai.ts` holds the connection, usage and chats, rule notes like the backend's
+  and a canned, streamed answer built from the demo data. In the demo, a key that contains `bad`
+  fails the connection test.

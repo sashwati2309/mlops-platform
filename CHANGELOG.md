@@ -38,9 +38,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **MCP server:** Claude and other AI tools can read the workspace and answer questions about it, with an
   API key and without changing anything. `driftwise-mcp` runs on a user's computer, or for a team with
   `make mcp`. Off by default (Settings → Features).
+- **AI connection** under Settings → AI (admins): Claude, OpenAI, Gemini, Vertex AI (service account
+  `service.json`) or any OpenAI-compatible server (vLLM, Ollama, LM Studio, gateways), with a connection
+  test, a monthly token limit and usage per part. Keys are encrypted at rest (`DRIFTWISE_ENCRYPTION_KEY`,
+  `driftwise rotate-secrets`) and never returned or logged. Single predictions are only sent when an
+  admin allows it.
+- **Insights:** short notes next to the overview, a model and a drift report, rule-based without an AI
+  and written by the AI from the same numbers with one (notes with other numbers are dropped). Feature
+  `ai_insights`, off by default.
+- **Assistant:** a side panel that answers questions about the workspace with streamed answers, read-only
+  tools that run with the asker's rights, links to the data it used, and a chat history per user. Feature
+  `ai_assistant`, off by default. New settings `DRIFTWISE_ENCRYPTION_KEY`,
+  `DRIFTWISE_ENCRYPTION_OLD_KEYS` and `DRIFTWISE_AI_TIMEOUT_SECONDS`; database version `0010`.
 
 ### Changed
 
+- `require_feature` checks only that the caller is signed in; role, key access and the session-only rule
+  stay with each route, so a switch never changes which error a key gets.
 - **Console on phones:** tables keep their most important columns in view, the version timeline and
   long button rows wrap properly, and the active settings tab is scrolled into view.
 - Comparing versions starts with the champion and the newest other version already selected.

@@ -54,7 +54,7 @@ They can be deleted after the owner merged PR 12, which also makes PRs 1 to 11 o
 | 5 | X-04 | MCP server, read-only | `mcp` (off) | ✅ | `release/14-connect-mcp` |
 | 6 | X-05 | "Simulate drift" button, demo script | `simulate_drift` | ⬜ | |
 | 7 | X-10a | Model cards, "why this prediction?" | `model_cards`, `explanations` | ✅ | `release/15-model-insight` |
-| 8 | X-07 | AI connection, insights, assistant with chat history | `ai_insights`, `ai_assistant` (off) | 🔨 | |
+| 8 | X-07 | AI connection, insights, assistant with chat history | `ai_insights`, `ai_assistant` (off) | 🔨 | `duet/16-ai` |
 | 9 | X-08 | Lineage, data checks, "try all algorithms" with tuning | `lineage`, `data_checks`, `tuning` | 🔨 | |
 | 10 | X-10b | Alert or retrain when live accuracy falls | `accuracy_alerts` | ⬜ | |
 | 11 | X-10c | Batch predictions from a CSV | `batch_scoring` | ✅ | `release/15-model-insight` |

@@ -620,3 +620,82 @@ Playground and the model menu), setting `DRIFTWISE_BATCH_RETENTION_DAYS`. No mig
 **Tests:** `test_batch.py`, `batch.test.tsx`, `e2e/model-tools.spec.ts`.
 **Next / caveats:** API and worker must share `DATA_DIR`, as for datasets. With regression models, the
 probability columns must go.
+
+### X-07 — AI connection, insights and assistant  (2026-12-27, branch `duet/16-ai`, worktree `work/16-ai` on `release/15`)
+**What:**
+- **Connection** (admins, console session only): `GET/PUT/DELETE /ai/settings`, `POST /ai/settings/test`
+  (tries unsaved fields), `GET /ai/usage`, `GET /ai/status` (any viewer, no secrets). Page Settings → AI.
+  Providers in `services/ai/providers.py`, one abstraction (`complete` and `stream`) over plain `httpx`:
+  Claude (Messages API, `anthropic-version: 2026-10-21`, default model `claude-opus-5-6`), OpenAI
+  (`max_completion_tokens`), Gemini (`x-goog-api-key` header, never in the URL), Vertex AI (RS256 JWT from
+  the `service.json` via PyJWT, exchanged for an access token, cached per account) and OpenAI-compatible
+  servers (`max_tokens`, key optional).
+- **Secrets** (`services/ai/crypto.py`): Fernet with an HKDF-SHA256 key from `DRIFTWISE_ENCRYPTION_KEY` or
+  `DRIFTWISE_SECRET_KEY`; `DRIFTWISE_ENCRYPTION_OLD_KEYS` + `driftwise rotate-secrets` for rotation. The API
+  returns `has_key` and `key_hint` (`…1234`) only; events record changed field names, not values;
+  provider error texts are scrubbed of the key; redirects are not followed.
+- **Usage** (`services/ai/usage.py`): tokens per UTC month and part (`insights`, `assistant`, `test`);
+  the monthly limit gives `429 ai_limit_reached` with `Retry-After` to the next month.
+- **Tools** (`services/ai/tools.py`): the MCP server's read-only scope (16 tools), run with the asker's role
+  and the current switches; `list_predictions` only with **Allow single predictions**, `live_now` only with
+  `live`/`system_map`, experiments tools only with `experiments`. Results are wrapped in
+  `<data source="…">…</data>` with `<`/`>` JSON-escaped inside, so data cannot close the wrapper.
+- **Insights** (`ai_insights`, off): `GET /insights/overview|models/{name}|drift-reports/{id}`. Rule-based
+  notes without an AI; with one, the same facts go to the model and every number in its notes is checked
+  against the facts (`insights.grounded`), otherwise the rules are shown with `fallback_reason`. AI notes
+  cached in `ai_insights` by a fingerprint of the rounded facts, provider and model, at most 6 h.
+- **Assistant** (`ai_assistant`, off): `/assistant/conversations` (list, create, get, rename, delete, own
+  chats only) and `POST …/{id}/messages`, Server-Sent Events `start`, `tool`, `delta`, `error`, `done`
+  with `X-Accel-Buffering: no` and `Cache-Control: no-store, no-transform`. Tool loop up to 6 rounds,
+  8 calls each; Claude's thinking blocks and Gemini's thought signatures are sent back unchanged within one
+  answer; a stopped stream still stores the partial answer.
+- Migration **`0010`** (down `0009`): `ai_settings`, `ai_usage`, `ai_insights`, `ai_conversations`,
+  `ai_messages` (cascade from users). Events `ai.settings_changed`, `ai.disconnected`.
+- Console: `components/ai/insight-notes.tsx` (overview, model overview tab, drift report),
+  `components/ai/assistant-panel.tsx` (**Ask** in the top bar, right sheet with history),
+  `lib/api/stream.ts` (SSE over `fetch`), `pages/settings/ai.tsx`. Mock API: `src/mocks/ai.ts` with a
+  canned streamed answer built from the demo data.
+
+**Why:** the owner wants explanations next to the numbers and a way to ask questions, with any of five AI
+providers, everything switchable and off by default, keys safe and raw rows only on purpose.
+
+**Decisions:**
+- AI settings and the assistant are session-only (`403 session_required` for API keys): machines use the
+  MCP server, and a leaked key cannot read the connection or spend tokens. `/ai/status` and insights accept
+  read keys.
+- `require_feature` now only authenticates; role, key access and the session rule stay with the route.
+  Before, an API key on a session-only route behind a switch got `insufficient_scope` instead of
+  `session_required`.
+- The settings routes are not behind a switch, so an admin can connect and test before switching a part on.
+- The assistant's tools call the services directly (not the HTTP API) with a fresh session per call; every
+  tool's minimum role equals its `GET` route (all viewer), and a test proves an editor-only tool would be
+  neither offered to nor run for a viewer.
+- Answers are plain text in the console (paragraphs and `- ` lists), links only for console paths.
+- The pinned `httpx` 0.29.0 and `httpcore` 1.0.9 were added to `requirements.lock` by hand (same versions
+  as the dev lock); `cryptography` became a direct dependency (already locked).
+
+**Tests:** backend `tests/unit/ai/test_providers.py` (each adapter's request and answer mapping, streaming,
+errors, redaction, no redirects, Vertex JWT and token reuse, with `httpx.MockTransport`),
+`tests/unit/ai/test_crypto_and_rules.py` (encryption round trip and rotation, wrapper delimiting, argument
+checks, number check, rules), `tests/integration/test_ai.py` (settings CRUD, masking, encryption at rest,
+RBAC and session-only, validation, disconnect, unreadable key, connection test, log capture, limits,
+switches and `DRIFTWISE_FEATURES`, insights rule/AI/cache/fallback, model and report insights, chats per
+owner, streaming with a fake Claude and a tool call, errors mid-stream, history, cascade on user delete,
+tool scoping). `test_security_auth.py` lists the 15 new operations. Frontend `pages/__tests__/ai.test.tsx`
+(Settings → AI, insights, assistant; MSW), `lib/api/stream.test.ts`; e2e `e2e/ai.spec.ts` (mock mode),
+Settings → AI added to the a11y sweep and the real-stack route list.
+
+**Ran:** backend full suite 978 passed, 2 skipped (Postgres and Evidently not available); ruff, ruff format,
+mypy clean. Frontend vitest 37 files, 320 tests passed; eslint, prettier, `tsc -p tsconfig.app.json` clean;
+`vite build` and `vite build --mode demo` with `check-dist` OK. `tsc -b` fails only on
+`e2e/a11y.spec.ts` because the borrowed `node_modules` lacks `@axe-core/playwright` (not caused here).
+**Not run:** Playwright (e2e), Docker builds, the nginx container test (`docker/nginx/test_nginx.py`), the
+Postgres variant of the migration, and any real AI provider (all adapters are tested against recorded
+request and answer shapes only). Caddy's `encode` in front of the stream was not checked.
+
+**Next / caveats:**
+- Run a real `uv pip compile` refresh to confirm the hand-added lock lines.
+- Try each provider once with a real key; the OpenAI-compatible path needs a model with tool calls.
+- Helm: `DRIFTWISE_ENCRYPTION_KEY` is not wired into the chart's Secret yet (the derived key from
+  `secret-key` works meanwhile).
+- The usage limit is checked before each call; a running answer can end slightly above it.

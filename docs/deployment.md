@@ -173,6 +173,14 @@ least `DRIFTWISE_MAX_UPLOAD_MB` + 1 MB (51 MB by default), and set read timeouts
 it *replace* `X-Forwarded-For` with the client address (most do by default) and list its address
 in `DRIFTWISE_TRUSTED_PROXIES` (next section).
 
+**Streamed answers.** The [assistant](user-guide.md#assistant) answers with Server-Sent Events
+(`text/event-stream`). The API sends `X-Accel-Buffering: no` and `Cache-Control: no-store,
+no-transform`, so the bundled nginx passes each event on at once (it does not compress that type
+either). A proxy of your own must not buffer or compress these responses: in nginx that header is
+enough; elsewhere turn off response buffering for `/api/v1/assistant/` and keep read timeouts at
+least as long as `DRIFTWISE_AI_TIMEOUT_SECONDS` times the steps of an answer (300 s is plenty).
+Without that, answers still arrive, but all at once at the end.
+
 ## Client IP addresses behind proxies
 
 The login rate limiter (`LOGIN_MAX_ATTEMPTS` failures per e-mail **and client IP** within

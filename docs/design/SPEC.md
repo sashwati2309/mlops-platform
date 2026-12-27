@@ -380,6 +380,11 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | `api_keys` | id PK, name, prefix (first 8 chars, shown in UI), hashed_key, user_id FK, created_at, last_used_at, revoked_at, access (`read`/`predict`/`full`), expires_at nullable |
 | `ml_models` | id PK, name unique (= MLflow registered model name), display_name, description, task, dataset (builtin name or `dataset:<id>`), schema JSON, reference_dataset_id FK nullable, created_at, updated_at |
 | `model_card_texts` | model_name PK, purpose, intended_use, limitations, updated_at, updated_by (migration `0009`) |
+| `ai_settings` | id PK (one row), provider, base_url, model, api_key_encrypted, key_hint, service_account_encrypted, service_account_email, vertex_project, vertex_region, monthly_token_limit, allow_raw_rows, updated_at, updated_by (migration `0010`; secrets are Fernet tokens) |
+| `ai_usage` | (month `YYYY-MM`, feature `insights`/`assistant`/`test`) PK, input_tokens, output_tokens, requests, updated_at |
+| `ai_insights` | scope PK (`overview`, `model:<name>`, `drift_report:<id>`), fingerprint, notes JSON, model, created_at (cache of AI notes) |
+| `ai_conversations` | id PK, user_id FK users (cascade), title, created_at, updated_at |
+| `ai_messages` | id PK, conversation_id FK (cascade), role, content, sources JSON, tools JSON, input_tokens, output_tokens, error, created_at |
 | `datasets` | id PK, name, model_name nullable, kind (`reference`/`training`/`upload`), path, n_rows, n_cols, columns JSON, profile JSON, created_by, created_at |
 | `predictions` | id (uuid str) PK, model_name idx, model_version, features JSON, prediction (class name), class_index, probabilities JSON, latency_ms, request_id, source (`api`/`ui`/`simulator`), created_at idx, label nullable, label_at nullable |
 | `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at |
@@ -580,9 +585,24 @@ Event types: `model.created`, `model.trained`, `model.promoted`, `model.rejected
 `model.archived`, `model.restored`, `model.card_updated`,
 `drift.detected`, `drift.cleared`, `retrain.triggered`, `job.failed`, `dataset.uploaded`,
 `dataset.deleted`, `reference.changed`, `policy.updated`, `api_key.created`, `api_key.revoked`,
-`user.created`, `user.password_changed` (the last four lifecycle types added in wave 4, see §11).
+`user.created`, `user.password_changed` (the last four lifecycle types added in wave 4, see §11),
+`ai.settings_changed` (payload: provider, model and the names of the changed fields, never values),
+`ai.disconnected`.
 `reference.changed` (severity `info`, payload `{dataset_id, previous_dataset_id}`) is emitted when
 a model's reference dataset changes; it used to be logged as `dataset.uploaded`.
+
+### 7.11 AI connection, insights and assistant (X-07, off by default)
+| GET | `/ai/status` | viewer | `{configured, provider, provider_label, model, limit_reached, allow_raw_rows}` |
+|---|---|---|---|
+| GET/PUT/DELETE | `/ai/settings` | admin, session | `AISettings` (never a key: `has_key`, `key_hint`) / partial update / disconnect |
+| POST | `/ai/settings/test` | admin, session | optional unsaved `AISettingsUpdate` → `{ok, code, message, latency_ms, tokens}` |
+| GET | `/ai/usage` | admin, session | tokens this month per part, limit, six months |
+| GET | `/insights/overview`, `/insights/models/{name}`, `/insights/drift-reports/{id}` | viewer, `ai_insights` | `{scope, source, label, notes[{text, tone}], generated_at, cached, model, fallback_reason}` |
+| GET/POST | `/assistant/conversations` | viewer, session, `ai_assistant` | own chats / create |
+| GET/PATCH/DELETE | `/assistant/conversations/{id}` | viewer, session, `ai_assistant` | with messages / rename / delete (others' chats are 404) |
+| POST | `/assistant/conversations/{id}/messages` | viewer, session, `ai_assistant` | `{content, page?}` → `text/event-stream`: `start`, `tool`, `delta`, `error`, `done` |
+
+The monthly limit answers `429 ai_limit_reached`; no connection `409 ai_not_configured`.
 
 ---
 

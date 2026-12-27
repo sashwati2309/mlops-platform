@@ -31,6 +31,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Sending ground-truth feedback](#sending-ground-truth-feedback)
 * [Connecting your own programs](#connecting-your-own-programs)
 * [Asking an AI tool](#asking-an-ai-tool)
+* [AI in the console](#ai-in-the-console) · [AI connection](#ai-connection) · [Insights](#insights) · [Assistant](#assistant)
 * [Monitoring drift](#monitoring-drift)
 * [Automation policies](#automation-policies)
 * [Jobs and logs](#jobs-and-logs)
@@ -713,6 +714,78 @@ with every call, and name the host in `DRIFTWISE_MCP_ALLOWED_HOSTS` (see
   instructions in them. No AI tool can guarantee that, so keep the key at *Read*.
 * Claude on the web needs a public address and is not supported yet.
 
+## AI in the console
+
+Driftwise can explain what it shows: short **insights** next to the key charts, and an **assistant** in a
+side panel that answers questions about the workspace. Both are **off** until an admin switches them on
+under **Settings → Features**, and both only read.
+
+| Part | Switch | Without an AI service | With an AI service |
+|---|---|---|---|
+| Insights | `ai_insights` | Notes from fixed rules, labelled **Rule-based** | Notes written by the AI from the same numbers, labelled **AI** |
+| Assistant | `ai_assistant` | Says that no service is connected | Streams answers, keeps your chats, links to the data it used |
+
+### AI connection
+
+An admin connects one AI service under **Settings → AI**:
+
+| Provider | What it needs |
+|---|---|
+| **Claude (Anthropic)** | An API key. The model is `claude-opus-5-6` unless you enter another. |
+| **OpenAI (ChatGPT)** | An API key and a model name. |
+| **Gemini (Google AI)** | An API key from Google AI Studio and a model, e.g. `gemini-2.5-flash`. |
+| **Vertex AI (Google Cloud)** | The `service.json` key of a service account with the *Vertex AI User* role, the project (read from the file when empty) and the region (`global` when empty). |
+| **OpenAI-compatible** | The address of a server that speaks OpenAI's chat API, with `/v1` (vLLM, Ollama, LM Studio, a gateway), the model name and a key only if the server wants one. The model must support tool calls for the assistant. |
+
+1. Choose the provider and fill in the fields. **Address** is optional for the public services; set it
+   for a proxy or gateway.
+2. **Test connection** sends one tiny request with what is in the form, without saving it, and shows
+   whether the service answered.
+3. **Save.** The key is encrypted before it is stored. Afterwards the page only says that a key is
+   stored and shows its last four characters; nobody can read it back, also not through the API.
+4. Optionally set a **monthly token limit** (input plus output tokens per calendar month, UTC). When it
+   is used up, insights fall back to the rules and the assistant answers `429 ai_limit_reached` until the
+   next month or until an admin raises the limit. A question that is already running is finished, so the
+   total can end slightly above the limit.
+5. **Allow single predictions** lets the assistant read logged predictions with their inputs. It is off:
+   then only summaries and statistics are sent.
+
+The page also shows the tokens used this month, per part. **Disconnect** deletes the key and the cached
+AI notes; chats and usage numbers stay. Changes are written to the activity log, without the key.
+
+> **What is sent where:** only to the service you connected. Insights send the numbers on the page with
+> model and input names. The assistant sends your question, the earlier messages of the chat, and what
+> it reads with your rights: models, versions, drift statistics, jobs with their logs, and the activity
+> log with who did what. Single predictions only when allowed. See [`SECURITY.md`](../SECURITY.md).
+
+### Insights
+
+The overview, the **Overview** tab of a model and every drift report get a small **Insights** box: what
+is drifting and how much, live accuracy against the offline score, a challenger waiting for approval,
+failed jobs, too few rows in a drift check.
+
+* **Rule-based** notes come from fixed rules and work without any AI service.
+* **AI** notes get exactly the numbers the rules use. A note that contains a number which is not in
+  those facts is thrown away; when none is left, the rule-based notes are shown, and the badge's tooltip
+  says why. AI notes are kept for up to six hours while the facts stay the same (traffic counts are
+  rounded first), so opening a page again costs nothing.
+
+### Assistant
+
+Open it with **Ask** in the top bar. Ask in your own words, for example "Which models need my attention?"
+or "Why is the churn model drifting?". The assistant looks the facts up while it answers, shows what it
+is reading ("Reading a drift report…") and lists the pages it used under the answer as **Data used**.
+
+* It reads with **your** role: the same models, reports, jobs and events you can see in the console.
+* It knows which page you are on, so "this model" works.
+* **Chat history** (the clock icon) lists your chats; rename or delete them there. Only you see your chats;
+  deleting a user deletes theirs.
+* **New chat** starts over. **Stop** ends an answer; what was written so far is kept.
+* It cannot change anything. Asked to retrain or approve, it tells you which page does it.
+* API keys cannot use the assistant; use the [MCP server](#asking-an-ai-tool) for programs.
+
+AI services make mistakes: check important numbers on the linked pages before acting on them.
+
 ## Monitoring drift
 
 <picture>
@@ -902,6 +975,7 @@ available from `GET /api/v1/events`, and [alert channels](#alerts) push events t
 | **Users** | (admin) Add users, change roles, deactivate, and **Reset password** for someone else (your own row links to the profile form instead). You cannot delete or deactivate yourself, and the last active admin cannot be demoted. |
 | **Alerts** | (admin) Send events to a chat or your own service, see [Alerts](#alerts). |
 | **Features** | (admin) Switch optional parts on and off, see [Features](#features). |
+| **AI** | (admin) Connect an AI service for insights and the assistant, set a monthly token limit, see the usage. See [AI connection](#ai-connection). |
 | **System** | Health of the database, MLflow and the worker with latencies, build and version information, and links to the MLflow UI, the object-store console and the Swagger UI. For Prometheus, scrape `/metrics` on the API port; the web container does not serve it (see [Monitoring and logs](deployment.md#monitoring-and-logs)). |
 
 <picture>
@@ -937,6 +1011,8 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Prediction explanations | `explanations` | on | How far each input pushed a prediction, see [Why this prediction?](#why-this-prediction). |
 | Batch predictions | `batch_scoring` | on | Upload a CSV and download it with predictions, see [Batch predictions](#batch-predictions). |
 | Model cards | `model_cards` | on | A one-page summary per version, see [Model cards](#model-cards). |
+| Insights | `ai_insights` | off | Short notes next to key charts, rule-based or written by the connected AI. See [Insights](#insights). |
+| AI assistant | `ai_assistant` | off | Questions about the workspace in a side panel. See [Assistant](#assistant). |
 
 ## Alerts
 

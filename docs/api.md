@@ -29,6 +29,7 @@ export B=http://localhost:8000/api/v1
 9. [Policies](#9-policies)
 10. [Overview, events, experiments](#10-overview-events-experiments)
 11. [Users, API keys and alert channels](#11-users-api-keys-and-alert-channels)
+12. [AI connection, insights and assistant](#12-ai-connection-insights-and-assistant)
 
 ---
 
@@ -49,8 +50,9 @@ Roles are ordered **viewer < editor < admin**:
 * `admin` — also manage users and alert channels, and see every API key
 
 An API key acts with the role of the user who created it, with one exception: keys are machine
-credentials, so the **session-only** routes — `/api-keys`, `/users` and `/alert-channels`
-(all methods), `PATCH /system/features/{key}` and `POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
+credentials, so the **session-only** routes — `/api-keys`, `/users`, `/alert-channels`,
+`/ai/settings`, `/ai/usage` and `/assistant` (all methods), `PATCH /system/features/{key}` and
+`POST /auth/password` — answer `403 session_required` to an API key whatever its owner's role.
 A leaked key can therefore never mint its own successor or touch accounts.
 
 A key also has an **access level**, which only ever narrows that role, and an optional expiry:
@@ -139,10 +141,10 @@ change is still accepted.
 | 400 | `invalid_password` (wrong current password on `POST /auth/password`) |
 | 403 | `forbidden` (role too low), `insufficient_scope` (access level of the API key too low), `session_required` (API key on a session-only route), `feature_disabled` (an optional part is switched off), `account_disabled` |
 | 404 | `not_found` |
-| 409 | `no_champion`, `model_exists`, `model_archived`, `model_busy`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use` |
-| 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns` |
+| 409 | `no_champion`, `model_exists`, `model_archived`, `model_busy`, `email_taken`, `last_admin`, `cannot_delete_self`, `no_previous_version`, `job_finished`, `dataset_in_use`, `ai_not_configured`, `ai_secret_unreadable` |
+| 422 | `validation_error`, `invalid_filter`, `password_unchanged`, `schema_error`, `schema_mismatch`, `invalid_reference`, `invalid_label`, `invalid_params`, `invalid_policy`, `invalid_dataset`, `unsupported_file_type`, `too_many_rows`, `invalid_csv`, `duplicate_columns`, `invalid_ai_settings`, `ai_key_required`, `empty_question`, `question_too_long` |
 | 413 | `payload_too_large` (body above `MAX_REQUEST_MB`, uploads above `MAX_UPLOAD_MB`) |
-| 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds) |
+| 429 | `rate_limited` (too many failed logins; wait `Retry-After` seconds), `ai_limit_reached` (the monthly AI token limit is used up; `Retry-After` counts to the next month, UTC) |
 | 500 | `internal_error`, `untrusted_model` (a model artifact failed the skops-only integrity check) |
 | 503 | `registry_unavailable` (MLflow down) |
 
@@ -1035,3 +1037,62 @@ prediction = response.json()["predictions"][0]
 # … later, when the true label is known:
 api.post(f"/predictions/{prediction['id']}/feedback", json={"label": "setosa"})
 ```
+
+---
+
+## 12. AI connection, insights and assistant
+
+Off by default: insights need the `ai_insights` switch, the assistant `ai_assistant` (otherwise
+`403 feature_disabled`). The connection itself is managed by admins in a console session.
+Background and what is sent: [user guide](user-guide.md#ai-in-the-console),
+[`SECURITY.md`](../SECURITY.md#ai-providers-insights-and-assistant).
+
+| Method & path | Role | Notes |
+|---|---|---|
+| `GET /ai/status` | viewer | `{configured, provider, provider_label, model, limit_reached, allow_raw_rows}`; no address, key or numbers |
+| `GET /ai/settings` | admin, session | The connection plus the list of `providers`. Never a key: `has_key`, `key_hint` (`…a1b2`), `has_service_account`, `service_account_email`, `secrets_readable` |
+| `PUT /ai/settings` | admin, session | Fields left out keep their value; `""` for `api_key` or `service_account_json` removes it; another `provider` drops the old credentials. `422 ai_key_required` / `invalid_ai_settings` with `details.field` |
+| `DELETE /ai/settings` | admin, session | Disconnect: deletes the stored secrets and cached AI notes |
+| `POST /ai/settings/test` | admin, session | One tiny request with the stored settings, or with the fields in the body (not saved). Refusals are `200 {"ok": false, "code": "ai_auth_failed", …}` |
+| `GET /ai/usage` | admin, session | Tokens this month, per part (`insights`, `assistant`, `test`), the limit and six months of history |
+| `GET /insights/overview`, `GET /insights/models/{name}`, `GET /insights/drift-reports/{id}` | viewer | `{source: "rule" \| "ai", label, notes: [{text, tone}], cached, model, fallback_reason}` |
+| `GET /assistant/conversations` | viewer, session | Your chats, newest first |
+| `POST /assistant/conversations` | viewer, session | `{title?}` → `201` |
+| `GET` / `PATCH` / `DELETE /assistant/conversations/{id}` | viewer, session | A chat with its messages; rename with `{title}`; delete. Someone else's chat is `404` |
+| `POST /assistant/conversations/{id}/messages` | viewer, session | `{content, page?}` → Server-Sent Events (below) |
+
+```bash
+curl -X PUT http://localhost:8000/api/v1/ai/settings -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"provider": "openai_compatible", "base_url": "http://ollama:11434/v1", "model": "llama3.1"}'
+```
+
+**Streaming answers.** `POST …/messages` stores the question and answers with
+`Content-Type: text/event-stream` (and `X-Accel-Buffering: no`, `Cache-Control: no-store,
+no-transform`, so nginx and other proxies pass each event on at once). Errors before the stream
+starts are normal JSON errors (`409 ai_not_configured`, `429 ai_limit_reached`, `404`). Events:
+
+```text
+event: start
+data: {"conversation_id": 7, "message_id": 31}
+
+event: tool
+data: {"name": "get_drift_report", "label": "Reading a drift report"}
+
+event: delta
+data: {"text": "Three of eight inputs drifted"}
+
+event: done
+data: {"message": {"id": 32, "role": "assistant", "content": "…", "sources": [{"label": "Drift report #12", "href": "/monitoring/reports/12"}], "tools": ["get_drift_report"], "error": null, …}}
+```
+
+An `error` event (`{code, message}`, for example `ai_rate_limited` or `ai_limit_reached`) comes
+before `done` when the answer stopped early; the partial answer is stored with that `error`. A
+browser's `EventSource` cannot send a POST with a token, so read the body of `fetch` instead.
+
+The assistant's tools are the read-only scope of the MCP server, run inside the API with the
+asker's role and the current switches: `workspace_overview`, `monitoring_summary`, `list_events`,
+`list_models`, `get_model`, `list_versions`, `compare_versions`, `live_accuracy`,
+`list_drift_reports`, `get_drift_report`, `list_jobs`, `get_job`, `live_now` (with `live` or
+`system_map` on), `list_experiments` and `list_runs` (with `experiments` on) and `list_predictions`
+(only with `allow_raw_rows`).
