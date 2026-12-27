@@ -34,6 +34,7 @@ pushed, so **each is also a safe point to go back to**. A pushed branch is never
 | 2 | `release/11-ux-polish` | Interface fixes, this page and the plan for 1.1 | 0006 | ✅ tested |
 | 3 | `release/12-switches` | Feature switches; stepping the database back | 0007 | ✅ tested |
 | 4 | `release/13-map-live` | System map and Live page | 0007 | ✅ tested |
+| 5 | `release/14-connect-mcp` | API keys with limited access, Python client, Connect page, MCP server | 0008 | ✅ tested |
 
 **Old branches.** `polish/*`, `duet/*`, `wip/*`, `release/resume` and `release/04` to `release/10` are
 the steps that led to version 1.0. Their work is in `release/v1.0-candidate`; do not build on them.
@@ -48,12 +49,12 @@ They can be deleted after the owner merged PR 12, which also makes PRs 1 to 11 o
 | 1 | X-01 | Interface review and fixes, desktop and phone | — | ✅ | `release/11-ux-polish` |
 | 2 | X-02a | Feature switches: Settings → Features, `DRIFTWISE_FEATURES` | — | ✅ | `release/12-switches` |
 | 3 | X-02b | System map and Live page | `system_map`, `live` | ✅ | `release/13-map-live` |
-| 4 | X-03 | Limited API keys with expiry, Python client, Connect page | `connect` | 🔨 | |
-| 5 | X-04 | MCP server, read-only | `mcp` (off) | 🔨 | |
+| 4 | X-03 | Limited API keys with expiry, Python client, Connect page | `connect` | ✅ | `release/14-connect-mcp` |
+| 5 | X-04 | MCP server, read-only | `mcp` (off) | ✅ | `release/14-connect-mcp` |
 | 6 | X-05 | "Simulate drift" button, demo script | `simulate_drift` | ⬜ | |
 | 7 | X-10a | Model cards, "why this prediction?" | `model_cards`, `explanations` | 🔨 | |
 | 8 | X-07 | AI connection, insights, assistant with chat history | `ai_insights`, `ai_assistant` (off) | 🔨 | |
-| 9 | X-08 | Lineage, data checks, "try all algorithms" with tuning | `lineage`, `data_checks`, `tuning` | ⬜ | |
+| 9 | X-08 | Lineage, data checks, "try all algorithms" with tuning | `lineage`, `data_checks`, `tuning` | 🔨 | |
 | 10 | X-10b | Alert or retrain when live accuracy falls | `accuracy_alerts` | ⬜ | |
 | 11 | X-10c | Batch predictions from a CSV | `batch_scoring` | 🔨 | |
 | 12 | X-06 | JupyterLab workspace, optional | `notebooks` (off) | ⬜ | |

@@ -525,7 +525,8 @@ message. Pages checked on screenshots in dark and light, at 390, 1024 and 1440 p
 **Next / caveats:** there are no screenshots of the two pages in the docs yet (X-11).
 **Next / caveats:** run the Playwright tests (`e2e/live.spec.ts`, and the changed a11y, console and
 navigation specs). There are no screenshots of the two pages in the docs yet.
-### X-03 — Limited API keys, Python client, Connect page  (2026-12-27, branch `local/x-connect`)
+
+### X-03 — Limited API keys, Python client, Connect page  (2026-12-27, branch `release/14-connect-mcp`)
 **What:** API keys have an access level (`read`, `predict`, `full`) and an optional expiry (migration
 `0008_api_key_access`). `clients/python` is a small typed client. The page `/connect` (feature `connect`)
 shows the address, the way to a key, and code with a real row of the chosen model.
@@ -548,7 +549,7 @@ API over HTTP.
 `CHANGELOG.md`, OpenAPI.
 **Next / caveats:** the PowerShell scripts were changed but not run.
 
-### X-04 — MCP server  (2026-12-27, branch `local/x-connect`)
+### X-04 — MCP server  (2026-12-27, branch `release/14-connect-mcp`)
 **What:** `driftwise-mcp` in the client package (extra `[mcp]`): 14 read-only tools and the prompts
 `why_drifting` and `daily_report`, over stdin/stdout or HTTP. Feature `mcp`, off by default. Compose profile
 `mcp` with its own small image (`docker/mcp.Dockerfile`), `make mcp`, a Claude tab on the Connect page.

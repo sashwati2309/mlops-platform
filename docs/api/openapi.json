@@ -1583,7 +1583,7 @@
             }
           },
           "403": {
-            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "description": "Authenticated but not allowed (role or key access too low, or a session-only route)",
             "content": {
               "application/json": {
                 "schema": {
