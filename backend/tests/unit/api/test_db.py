@@ -170,7 +170,7 @@ def test_data_checks_migration_keeps_jobs_and_policies(tmp_path: Path) -> None:
     with app_database(tmp_path) as url:
         database = Database(url)
         try:
-            migrate.upgrade(database.engine, "0009")
+            migrate.upgrade(database.engine, "0011")
             with database.engine.begin() as conn:
                 conn.execute(
                     text(
@@ -190,7 +190,7 @@ def test_data_checks_migration_keeps_jobs_and_policies(tmp_path: Path) -> None:
                 assert policy == "warn"
                 assert conn.execute(text("SELECT data_checks FROM jobs")).scalar() is None
                 conn.execute(text(job.format(2, "tune")))
-            migrate.downgrade(database.engine, "0009")
+            migrate.downgrade(database.engine, "0011")
             with database.engine.connect() as conn:
                 types = conn.execute(text("SELECT id, type FROM jobs ORDER BY id")).all()
             assert [tuple(r) for r in types] == [(1, "train"), (2, "train")]
