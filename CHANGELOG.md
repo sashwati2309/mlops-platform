@@ -37,6 +37,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Try all algorithms:** a `tune` job trains every algorithm over a small grid or random search
   (bounded, seeded, with a time budget), logs each trial as a nested MLflow run, registers the best
   as a candidate and runs the normal promotion gate. The job page shows a leaderboard.
+- **Shadow tests:** a challenger answers a share of live requests in the background, next to the
+  champion, and the console compares agreement, accuracy on labelled rows and latency as they come in
+  (`/models/{name}/shadow-tests`). Callers only get the champion's answer and never wait for the
+  shadow; a slow or failing shadow is dropped or counted. The promotion gate can require a passed
+  shadow test (`require_shadow` in the policy, decision `shadow_not_passed`): the winning candidate
+  then waits as the challenger, is tested and promoted or rejected by the result. Feature switch
+  `shadow`; settings `DRIFTWISE_SHADOW_WORKERS`, `DRIFTWISE_SHADOW_QUEUE_SIZE`,
+  `DRIFTWISE_SHADOW_REFRESH_SECONDS`; migration `0014`.
 - **Alert channels:** send drift warnings, failed jobs and other events to Slack-compatible or
   generic webhooks (Settings → Alerts, `/api/v1/alert-channels`, admin only). Filter by severity
   and event type, sign requests with HMAC-SHA256, send a test. Failed deliveries are retried for

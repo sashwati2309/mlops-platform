@@ -143,6 +143,9 @@ All env vars use prefix `DRIFTWISE_`. Defaults target local dev.
 | `OBJECT_STORE_CONSOLE_URL` | `http://localhost:9001/rustfs/console/` | Link shown in UI (deprecated alias: `MINIO_CONSOLE_URL`) |
 | `DATA_DIR` | `./.driftwise/data` | Uploaded datasets, reference CSVs, batch files |
 | `BATCH_RETENTION_DAYS` | `7` | Days until the files of batch predictions are deleted |
+| `SHADOW_WORKERS` | `2` | Background threads per API process that score shadow tests |
+| `SHADOW_QUEUE_SIZE` | `200` | Sampled requests waiting for them; more are dropped and counted |
+| `SHADOW_REFRESH_SECONDS` | `5.0` | How often a process re-reads which shadow test runs |
 | `SECRET_KEY` | random per process in dev; **required** in production | JWT signing |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `720` | |
 | `ADMIN_EMAIL` | `admin@driftwise.dev` | Bootstrap admin (created if no users exist) |
@@ -392,7 +395,9 @@ UTC timestamps everywhere (`DateTime(timezone=True)`). JSON columns use `sqlalch
 | `jobs` | id PK, type, model_name, status (`queued`/`running`/`succeeded`/`failed`/`cancelled`), trigger (`manual`/`schedule`/`drift`/`accuracy`/`api`/`seed`), params JSON, result JSON, error, logs TEXT, progress float, created_by, created_at, started_at, finished_at, data_checks JSON nullable (migration `0012`) |
 | `drift_reports` | id PK, model_name idx, model_version, job_id, window_start, window_end, n_reference, n_current, dataset_drift, drift_share, n_drifted, n_features, result JSON (full DriftResult), created_at |
 | `events` | id PK, type, severity (`info`/`success`/`warning`/`error`), model_name nullable, title, message, payload JSON, actor, created_at idx |
-| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor nullable, accuracy_drop nullable, accuracy_window_hours, accuracy_min_labels, accuracy_action (`alert`/`retrain`/`both`), data_check_policy (`warn`/`block`, migration `0012`), updated_at, updated_by |
+| `policies` | id PK, model_name unique, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor nullable, accuracy_drop nullable, accuracy_window_hours, accuracy_min_labels, accuracy_action (`alert`/`retrain`/`both`), data_check_policy (`warn`/`block`, migration `0012`), require_shadow, shadow_min_samples, shadow_min_agreement, shadow_min_labeled, shadow_min_accuracy_delta (the last five: migration `0014`), updated_at, updated_by |
+| `shadow_tests` | id PK, model_name, version, champion_version, status (`running`/`stopped`/`completed`), sample_rate, max_requests nullable, ends_at nullable, origin (`manual`/`gate`), auto_promote, requests_sampled, rows_scored, dropped, errors, last_error, started_by, started_at, finished_at, finished_by, finish_reason, result JSON; index (model_name, status) (migration `0014`) |
+| `shadow_predictions` | id PK, test_id FK → shadow_tests (cascade), prediction_id FK → predictions (cascade), champion_version, version, prediction, class_index, probabilities JSON, agrees, latency_ms, created_at (migration `0014`) |
 
 Job types: `train`, `drift_check`, `retrain_pipeline`, `simulate_traffic`, `seed_demo`, `batch_predict`, `accuracy_check`, `tune`, `demo_story`.
 The worker claims jobs with an atomic `UPDATE ... WHERE status='queued'` (works on SQLite and Postgres).
@@ -565,6 +570,14 @@ with `retrain` it queues one itself when the policy declined. `409 demo_story_ru
 
 `Prediction = {id, model_name, model_version, features, prediction, class_index, probabilities, latency_ms, source, created_at, label, label_at, correct}`
 
+Shadow tests (feature `shadow`): `GET /models/{name}/shadow-tests?version=&status=` (viewer) →
+`Page[ShadowTest]`; `POST /models/{name}/shadow-tests` (editor) `{version, sample_rate?: 0.25,
+max_requests?, ends_at?}` → 201 `ShadowTest`, `409 shadow_running`/`shadow_is_champion`/`no_champion`;
+`GET …/{id}` (viewer); `POST …/{id}/stop` (editor, `409 shadow_not_running`); `GET …/{id}/rows?disagreements=`
+(viewer) → `Page[ShadowRow]`. `ShadowTest` carries settings, counters, `stats` (agreement, labelled
+accuracy of both, latency), `verdict {passed, reason, message, checks}` against the policy, and
+`result` frozen at the end. The candidate is scored after the response, by background threads.
+
 Batch predictions (feature `batch_scoring`, both editor): `POST /batch-predictions` (multipart: file,
 model_name, version?) → 201 `Job`; `GET /batch-predictions/{job_id}/download` → the CSV,
 `409 result_not_ready`, `404 result_expired`. The rows are not written to the prediction log.
@@ -607,7 +620,7 @@ Unknown model → 404; model with no champion → 409 `no_champion`; schema viol
 | PUT | `/models/{name}/policy` | editor | `Policy` fields → `Policy` |
 | GET | `/events?model=&severity=&type=&limit=&offset=` | viewer | `{items: Event[], total}` |
 
-`Policy = {model_name, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor, accuracy_drop, accuracy_window_hours, accuracy_min_labels, accuracy_action, updated_at, updated_by}`
+`Policy = {model_name, enabled, drift_check_interval_minutes, window_hours, min_samples, drift_share_threshold, ks_pvalue_threshold, psi_threshold, auto_retrain, auto_promote, promotion_metric, promotion_min_delta, include_feedback, accuracy_enabled, accuracy_floor, accuracy_drop, accuracy_window_hours, accuracy_min_labels, accuracy_action, data_check_policy, require_shadow, shadow_min_samples, shadow_min_agreement, shadow_min_labeled, shadow_min_accuracy_delta, updated_at, updated_by}` (gate reason `shadow_not_passed` when `require_shadow` holds a winning candidate back)
 (`PUT`: `null` keeps a field, except `accuracy_floor` and `accuracy_drop`, which it clears; at least one of them must stay set; changing an `accuracy_*` field needs the feature `accuracy_alerts`.)
 `Event = {id, type, severity, model_name, title, message, payload, actor, created_at}`
 
@@ -617,7 +630,8 @@ Event types: `model.created`, `model.trained`, `model.promoted`, `model.rejected
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed` (the last four
 lifecycle types added in wave 4, see §11), `ai.settings_changed` (payload: provider, model and the
-names of the changed fields, never values), `ai.disconnected`.
+names of the changed fields, never values), `ai.disconnected`, `data_checks.failed`,
+`demo.started`, `shadow.started`, `shadow.stopped`, `shadow.completed`.
 `reference.changed` (severity `info`, payload `{dataset_id, previous_dataset_id}`) is emitted when
 a model's reference dataset changes; it used to be logged as `dataset.uploaded`.
 

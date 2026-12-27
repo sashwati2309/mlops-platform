@@ -226,6 +226,22 @@ automatic promotions is stripped for display (`displayReason()`). The policy for
 settings (metrics + allowed regression) only when the policy has `guardrail_metrics`, so older
 APIs keep working.
 
+### Shadow tests
+
+`components/models/shadow-panel.tsx` (feature `shadow`, wrapped in `<IfFeature>`): `ShadowPanel`
+sits at the top of a model's Overview tab and on a version page (filtered to that version). It shows
+the running or newest test as `ShadowTestCard` — agreement, accuracy of champion → shadow on labelled
+rows, latency mean/p95 of both, requests scored with drops and failures, the policy's checks and the
+verdict sentence — plus earlier tests as chips and a **Start shadow test** button
+(`StartShadowDialog`: version, share of requests, optional request budget, duration). It renders
+nothing when there is no test and nothing to start (no champion, or only the champion). The list
+polls every 5 s while a test runs (`useShadowTests`, `refetchInterval` off when none runs) and **Show
+disagreements** reads `…/rows?disagreements=true`. The model page's arrow menu has **Start shadow
+test…**, and the waiting-challenger banner says when the challenger is in a shadow test. The gate
+card shows `shadow_not_passed` as "Waiting for a shadow test" with the test's number; the policy form
+shows the shadow requirement only when the policy has `require_shadow`. Capability `shadow` (editor)
+guards start and stop.
+
 ### Datasets and references
 
 * **Create model** offers builtin datasets and CSV uploads (`dataset:<id>`, with a target-column

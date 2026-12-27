@@ -26,6 +26,7 @@ takes you around the whole closed loop in about ten minutes.
 * [Model cards](#model-cards)
 * [Comparing versions](#comparing-versions)
 * [Promotion gate, promote and rollback](#promotion-gate-promote-and-rollback)
+* [Shadow tests](#shadow-tests)
 * [Serving predictions](#serving-predictions)
 * [Why this prediction?](#why-this-prediction)
 * [Batch predictions](#batch-predictions)
@@ -561,6 +562,7 @@ easier test set.
 | `below_floor` | no | It misses an absolute minimum. |
 | `guardrail_failed` | no | It beats the champion on the policy's metric, but a guardrail metric got worse by more than the allowed regression. |
 | `metric_missing` | no | The metric cannot be compared. |
+| `shadow_not_passed` | not yet | Everything above passed, but the policy requires a passed [shadow test](#shadow-tests) and the candidate has none yet. It stays the challenger (not rejected) and a shadow test starts for it. |
 
 **Guardrails.** Winning on one metric is not enough: by default the candidate's **log loss** may
 not rise and its **ROC AUC** may not drop by more than 0.05 compared with the champion on the same
@@ -575,6 +577,12 @@ What happens next depends on the policy's **auto-promote** setting:
 * **Off**: the candidate stays `challenger` for human review — the model page shows a review
   banner. Promote it yourself or train again.
 
+**Shadow test first.** With **Require a passed shadow test** on in the policy, a candidate that wins
+on the numbers above is not promoted at once: it answers a quarter of the live requests in the
+background for up to seven days, next to the champion. As soon as it has scored enough rows it is
+judged: passed and auto-promote on → promoted; failed on agreement or accuracy → rejected. See
+[Shadow tests](#shadow-tests).
+
 **Manual promote.** On the Versions tab or a version page, press **Promote**, enter a reason and
 confirm. Any version can be promoted, including a rejected one; the reason is recorded on the
 version and in the activity log. Serving switches to the new champion immediately in the API
@@ -586,6 +594,72 @@ twice returns to where you started (v3 → v2 → v3); to go further back, promo
 specific version. API:
 `POST /api/v1/models/{name}/rollback`. From a terminal, promote the version you want back:
 `driftwise promote NAME VERSION --reason "..."`.
+
+## Shadow tests
+
+A hold-out score says how a candidate did on old data. A **shadow test** shows how it does on the
+requests your callers send today, before anyone relies on it: the candidate answers a share of the
+live requests in the background, and its answers are compared with the champion's. Callers only
+ever get the champion's answer.
+
+**Start one.** On a model's page choose **Start shadow test…** in the arrow menu, or press **Start
+shadow test** in the shadow panel on the model's Overview or on a version page. Pick:
+
+* the **version** (any version except the champion; the challenger is preselected),
+* the **share of requests** it also scores, picked at random per request (25 % by default),
+* optionally a **request budget** (the test completes after scoring that many requests) and how long
+  it **runs** (1 hour to 7 days, or no end).
+
+One test runs per model at a time. You need the Editor role.
+
+**Read it.** The panel updates every five seconds while the test runs:
+
+| Number | What it means |
+|---|---|
+| **Agreement** | Share of rows where both versions predicted the same class. Needs no labels, so it is known from the first request. |
+| **Accuracy · champion → shadow** | Both versions scored on the same rows once [ground truth](#sending-ground-truth-feedback) arrives, and the difference in percentage points. |
+| **Latency per row** | Mean and 95th percentile of both versions. The shadow's latency is measured in the background and never added to a caller's wait. |
+| **Requests scored** | Requests the shadow version scored, plus how many it **dropped** (the background scorers were busy) or **failed** on (the error is shown). |
+
+Below the numbers are the checks of the model's policy (rows, labelled rows, agreement, accuracy
+against the champion), each marked met or not, and the verdict in one sentence. **Show
+disagreements** lists the latest rows where the two versions differ, with the label when there is
+one.
+
+**How it ends.** **Stop** ends it by hand. It completes by itself when the request budget is used
+or the end time passes (the worker checks every `DRIFTWISE_SCHEDULER_TICK_SECONDS`). A test the gate
+started also completes as soon as it has enough rows (and labels, when accuracy counts). Promoting
+the tested version or archiving the model stops it too. The numbers stay readable afterwards.
+
+**Let the gate require it.** In the [policy](#automation-policies), turn on **Require a passed
+shadow test** and set what it must show:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Rows to score** | 200 | Rows scored by both versions before a verdict. |
+| **Minimum agreement** | 90 % | Lowest share of rows on which both agree; 0 does not check it. |
+| **Labelled rows** | 0 | Labelled rows needed to compare accuracy; 0 does not compare accuracy. |
+| **Accuracy vs champion** | ±0.0 pp | Shadow accuracy minus champion accuracy must be at least this (−1.0 pp lets it be one point worse). |
+
+Then every training run that beats the champion ends with `shadow_not_passed`: the candidate stays
+the challenger and a test starts for it (25 % of requests, up to 7 days). When it passes, the
+candidate is promoted if auto-promote is on, or waits for review if it is off. When it fails on
+agreement or accuracy, it is rejected. When it runs out of time without enough rows, it stays the
+challenger. If the champion changes while the test runs, the result is not acted on.
+
+**Good to know**
+
+* The champion's answer and response time do not change: the shadow version runs after the answer
+  is computed, in a few background threads with a bounded queue (`DRIFTWISE_SHADOW_WORKERS`,
+  `DRIFTWISE_SHADOW_QUEUE_SIZE`). A sampled request that finds the queue full is dropped and counted.
+* Shadow answers are stored next to the champion's prediction (linked by its id); they are not in
+  the prediction log and do not count for drift checks or live accuracy.
+* Simulated traffic from **Simulate traffic** jobs is shadowed too, one batch at a time.
+* Switched off under [Features](#features), the panel and the API are gone and nothing is sampled.
+  A policy that requires a shadow test then holds candidates back with `shadow_not_passed` and says
+  that shadow testing is off.
+* Manual promotion is not blocked: an editor can still promote any version, as with a rejected one.
+* API: `POST /api/v1/models/{name}/shadow-tests` and the rest of the [API guide](api.md#shadow-tests).
 
 ## Serving predictions
 
@@ -1104,6 +1178,7 @@ Changes are validated, saved with who changed them, and logged as `policy.update
 | **Minimum labels** | 30 | Fewer labels decide nothing. |
 | **When it falls** | Alert | Alert, Retrain, or Alert and retrain. See [When live accuracy falls](#when-live-accuracy-falls). |
 | **Data checks before training** | warn | *Warn and train* or *Block the training* when the [data checks](#data-checks-before-training) find a problem (feature `data_checks`). |
+| **Require a passed shadow test** | off | The gate also wants a passed [shadow test](#shadow-tests) before it promotes a candidate; with its rows, agreement, labelled rows and accuracy checks. |
 
 Two safeguards are built in: only one retrain per model is queued or running at a time, and after
 a drift-triggered retrain succeeds no new one is queued for the length of the window — the
@@ -1274,6 +1349,7 @@ Admins choose which optional parts the workspace has, under **Settings → Featu
 | Try all algorithms | `tuning` | on | One job that tries every algorithm with several settings, see [Try all algorithms](#try-all-algorithms). |
 | Simulate drift | `simulate_drift` | on | A button for editors that sends made-up drifted traffic, see [Simulate drift](#simulate-drift). |
 | Notebooks | `notebooks` | off | Links to a JupyterLab workspace, see [Notebooks](#notebooks). A notebook can run any code. |
+| Shadow testing | `shadow` | on | A version answers live requests in the background before it is approved, see [Shadow tests](#shadow-tests). |
 
 ## Alerts
 

@@ -910,3 +910,70 @@ constraint conflict between JupyterLab and `backend/requirements.lock`, compile 
 --python-version 3.12 -o docker/notebooks/requirements.lock`) and use it as the constraint: **lock refresh
 needed** for full reproducibility either way. The password case of `start.py` was not run (needs
 `jupyter_server`). Not in the Helm chart.
+
+### X-09 — Shadow testing of a challenger before approval  (2026-12-27, branch `duet/20-shadow`)
+**What:** feature `shadow` (on by default). Migration `0014` (down_revision `0009`; the integrator
+re-chains it): tables `shadow_tests`, `shadow_predictions`, five policy fields (`require_shadow`,
+`shadow_min_samples`, `shadow_min_agreement`, `shadow_min_labeled`, `shadow_min_accuracy_delta`).
+`core/shadow.py` (comparison and rule, pure), gate code `shadow_not_passed` in `core/promotion.py`,
+`services/shadow.py` (background scorer + start/stop/finish/sweep), router
+`/models/{name}/shadow-tests` (list, start, get, stop, rows), events `shadow.started/stopped/completed`,
+metric `driftwise_shadow_requests_total{model,outcome}`, settings `DRIFTWISE_SHADOW_WORKERS` (2),
+`DRIFTWISE_SHADOW_QUEUE_SIZE` (200), `DRIFTWISE_SHADOW_REFRESH_SECONDS` (5). Console: shadow panel on the
+model Overview and the version page, start dialog (also in the model's arrow menu), policy fields,
+gate card copy, banner text. MSW mocks for every endpoint with a running demo test of
+`breast-cancer-screening` v4.
+**Why:** offline hold-out scores describe old data; before a challenger replaces the champion, it should
+show how it behaves on today's traffic without callers noticing.
+**Decisions:**
+- **Never in the caller's way.** `PredictionService.predict` offers the request to `ctx.shadow` only
+  after its rows are committed. `offer()` is in-memory (cached "which test runs", a random draw,
+  `queue.put_nowait`). A bounded queue with N daemon threads scores the candidate; a full queue drops
+  the request and counts it; a candidate error is counted with `last_error`. Drops are written by the
+  scorers (or on the next idle tick), never by the request. The test with a 1-second fake candidate
+  shows 8 requests answered at normal speed with identical answers.
+- **One running test per model** (409 `shadow_running`). Sampling is per request (all rows of a
+  sampled request). The request budget counts scored requests (not drops).
+- **Comparisons are computed on read** from `shadow_predictions` joined to `predictions`, so labels sent
+  later through `/feedback` count without bookkeeping. Latency percentiles use the newest 5,000 rows.
+  The verdict always uses the model's *current* policy; `result` freezes numbers and verdict at the end.
+- **The gate:** with `require_shadow`, a candidate that would be promoted gets `shadow_not_passed`
+  instead, stays the challenger (not rejected) and a gate test starts (25 %, 7 days, replacing a
+  running test). That test completes as soon as the evidence is complete (`min_samples`, plus
+  `min_labeled` when accuracy counts); then pass + auto-promote → promoted ("auto: passed the promotion
+  gate and …"), pass without auto-promote → waits for review, fail on agreement/accuracy → rejected,
+  out of time → stays challenger. Nothing happens if the champion changed meanwhile. The gate looks for
+  the newest test of the version **against the current champion**.
+- **Switched off but required:** fail closed — the decision stays `shadow_not_passed` with the
+  message "shadow testing is switched off in this workspace …", no test starts. Turning the feature off
+  invalidates this process's cache at once (others within the refresh time).
+- Manual promotion is not blocked (same as overriding a rejected candidate). Promoting the tested
+  version stops its test (`promoted`), archiving the model stops it (`archived`), the worker's scheduler
+  tick closes tests past their end time. Simulated traffic is offered per batch after its commit.
+- Without a champion the requirement does not apply (nothing to compare with).
+**Tests:** `tests/unit/core/test_shadow.py` (stats, percentiles, every verdict reason and message),
+`test_promotion.py` (new `TestShadowRequirement`, all reason codes), `test_policies_events.py` (fields,
+ranges, gate wiring), `tests/integration/test_shadow.py` (16: lifecycle and rows linked to prediction
+ids, refusals, slow candidate — latency and answers unchanged, drops counted —, broken and unloadable
+candidate, seeded sampling and request budget, switch off/on, labels → accuracy of both, gate holds back
+then promotes, gate rejects on low agreement, gate with the switch off, gate evidence lookup, promote/
+archive end the test, sweep by time), RBAC and spec-role tables, `test_db.py` tables; frontend
+`pages/__tests__/shadow.test.tsx` (6), mocks `handlers.test.ts`/`db.test.ts` (verdict messages identical
+to the backend), `gate-decision.test.tsx`, `models.test.tsx` (promote stops the test),
+`e2e/model-tools.spec.ts` + a11y and console smoke entries.
+**Ran:** ruff + mypy clean; full backend suite 936 passed, 2 skipped (Postgres URL, evidently extra);
+migration up/down via `test_db.py` (autogenerate diff empty, downgrade to base); frontend tsc, eslint
+(max-warnings 0), prettier check, vitest 36 files / 315 tests, `vite build` + `check-dist` OK.
+**Not run:** Playwright (no browser runs allowed now; the coordinator runs e2e), Postgres.
+**Next / caveats:**
+- Shared files touched: `services/features.py` (`shadow` available), `services/events.py`,
+  `services/models.py` (promote/archive hooks), `services/training.py` (`_judge` takes the session),
+  `services/serving.py` (`PredictionOutcome.features/schema`), `api/app.py` (router + tag),
+  `api/routers/system.py` (feature PATCH invalidates the scorer), `config.py`, `docker-compose.yml`,
+  `.env.example`, `docs/configuration.md`, `docs/api/openapi.json`, frontend `types.ts`, `endpoints.ts`,
+  `hooks.ts`, `errors.ts`, `permissions.ts` (capability `shadow`), `event-item.tsx`, `mocks/db.ts`,
+  `mocks/handlers.ts`, `model-detail.tsx`, `overview-tab.tsx`, `version-detail.tsx`, `policy-tab.tsx`.
+- Regenerate `docs/api/openapi.json` after stacking (router order: after `batch`).
+- The system map and Live page do not show shadow tests yet; the model card does not mention them.
+- Each API process has its own queue: with several processes the request budget may be overshot by
+  the requests already queued elsewhere, and `dropped` of a process is written within about a second.

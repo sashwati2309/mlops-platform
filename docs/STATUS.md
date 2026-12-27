@@ -70,7 +70,7 @@ They can be deleted after the owner merged PR 12, which also makes PRs 1 to 11 o
 | 10 | X-10b | Alert or retrain when live accuracy falls | `accuracy_alerts` | ✅ | `duet/17-accuracy-alerts` |
 | 11 | X-10c | Batch predictions from a CSV | `batch_scoring` | ✅ | `release/15-model-insight` |
 | 12 | X-06 | JupyterLab workspace, optional | `notebooks` (off) | ✅ | `duet/19-demo-notebooks` |
-| 13 | X-09 | Shadow testing of a challenger before approval | `shadow` | ⬜ | |
+| 13 | X-09 | Shadow testing of a challenger before approval | `shadow` | 🔨 | `duet/20-shadow` |
 | 14 | X-11 | Full user guide: how to use it, and every feature | — | ⬜ | |
 
 Later, not in 1.1: MCP actions (train, promote) with confirmation; a public address for Claude on

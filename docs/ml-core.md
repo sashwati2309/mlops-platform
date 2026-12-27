@@ -330,7 +330,7 @@ direction from `METRIC_DIRECTIONS` (`core/metrics.py`, the single source of metr
 The service layer builds the policy from a model's stored automation policy, whose defaults are
 the guardrails `log_loss` and `roc_auc_ovr` with tolerance 0.05.
 
-Checks run in this order and produce one of six stable reason codes:
+Checks run in this order and produce one of seven stable reason codes:
 
 | # | Reason | Promote | When |
 |---|---|---|---|
@@ -339,7 +339,8 @@ Checks run in this order and produce one of six stable reason codes:
 | 3 | `no_champion` | yes | there is no champion yet |
 | 4 | `beats_champion` | yes | `delta > 0`, `delta ≥ min_delta`, and every guardrail passed |
 | 5 | `guardrail_failed` | no | it beat the champion on the primary metric, but a guardrail metric regressed by more than its tolerance |
-| 6 | `did_not_beat_champion` | no | otherwise |
+| 6 | `shadow_not_passed` | not yet | it passed 4 and 5, but `policy.shadow` requires a passed shadow test and there is none, or it failed |
+| 7 | `did_not_beat_champion` | no | otherwise |
 
 Whenever a champion exists, every guardrail is evaluated and reported in `guardrails` as
 `GuardrailResult(metric, candidate, champion, tolerance, passed)`, even when the primary metric
@@ -348,6 +349,19 @@ missing on either side (for example ROC AUC on a single-class hold-out) is repor
 values and passes. Guardrails exist because a single metric can mislead: the review found a
 retrain promoted on +0.0375 accuracy while its log loss went from 0.127 to 2.399 — a badly
 overconfident model that the guardrails now reject.
+
+**Shadow tests** (`core/shadow.py`). Offline metrics describe yesterday's data; a shadow test shows
+how the candidate behaves on today's requests. `compare(pairs)` turns pairs of answers (champion,
+shadow, optional label, latencies) into `ShadowStats`: the **agreement rate** (needs no labels),
+both **accuracies on the same labelled rows** and their difference (shadow − champion), and the
+mean/median/p95 latency of each. `judge(stats, rule)` checks a `ShadowRule(min_samples,
+min_agreement, min_labeled, min_accuracy_delta)` in a fixed order — `too_few_samples`,
+`too_few_labels`, `low_agreement`, `accuracy_dropped`, else `passed` — and reports every check.
+`decide(..., shadow=verdict)` turns a missing or failed verdict into `shadow_not_passed` only for a
+candidate that would otherwise be promoted, so a shadow test can hold a winner back but never rescue
+a loser; without a champion there is nothing to shadow and the requirement does not apply. Agreement
+is a good early signal because it is known from the first request: two models with similar hold-out
+accuracy can still disagree on 10 % of real traffic, which is worth knowing before a switch.
 
 With `higher_is_better`, $\delta = m_{cand} - m_{champ}$; otherwise
 $\delta = m_{champ} - m_{cand}$. Comparisons use a 1e-9 tolerance so a delta of exactly

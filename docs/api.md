@@ -22,7 +22,7 @@ export B=http://localhost:8000/api/v1
 2. [Conventions and errors](#2-conventions-and-errors)
 3. [System and operations](#3-system-and-operations)
 4. [Models and versions](#4-models-and-versions)
-5. [Predictions and feedback](#5-predictions-and-feedback)
+5. [Predictions and feedback](#5-predictions-and-feedback) · [Shadow tests](#shadow-tests)
 6. [Monitoring and drift](#6-monitoring-and-drift)
 7. [Jobs](#7-jobs)
 8. [Datasets](#8-datasets)
@@ -597,6 +597,69 @@ The job's `result` is `{model_version, n_rows, n_failed, expires_at}`. The downl
 `DRIFTWISE_BATCH_RETENTION_DAYS` (7). The upload is deleted when its job ends. The rows are not added to
 the prediction log.
 
+### Shadow tests
+
+A version scores a sample of live requests in the background, next to the champion, and the two are
+compared (feature switch `shadow`; off → `403 feature_disabled`). The champion's answer and latency
+never wait for it: see [architecture](architecture.md#shadow-tests-scoring-in-the-background).
+
+| Method and path | Role | |
+|---|---|---|
+| `GET /models/{name}/shadow-tests?version=&status=&limit=&offset=` | viewer | Newest first, each with its live numbers and verdict (`limit` ≤ 100, default 20) |
+| `POST /models/{name}/shadow-tests` | editor | Start one: `{"version": 4, "sample_rate": 0.25, "max_requests": 5000, "ends_at": "2026-12-30T12:00:00Z"}`; only `version` is required |
+| `GET /models/{name}/shadow-tests/{id}` | viewer | One test |
+| `POST /models/{name}/shadow-tests/{id}/stop` | editor | Stop it; the numbers and verdict are frozen in `result` |
+| `GET /models/{name}/shadow-tests/{id}/rows?disagreements=&limit=&offset=` | viewer | Both answers per row, newest first, linked by `prediction_id` |
+
+Start and stop need a `full` API key (a `predict` key cannot). `sample_rate` is in (0, 1] and is drawn
+per request; `ends_at` needs a time zone and must lie in the future. Refusals: `409 shadow_running`
+(another test of the model runs; stop it first), `shadow_is_champion`, `no_champion`,
+`model_archived`, `shadow_not_running` (stop on an ended test), `404` for an unknown version and
+`422 invalid_shadow_test`.
+
+```bash
+curl -s -X POST $B/models/iris-classifier/shadow-tests -H "$H" -H 'Content-Type: application/json' \
+  -d '{"version":5,"sample_rate":0.5,"max_requests":2000}'
+curl -s $B/models/iris-classifier/shadow-tests/3 -H "$H"
+```
+
+```json
+{"id": 3, "model_name": "iris-classifier", "version": 5, "champion_version": 4, "status": "running",
+ "sample_rate": 0.5, "max_requests": 2000, "ends_at": null, "origin": "manual", "auto_promote": false,
+ "requests_sampled": 412, "rows_scored": 412, "dropped": 0, "errors": 0, "last_error": null,
+ "started_by": "editor@driftwise.dev", "started_at": "2026-12-27T15:02:11Z",
+ "finished_at": null, "finished_by": null, "finish_reason": null,
+ "stats": {"samples": 412, "agreements": 398, "labeled": 120, "champion_correct": 111, "shadow_correct": 113,
+           "agreement_rate": 0.966019, "champion_accuracy": 0.925, "shadow_accuracy": 0.941667,
+           "accuracy_delta": 0.016667,
+           "champion_latency": {"mean_ms": 3.1, "p50_ms": 2.8, "p95_ms": 6.2},
+           "shadow_latency": {"mean_ms": 4.4, "p50_ms": 4.1, "p95_ms": 8.9}},
+ "verdict": {"passed": true, "reason": "passed",
+             "message": "the shadow test passed: 412 rows, agreement 96.6%",
+             "checks": [{"name": "samples", "required": 200, "actual": 412, "passed": true},
+                        {"name": "agreement", "required": 0.9, "actual": 0.966019, "passed": true}]},
+ "rule": {"min_samples": 200, "min_agreement": 0.9, "min_labeled": 0, "min_accuracy_delta": 0.0},
+ "required_by_gate": false, "result": null}
+```
+
+* `stats` are computed over every stored row of the test (latency over the newest 5,000). Accuracy
+  counts rows whose champion prediction got a label through `/feedback`, for both versions.
+* `verdict` judges the live numbers with the model's current policy (`shadow_min_*`, see
+  [policies](#9-policies)). Its `reason` is `passed`, `too_few_samples`, `too_few_labels`,
+  `low_agreement` or `accuracy_dropped`; `checks` lists every requirement.
+* `dropped` counts sampled requests that found the background queue full; `errors` the ones the
+  version failed to score (`last_error` says why). Neither affects the champion's answer.
+* `origin` is `gate` when training started the test for a candidate the gate holds back
+  (`shadow_not_passed`); `auto_promote` then says whether a pass promotes it.
+* `finish_reason`: `manual`, `budget`, `time`, `evidence` (a gate test with enough rows), `promoted`
+  (the version became champion), `replaced` (a newer gate test), `archived`. The first three of the
+  automatic ones end as `completed`, the others as `stopped`. The worker closes tests whose end time
+  passed on its scheduler tick.
+* Events: `shadow.started`, `shadow.stopped`, `shadow.completed` (payload with `test_id`, `verdict`,
+  `stats`).
+* Metric: `driftwise_shadow_requests_total{model, outcome}` with `queued`, `dropped`, `scored`,
+  `failed`.
+
 ## 6. Monitoring and drift
 
 | Method | Path | Role | Purpose |
@@ -913,7 +976,13 @@ curl -s $B/jobs/38 -H "$H"
 guardrail held), `did_not_beat_champion`, `below_floor`, `metric_missing`, and
 **`guardrail_failed`** — the candidate beat the champion on the primary metric but regressed on a
 guardrail metric by more than `guardrail_tolerance` (for example accuracy +0.04 while log loss went
-from 0.127 to 2.399: an overconfident, badly calibrated model). Whenever a champion exists,
+from 0.127 to 2.399: an overconfident, badly calibrated model), and **`shadow_not_passed`** — it
+passed everything above, but the policy has `require_shadow` and there is no passed
+[shadow test](#shadow-tests) of this version against this champion. Such a candidate is not
+rejected: it stays the challenger, a test starts for it (the job result names it in
+`shadow_test_id`) and `decision.shadow` holds `{required, test_id, rule, passed, reason, message,
+checks}`. When the test completes it promotes the candidate (with auto-promote) or rejects it on
+`low_agreement` / `accuracy_dropped`. Whenever a champion exists,
 `decision.guardrails` reports each guardrail metric for both models (`candidate`/`champion` are
 `null` when either side lacks the metric, which then passes). The champion is always re-scored on
 the candidate's own hold-out (`champion_metrics_source: "holdout"`), so both sides of every
@@ -1060,6 +1129,11 @@ curl -s -X PUT $B/models/iris-classifier/policy -H "$H" -H 'Content-Type: applic
 | `accuracy_min_labels` | Fewer labels decide nothing. Default `30` | 1 – 1 000 000 |
 | `accuracy_action` | `alert`, `retrain` or `both`. Default `alert` | — |
 | `data_check_policy` | `warn` (default) or `block`: what problems found by the data checks before training do | — |
+| `require_shadow` | The gate also wants a passed [shadow test](#shadow-tests) (decision `shadow_not_passed` otherwise). Default `false` | — |
+| `shadow_min_samples` | Rows a shadow test must score with both versions. Default `200` | 10 – 1 000 000 |
+| `shadow_min_agreement` | Lowest agreement rate; `0` does not check it. Default `0.9` | 0 – 1 |
+| `shadow_min_labeled` | Labelled rows needed to compare accuracy; `0` does not compare accuracy. Default `0` | 0 – 1 000 000 |
+| `shadow_min_accuracy_delta` | Shadow accuracy minus champion accuracy must be at least this. Default `0` | −1 – 1 |
 
 ## 10. Overview, events, experiments
 
@@ -1098,7 +1172,7 @@ in `.` (`drift.`, `model.`). Types: `model.created`, `model.trained`, `model.pro
 `job.failed`, `dataset.uploaded`, `dataset.deleted`, `reference.changed`, `policy.updated`,
 `api_key.created`, `api_key.revoked`, `user.created`, `user.password_changed`,
 `alert_channel.created`, `alert_channel.updated`, `alert_channel.deleted`, `feature.changed`,
-`demo.started`.
+`demo.started`, `shadow.started`, `shadow.stopped`, `shadow.completed`.
 
 ```bash
 curl -s "$B/events?type=drift.&limit=2" -H "$H"

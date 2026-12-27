@@ -133,6 +133,8 @@ against a Postgres 16 service with this variable set.
 | `tests/unit/test_notebooks_profile.py` | The example notebooks are valid, carry no outputs and compile; JupyterLab never starts without a token; the `notebooks` compose profile binds to `127.0.0.1` and holds no platform secret (`docker compose config`, skipped without Docker). |
 | `tests/integration/test_openapi_snapshot.py` | `docs/api/openapi.json` matches the code (regenerate with `driftwise export-openapi docs/api/openapi.json`). |
 | `tests/unit/core/test_drift.py` | Known shifts are detected, identical data is not flagged, JSON-safe output, PSI properties. |
+| `tests/integration/test_shadow.py` | A slow (1 s) or broken shadow candidate changes neither the champion's answers nor its latency; overload is dropped and counted; seeded sampling, request budget, labels feeding both accuracies, and the gate holding a winner back, then promoting or rejecting it. |
+| `tests/unit/core/test_shadow.py` | Shadow comparison numbers and every verdict reason, with the exact messages the console mirrors. |
 
 **The Python client** (`clients/python`) has its own tests. They start the real API with a trained model
 and call it over HTTP, with the fixtures of the backend: `make test-client`, or `pytest` in
