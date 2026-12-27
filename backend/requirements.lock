@@ -19,6 +19,7 @@ annotated-types==0.8.0
 anyio==4.16.0
     # via
     #   fastapi
+    #   httpx
     #   mlflow-skinny
     #   starlette
     #   watchfiles
@@ -41,6 +42,8 @@ cachetools==8.0.5
 certifi==2026.11.20
     # via
     #   databricks-sdk
+    #   httpcore
+    #   httpx
     #   requests
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     # via cryptography
@@ -126,6 +129,7 @@ idna==3.22
     # via
     #   anyio
     #   email-validator
+    #   httpx
     #   requests
     #   yarl
 itsdangerous==2.2.0
