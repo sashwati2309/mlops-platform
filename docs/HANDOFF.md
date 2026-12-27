@@ -995,3 +995,26 @@ group offered, saving the new groups), `handlers.test.ts` (accepts groups and ty
 `lineage.` and `shadow` without a dot).
 **Guard for later:** a new backend event type fails `event-types.test.ts` until it is added to
 `EVENT_TYPES` and, for a new prefix, to `ALERT_EVENT_GROUPS`.
+
+**2. Helm chart: encryption key.** `DRIFTWISE_ENCRYPTION_KEY` and `DRIFTWISE_ENCRYPTION_OLD_KEYS` were
+not wired into `deploy/helm/driftwise`, so a cluster always used the key derived from
+`secrets.secretKey` (and changing that key made stored AI keys unreadable). New values
+`secrets.encryptionKey` (schema: empty or ≥ 32 characters) and `secrets.encryptionOldKeys`; the chart's
+Secret gets `encryption-key` / `encryption-old-keys` only when they are set, and every backend pod
+(api, worker, demo seed) reads them through the new helper `driftwise.optionalSecretEnv`
+(`secretKeyRef.optional: true`), so empty values or an `existingSecret` without those keys leave the
+variables unset → derived key, as before. The schema now refuses `config` keys that are secrets
+(`DRIFTWISE_SECRET_KEY`, `_ADMIN_PASSWORD`, `_DATABASE_URL`, `_ENCRYPTION_KEY`, `_ENCRYPTION_OLD_KEYS`),
+because `config` becomes a ConfigMap. `ci/bundled-values.yaml` sets a dedicated key (so the upgrade
+step that changes `secretKey` keeps stored secrets) and `scripts/test-helm.sh` checks that the api
+and worker load it. Docs: `docs/kubernetes.md` ("Encryption key": set, existing Secret, rotation with
+`kubectl exec deploy/driftwise-api -- driftwise rotate-secrets`), `docs/configuration.md` link,
+`values.yaml` comments, CHANGELOG.
+**Tests / ran:** `helm` v3.19.0 built from source with `go install helm.sh/helm/v3/cmd/helm@v3.19.0`
+(get.helm.sh is not reachable from this workspace) and kubeconform v0.7.0 (CI's pinned release,
+sha256 checked): for both `ci/*.yaml`, `helm lint --strict` OK and `helm template --kube-version
+1.34.0 | kubeconform -strict` valid (21 and 14 resources). Rendered diff before/after: only the two
+optional env entries per backend pod. By hand: a short `encryptionKey` and
+`config.DRIFTWISE_ENCRYPTION_KEY` are refused by the schema; empty values put no `encryption-*` key in
+the Secret; `encryptionOldKeys` renders comma-separated; changing the key changes
+`checksum/secret` (pods restart). **Not run:** `scripts/test-helm.sh` (needs kind and the images).

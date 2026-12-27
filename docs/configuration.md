@@ -252,7 +252,8 @@ every configured key; writing always uses the current one.
    is `DRIFTWISE_SECRET_KEY`, which is always tried, so `DRIFTWISE_ENCRYPTION_OLD_KEYS` can stay
    empty.
 2. Restart the API and the worker, then re-encrypt:
-   `docker compose exec api driftwise rotate-secrets`.
+   `docker compose exec api driftwise rotate-secrets`. On Kubernetes the two keys are chart values;
+   see [the Kubernetes guide](kubernetes.md#encryption-key).
 3. Remove the old key from `DRIFTWISE_ENCRYPTION_OLD_KEYS` and restart again.
 
 A key that is lost cannot be recovered: an admin enters the AI key again under

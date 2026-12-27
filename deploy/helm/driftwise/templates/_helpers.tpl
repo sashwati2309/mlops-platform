@@ -91,6 +91,16 @@ http://{{ include "driftwise.fullname" . }}-objectstore:9000
       key: {{ index . 2 }}
 {{- end -}}
 
+{{/* Like driftwise.secretEnv, but the variable stays unset when the Secret lacks the key. */}}
+{{- define "driftwise.optionalSecretEnv" -}}
+- name: {{ index . 1 }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "driftwise.secretName" (index . 0) }}
+      key: {{ index . 2 }}
+      optional: true
+{{- end -}}
+
 {{- define "driftwise.s3Env" -}}
 {{- with (include "driftwise.s3Endpoint" .) }}
 - name: MLFLOW_S3_ENDPOINT_URL
@@ -107,6 +117,8 @@ http://{{ include "driftwise.fullname" . }}-objectstore:9000
 {{ include "driftwise.secretEnv" (list . "DRIFTWISE_SECRET_KEY" "secret-key") }}
 {{ include "driftwise.secretEnv" (list . "DRIFTWISE_ADMIN_PASSWORD" "admin-password") }}
 {{ include "driftwise.secretEnv" (list . "DRIFTWISE_DATABASE_URL" "database-url") }}
+{{ include "driftwise.optionalSecretEnv" (list . "DRIFTWISE_ENCRYPTION_KEY" "encryption-key") }}
+{{ include "driftwise.optionalSecretEnv" (list . "DRIFTWISE_ENCRYPTION_OLD_KEYS" "encryption-old-keys") }}
 {{- end -}}
 
 {{- define "driftwise.podSecurity" -}}

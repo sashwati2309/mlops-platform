@@ -66,7 +66,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **AI connection** under Settings → AI (admins): Claude, OpenAI, Gemini, Vertex AI (service account
   `service.json`) or any OpenAI-compatible server (vLLM, Ollama, LM Studio, gateways), with a connection
   test, a monthly token limit and usage per part. Keys are encrypted at rest (`DRIFTWISE_ENCRYPTION_KEY`,
-  `driftwise rotate-secrets`) and never returned or logged. Single predictions are only sent when an
+  `driftwise rotate-secrets`; in the Helm chart `secrets.encryptionKey` and `secrets.encryptionOldKeys`)
+  and never returned or logged. Single predictions are only sent when an
   admin allows it.
 - **Insights:** short notes next to the overview, a model and a drift report, rule-based without an AI
   and written by the AI from the same numbers with one (notes with other numbers are dropped). Feature
