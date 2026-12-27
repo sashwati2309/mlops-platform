@@ -10,6 +10,8 @@ test.describe("navigation", () => {
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "Main" });
     for (const name of [
+      "System map",
+      "Live",
       "Models",
       "Experiments",
       "Datasets",

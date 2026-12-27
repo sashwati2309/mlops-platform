@@ -343,6 +343,13 @@ const FEATURES: T.Feature[] = (
       "Try a model by hand in the console. The prediction API stays on.",
       true,
     ],
+    [
+      "system_map",
+      "System map",
+      "One picture of the whole loop, with the live state of every part.",
+      true,
+    ],
+    ["live", "Live page", "Traffic, latency, predictions and events as they happen.", true],
   ] as [T.FeatureKey, string, string, boolean][]
 ).map(([key, label, description, on]) => ({
   key,

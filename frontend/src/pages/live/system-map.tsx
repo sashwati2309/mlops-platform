@@ -1,0 +1,207 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Boxes, ExternalLink, FlaskConical, HardDrive, Server, Database, Cog } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import { ErrorState } from "@/components/common/states";
+import { LiveControls, useModelParam } from "@/components/live/live-controls";
+import { SystemMap } from "@/components/live/system-map";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageHeader } from "@/components/ui/page-header";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  qk,
+  useDatasets,
+  useEvents,
+  useLive,
+  useOverview,
+  usePolicies,
+  useSystemHealth,
+  useSystemInfo,
+} from "@/lib/api/hooks";
+import type { Live } from "@/lib/api/types";
+import { IS_MOCK } from "@/lib/env";
+import { formatDuration, formatMs } from "@/lib/format";
+import { buildStages, headline } from "@/lib/system-map";
+
+/** New events or finished jobs change what the slower queries say: fetch those again at once. */
+function useRefreshOnChange(live: Live | undefined) {
+  const qc = useQueryClient();
+  const seen = useRef<string | null>(null);
+  const mark = live && `${live.events[0]?.id}:${live.jobs.map((j) => j.id).join()}`;
+  useEffect(() => {
+    if (!mark) return;
+    if (seen.current !== null && seen.current !== mark) {
+      void qc.invalidateQueries({ queryKey: qk.overview });
+      void qc.invalidateQueries({ queryKey: ["events"] });
+      void qc.invalidateQueries({ queryKey: ["datasets"] });
+    }
+    seen.current = mark;
+  }, [mark, qc]);
+}
+
+function PlatformRow() {
+  const health = useSystemHealth();
+  const info = useSystemInfo();
+  const c = health.data?.components;
+  const storage = !IS_MOCK && info.data?.object_store_console_url;
+  const parts = [
+    {
+      label: "API",
+      icon: Server,
+      status: health.isError ? "down" : c && "up",
+      detail: health.data && `Up ${formatDuration(health.data.uptime_s)}`,
+      to: "/settings/system",
+    },
+    {
+      label: "Database",
+      icon: Database,
+      status: c?.database.status,
+      detail: c?.database.latency_ms != null && `Answers in ${formatMs(c.database.latency_ms)}`,
+      to: "/settings/system",
+    },
+    {
+      label: "MLflow",
+      icon: FlaskConical,
+      status: c?.mlflow.status,
+      detail: c?.mlflow.latency_ms != null && `Answers in ${formatMs(c.mlflow.latency_ms)}`,
+      to: "/settings/system",
+    },
+    {
+      label: "Worker",
+      icon: Cog,
+      status: c?.worker.status,
+      detail: c && (c.worker.status === "up" ? "Runs the jobs" : "Jobs are waiting"),
+      to: "/jobs",
+    },
+  ];
+  return (
+    <section aria-labelledby="platform" className="mt-10">
+      <h2 id="platform" className="mb-3 text-center text-xs font-medium text-muted-foreground">
+        Everything above runs on
+      </h2>
+      <Card>
+        <ul className="grid divide-y divide-border sm:auto-cols-fr sm:grid-flow-col sm:divide-x sm:divide-y-0">
+          {parts.map((p) => (
+            <li key={p.label} className="relative flex items-center gap-3 px-4 py-3">
+              <p.icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <Link
+                  to={p.to}
+                  className="text-[13px] font-medium outline-none after:absolute after:inset-0 after:rounded-xl hover:text-brand focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                >
+                  {p.label}
+                </Link>
+                <p className="text-xs text-muted-foreground">{p.detail || "—"}</p>
+              </div>
+              {p.status && (
+                <Badge variant={p.status === "up" ? "success" : "danger"} dot>
+                  {p.status === "up" ? "Up" : "Down"}
+                </Badge>
+              )}
+            </li>
+          ))}
+          {storage && (
+            <li className="relative flex items-center gap-3 px-4 py-3">
+              <HardDrive className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <a
+                  href={storage}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-[13px] font-medium outline-none after:absolute after:inset-0 after:rounded-xl hover:text-brand focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                >
+                  Storage <ExternalLink className="size-3" aria-hidden />
+                  <span className="sr-only">(opens in a new tab)</span>
+                </a>
+                <p className="truncate text-xs text-muted-foreground">Not checked here</p>
+              </div>
+            </li>
+          )}
+        </ul>
+      </Card>
+    </section>
+  );
+}
+
+const COMPONENTS = { database: "database", mlflow: "MLflow", worker: "worker" } as const;
+
+export default function SystemMapPage() {
+  const [model, setModel] = useModelParam();
+  const [paused, setPaused] = useState(false);
+  const live = useLive(model, paused);
+  const overview = useOverview();
+  const health = useSystemHealth();
+  const events = useEvents({ model, limit: 200 });
+  const datasets = useDatasets(model);
+  const all = overview.data?.models ?? [];
+  const models = model ? all.filter((m) => m.name === model) : all;
+  const policies = usePolicies(models.map((m) => m.name));
+  useRefreshOnChange(live.data);
+
+  const input = live.data && {
+    live: live.data,
+    models,
+    model,
+    datasets: datasets.data,
+    policies: policies.data,
+    events: events.data?.items,
+  };
+  const down = (Object.keys(COMPONENTS) as (keyof typeof COMPONENTS)[])
+    .filter((k) => health.data?.components[k].status === "down")
+    .map((k) => COMPONENTS[k]);
+  const failed = !live.data && live.isError ? live : !overview.data && overview.isError && overview;
+
+  return (
+    <>
+      <PageHeader
+        title="System map"
+        description="Where your models are, and what is happening now. Select a box to open its page."
+        actions={
+          <LiveControls
+            live={live}
+            paused={paused}
+            onPausedChange={setPaused}
+            model={model}
+            onModelChange={setModel}
+          />
+        }
+      />
+      {failed ? (
+        <ErrorState
+          error={failed.error}
+          onRetry={() => failed.refetch()}
+          back={model ? { to: "/map", label: "Show all models" } : null}
+        />
+      ) : !input || !overview.data ? (
+        <div className="grid gap-7 lg:grid-cols-3 lg:gap-x-14 lg:gap-y-20">
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} className="h-36 rounded-xl" />
+          ))}
+        </div>
+      ) : models.length === 0 ? (
+        <EmptyState
+          icon={Boxes}
+          title={model ? "This model is archived" : "No models yet"}
+          description={
+            model
+              ? "The map shows models that are in use."
+              : "Create a model, and the map fills itself."
+          }
+          action={
+            <Button variant="secondary" size="sm" asChild>
+              <Link to={model ? "/map" : "/models"}>
+                {model ? "Show all models" : "Open models"}
+              </Link>
+            </Button>
+          }
+        />
+      ) : (
+        <SystemMap stages={buildStages(input)} headline={headline(input, down)} moving={!paused} />
+      )}
+      <PlatformRow />
+    </>
+  );
+}

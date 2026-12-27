@@ -13,6 +13,7 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import { ApiError } from "./client";
 import { api } from "./endpoints";
 import type * as T from "./types";
 
@@ -22,6 +23,7 @@ export const qk = {
   features: ["system", "features"] as const,
   systemHealth: ["system", "health"] as const,
   overview: ["overview"] as const,
+  live: (model?: string) => ["live", model ?? null] as const,
   models: ["models"] as const,
   // Not under "models": a model could be called "archived".
   archivedModels: ["archived-models"] as const,
@@ -104,6 +106,25 @@ export function useOverview() {
     queryFn: api.overview,
     staleTime: 20_000,
     refetchInterval: 60_000,
+  });
+}
+
+/** How often the Live page and the system map ask for a new snapshot (ADR 0007). */
+export const LIVE_INTERVAL_MS = 2_000;
+
+/** The live snapshot. Polling rests while the tab is hidden (TanStack Query's default). */
+export function useLive(model: string | undefined, paused = false) {
+  return useQuery({
+    queryKey: qk.live(model),
+    queryFn: () => api.live(model),
+    staleTime: 0,
+    refetchInterval: (query) => {
+      const { error } = query.state;
+      const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+      return paused || refused ? false : LIVE_INTERVAL_MS;
+    },
+    refetchOnWindowFocus: !paused,
+    refetchOnReconnect: !paused,
   });
 }
 

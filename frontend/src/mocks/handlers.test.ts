@@ -166,6 +166,21 @@ describe("system & overview (§7.2–7.3)", () => {
     expect(o.traffic).toHaveLength(48);
     expect(o.recent_events.length).toBeGreaterThan(0);
   });
+
+  it("answers what happens right now, for the fleet and for one model", async () => {
+    asViewer();
+    const fleet = await api.live();
+    expect(fleet.traffic.series).toHaveLength(60);
+    expect(fleet.traffic.per_second).toBeGreaterThan(0);
+    expect(fleet.predictions).toHaveLength(12);
+    expect(fleet.predictions[0]).not.toHaveProperty("features");
+    expect(fleet.labels.share).toBeGreaterThan(0.5);
+    expect(fleet.jobs[0]).toMatchObject({ type: "train", status: "running" });
+    const one = await api.live("iris-classifier");
+    expect(one.traffic.count).toBeLessThan(fleet.traffic.count);
+    expect(new Set(one.predictions.map((p) => p.model_name))).toEqual(new Set(["iris-classifier"]));
+    await expect(api.live("nope")).rejects.toMatchObject({ status: 404 });
+  });
 });
 
 describe("models & versions (§7.4)", () => {

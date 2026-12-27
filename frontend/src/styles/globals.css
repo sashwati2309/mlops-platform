@@ -179,6 +179,7 @@
   --animate-slide-in-left: slide-in-left 260ms cubic-bezier(0.16, 1, 0.3, 1);
   --animate-shimmer: shimmer 1.8s ease-in-out infinite;
   --animate-pulse-ring: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-flow: flow 1.4s linear infinite;
   --animate-gradient: gradient-drift 18s ease-in-out infinite alternate;
 }
 
@@ -235,6 +236,13 @@
     box-shadow: 0 0 0 0 transparent;
   }
 }
+/* Dots travelling along a connector of the system map (one dash period). */
+@keyframes flow {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
 @keyframes gradient-drift {
   0% {
     transform: translate3d(-4%, -2%, 0) rotate(0deg) scale(1);

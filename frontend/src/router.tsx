@@ -47,6 +47,16 @@ export const routes: RouteObject[] = [
             lazy: page(() => import("@/pages/overview")),
             handle: h(() => ({ label: "Overview" })),
           },
+          gated("system_map", {
+            path: "map",
+            lazy: page(() => import("@/pages/live/system-map")),
+            handle: h(() => ({ label: "System map" })),
+          }),
+          gated("live", {
+            path: "live",
+            lazy: page(() => import("@/pages/live/live")),
+            handle: h(() => ({ label: "Live" })),
+          }),
           {
             path: "models",
             handle: h(() => ({ label: "Models", to: "/models" })),

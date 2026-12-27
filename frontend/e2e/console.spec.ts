@@ -27,6 +27,8 @@ function collectConsole(page: Page): string[] {
 
 const ROUTES: { path: string; as?: Role }[] = [
   { path: "/" },
+  { path: "/map" },
+  { path: "/live" },
   { path: "/models" },
   { path: "/models/iris-classifier" },
   { path: "/models/iris-classifier/versions" },

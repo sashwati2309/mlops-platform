@@ -14,6 +14,7 @@ import type * as T from "@/lib/api/types";
 import { UPLOAD_LIMITS } from "@/lib/constants";
 import { APP_VERSION, getDb, type AlertChannelRec, type MockDb } from "./db";
 import { forcedFailure, MOCK_RETRY_AFTER_S, mockErrorResponse } from "./errors";
+import { keepBusy, liveSnapshot } from "./live";
 import { rngFor } from "./prng";
 
 const API = "*/api/v1";
@@ -599,6 +600,20 @@ export const handlers = [
   http.get(
     `${API}/overview`,
     route("viewer", ({ db }) => HttpResponse.json(db.overview())),
+  ),
+
+  http.get(
+    `${API}/live`,
+    route("viewer", ({ db, request }) => {
+      if (!db.features.some((f) => ["live", "system_map"].includes(f.key) && f.enabled))
+        return error(403, "feature_disabled", "Live page is switched off in this workspace", {
+          feature: "live",
+        });
+      const model = new URL(request.url).searchParams.get("model") || undefined;
+      if (model && !db.model(model)) return notFound(`Model '${model}'`);
+      if (import.meta.env.MODE !== "test") keepBusy(db);
+      return HttpResponse.json(liveSnapshot(db, model));
+    }),
   ),
 
   // --- models & versions -----------------------------------------------------

@@ -8,6 +8,8 @@ import { settle, startSignedIn, type Theme } from "./support";
  */
 const PAGES: [string, string][] = [
   ["overview", "/"],
+  ["system map", "/map"],
+  ["live", "/live"],
   ["models", "/models"],
   ["archived models", "/models?archived=1"],
   ["model detail", "/models/iris-classifier"],

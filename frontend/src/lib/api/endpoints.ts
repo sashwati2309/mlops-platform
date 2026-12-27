@@ -39,6 +39,7 @@ export const api = {
 
   // 7.3 overview
   overview: () => http.get<T.Overview>("/overview"),
+  live: (model?: string) => http.get<T.Live>("/live", { model }),
 
   // 7.4 models & versions
   listModels: () => http.get<T.ModelSummary[]>("/models"),

@@ -63,6 +63,12 @@ export function formatMs(value: number | null | undefined): string {
   return `${value.toFixed(2)} ms`;
 }
 
+/** A rate per second: 0, "< 0.1", 2.4, 128. */
+export function formatRate(value: number): string {
+  if (value > 0 && value < 0.1) return "< 0.1";
+  return formatNumber(value, value > 0 && value < 10 ? 1 : 0);
+}
+
 /** Seconds -> "45s", "3m 12s", "2h 05m", "3d 4h". */
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || Number.isNaN(seconds)) return EM_DASH;

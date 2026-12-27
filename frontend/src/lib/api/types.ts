@@ -228,6 +228,60 @@ export interface Overview {
   traffic: TrafficPoint[];
 }
 
+/** GET /live — one snapshot of what happens now, for the Live page and the system map. */
+export interface Live {
+  ts: ISODateString;
+  traffic: {
+    /** Predictions per second, mean of the last minute. */
+    per_second: number;
+    /** Predictions in the last `window_seconds`. */
+    count: number;
+    p50_latency_ms: number | null;
+    p95_latency_ms: number | null;
+    window_seconds: number;
+    bucket_seconds: number;
+    /** Complete buckets only, oldest first. */
+    series: LivePoint[];
+  };
+  /** Answers checked against the truth: the newest `limit` of the last `window_hours`. */
+  labels: {
+    count: number;
+    correct: number;
+    share: number | null;
+    window_hours: number;
+    limit: number;
+  };
+  predictions: LivePrediction[];
+  events: Event[];
+  /** Running jobs, then queued ones. */
+  jobs: LiveJob[];
+}
+
+export interface LivePoint {
+  ts: ISODateString;
+  per_second: number;
+  p50_latency_ms: number | null;
+  p95_latency_ms: number | null;
+}
+
+export type LivePrediction = Pick<
+  Prediction,
+  | "id"
+  | "model_name"
+  | "model_version"
+  | "prediction"
+  | "latency_ms"
+  | "source"
+  | "created_at"
+  | "label"
+  | "correct"
+> & { confidence: number | null };
+
+export type LiveJob = Pick<
+  Job,
+  "id" | "type" | "model_name" | "status" | "trigger" | "progress" | "created_at" | "started_at"
+>;
+
 // ---------------------------------------------------------------------------
 // 7.4 Models & versions
 // ---------------------------------------------------------------------------
