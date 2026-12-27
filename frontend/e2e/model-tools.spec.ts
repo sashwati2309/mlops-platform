@@ -102,7 +102,7 @@ test("a challenger's shadow test can be watched, stopped and started again @mobi
   await expect(panel.getByRole("table", { name: /disagree/ })).toBeVisible();
 
   await panel.getByRole("button", { name: "Stop" }).click();
-  await expect(panel.getByText("Stopped")).toBeVisible();
+  await expect(panel.getByText("Stopped", { exact: true })).toBeVisible();
   await panel.getByRole("button", { name: "Start shadow test" }).click();
   const dialog = page.getByRole("dialog", { name: /Start a shadow test/ });
   await dialog.getByRole("spinbutton", { name: /Share of requests/ }).fill("10");
