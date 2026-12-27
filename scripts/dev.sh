@@ -161,7 +161,9 @@ cmd_notebooks() {
     ok "JupyterLab on ${address}/lab (sign in with DRIFTWISE_NOTEBOOK_PASSWORD)"
   else
     if [[ -z "$token" ]]; then
-      token="$(docker compose logs --no-log-prefix notebooks 2>/dev/null | grep -o 'lab?token=[A-Za-z0-9_-]*' | tail -n 1 | cut -d= -f2 || true)"
+      # start.py prints the random token; JupyterLab's own lines show it as "token=...", which
+      # must not match (one or more token characters, like dev.ps1).
+      token="$(docker compose logs --no-log-prefix notebooks 2>/dev/null | grep -oE 'lab\?token=[A-Za-z0-9_-]+' | tail -n 1 | cut -d= -f2 || true)"
     fi
     ok "JupyterLab on ${address}/lab${token:+?token=${token}}"
   fi
