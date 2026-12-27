@@ -321,6 +321,7 @@ SPEC_ROLES: dict[tuple[str, str], str] = {
     ("POST", f"{API}/auth/password"): "viewer",
     ("GET", f"{API}/events"): "viewer",
     ("GET", f"{API}/overview"): "viewer",
+    ("GET", f"{API}/live"): "viewer",
     ("GET", f"{API}/models"): "viewer",
     ("POST", f"{API}/models"): "editor",
     ("GET", f"{API}/models/{{name}}"): "viewer",

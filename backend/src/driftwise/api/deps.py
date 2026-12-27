@@ -142,15 +142,18 @@ EditorSession = Annotated[Principal, Depends(require_session("editor"))]
 AdminSession = Annotated[Principal, Depends(require_session("admin"))]
 
 
-def require_feature(key: str) -> Any:
+def require_feature(key: str, *others: str) -> Any:
     """Route dependency: ``403 feature_disabled`` while an optional part is switched off.
+
+    A route that serves several parts names them all and works while any of them is on.
 
     Put it on the router or in ``dependencies=[...]`` of a route. The caller is authenticated
     first, so an anonymous request still gets a 401.
     """
 
     def dependency(_: Viewer, ctx: CtxDep, session: SessionDep) -> None:
-        features.ensure_enabled(session, ctx.settings, key)
+        if not any(features.is_enabled(session, ctx.settings, k) for k in others):
+            features.ensure_enabled(session, ctx.settings, key)
 
     dependency.__name__ = f"require_feature_{key}"
     return Depends(dependency)

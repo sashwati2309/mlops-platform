@@ -1525,6 +1525,96 @@
         ]
       }
     },
+    "/api/v1/live": {
+      "get": {
+        "tags": [
+          "overview"
+        ],
+        "summary": "What happens right now",
+        "description": "Traffic of the last five minutes, checked answers, the newest predictions and events, and\nunfinished jobs. Made for polling every two seconds. Failed predictions are not stored, so\nthere is no error share. Off only when both the Live page and the system map are off.",
+        "operationId": "get_live_api_v1_live_get",
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this model.",
+              "title": "Model"
+            },
+            "description": "Only this model."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated but not allowed (role too low, or an API key on a session-only route)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/models": {
       "get": {
         "tags": [
@@ -6372,6 +6462,367 @@
           "labeled_24h"
         ],
         "title": "Kpis"
+      },
+      "Live": {
+        "properties": {
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ts",
+            "description": "When this snapshot was taken (shared for about a second)."
+          },
+          "traffic": {
+            "$ref": "#/components/schemas/LiveTraffic"
+          },
+          "labels": {
+            "$ref": "#/components/schemas/LiveLabels"
+          },
+          "predictions": {
+            "items": {
+              "$ref": "#/components/schemas/LivePrediction"
+            },
+            "type": "array",
+            "title": "Predictions",
+            "description": "Newest first."
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            },
+            "type": "array",
+            "title": "Events",
+            "description": "Newest first."
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/LiveJob"
+            },
+            "type": "array",
+            "title": "Jobs",
+            "description": "Running jobs, then queued ones."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ts",
+          "traffic",
+          "labels",
+          "predictions",
+          "events",
+          "jobs"
+        ],
+        "title": "Live"
+      },
+      "LiveJob": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "train",
+              "drift_check",
+              "retrain_pipeline",
+              "simulate_traffic",
+              "seed_demo"
+            ],
+            "title": "Type"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "trigger": {
+            "type": "string",
+            "title": "Trigger"
+          },
+          "progress": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Progress"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "type",
+          "status",
+          "trigger",
+          "progress",
+          "created_at"
+        ],
+        "title": "LiveJob"
+      },
+      "LiveLabels": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "correct": {
+            "type": "integer",
+            "title": "Correct"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share",
+            "description": "`correct / count`; null when nothing was labelled."
+          },
+          "window_hours": {
+            "type": "integer",
+            "title": "Window Hours"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "correct",
+          "share",
+          "window_hours",
+          "limit"
+        ],
+        "title": "LiveLabels",
+        "description": "Answers that were checked against the truth: the newest `limit` of `window_hours`."
+      },
+      "LivePoint": {
+        "properties": {
+          "ts": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Ts",
+            "description": "Bucket start (UTC)."
+          },
+          "per_second": {
+            "type": "number",
+            "title": "Per Second"
+          },
+          "p50_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Latency Ms",
+            "description": "Null when the bucket is empty."
+          },
+          "p95_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Latency Ms",
+            "description": "Null when the bucket is empty."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ts",
+          "per_second",
+          "p50_latency_ms",
+          "p95_latency_ms"
+        ],
+        "title": "LivePoint"
+      },
+      "LivePrediction": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "model_version": {
+            "type": "integer",
+            "title": "Model Version"
+          },
+          "prediction": {
+            "type": "string",
+            "title": "Prediction"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence",
+            "description": "Probability of the predicted class."
+          },
+          "latency_ms": {
+            "type": "number",
+            "title": "Latency Ms"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "api | ui | simulator"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "correct": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "model_name",
+          "model_version",
+          "prediction",
+          "confidence",
+          "latency_ms",
+          "source",
+          "created_at"
+        ],
+        "title": "LivePrediction"
+      },
+      "LiveTraffic": {
+        "properties": {
+          "per_second": {
+            "type": "number",
+            "title": "Per Second",
+            "description": "Predictions per second, mean of the last minute."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Predictions in the last `window_seconds`."
+          },
+          "p50_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Latency Ms",
+            "description": "Over `window_seconds`; null without traffic."
+          },
+          "p95_latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Latency Ms",
+            "description": "Over `window_seconds`; null without traffic."
+          },
+          "window_seconds": {
+            "type": "integer",
+            "title": "Window Seconds"
+          },
+          "bucket_seconds": {
+            "type": "integer",
+            "title": "Bucket Seconds"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/LivePoint"
+            },
+            "type": "array",
+            "title": "Series",
+            "description": "Complete buckets only, oldest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "per_second",
+          "count",
+          "p50_latency_ms",
+          "p95_latency_ms",
+          "window_seconds",
+          "bucket_seconds",
+          "series"
+        ],
+        "title": "LiveTraffic"
       },
       "Liveness": {
         "properties": {

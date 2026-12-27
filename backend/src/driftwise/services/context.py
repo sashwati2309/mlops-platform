@@ -19,6 +19,7 @@ from driftwise.config import Settings, is_local_store
 from driftwise.db import migrate
 from driftwise.db.locks import exclusive
 from driftwise.db.session import Database
+from driftwise.services.cache import SnapshotCache
 from driftwise.services.ratelimit import AttemptLimiter
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ class AppContext:
         self._registry_lock = threading.Lock()
         self._serving: PredictionService | None = None
         self._model_locks_held: set[str] = set()  # guarded by each model's registry lock
+        self.live_cache = SnapshotCache(ttl_seconds=1.0)
         self.login_limiter = AttemptLimiter(
             max_attempts=settings.login_max_attempts,
             window_seconds=settings.login_window_seconds,

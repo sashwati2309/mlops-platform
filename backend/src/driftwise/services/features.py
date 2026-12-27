@@ -50,13 +50,11 @@ FEATURES: dict[str, Feature] = {
             "system_map",
             "System map",
             "One picture of the whole loop, with the live state of every part.",
-            available=False,
         ),
         Feature(
             "live",
             "Live page",
             "Traffic, latency, predictions and events as they happen.",
-            available=False,
         ),
         Feature(
             "simulate_drift",
