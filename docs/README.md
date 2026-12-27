@@ -3,21 +3,22 @@
 Everything about Driftwise, organised by what you are trying to do — following the
 [Diátaxis](https://diataxis.fr/) split into tutorials, how-to guides, reference and explanation.
 Working on the project itself? Start with the [project status](STATUS.md). New here? Start with the [setup guide](setup-guide.md), then the
-[10-minute tutorial](user-guide.md#your-first-closed-loop-in-10-minutes).
+[tour in 10 minutes](user-guide.md#tour-in-10-minutes).
 
 ## Tutorials — learn by doing
 
 | Document | You will… |
 |---|---|
 | [Setup guide → first run with demo data](setup-guide.md#6-first-run-with-demo-data) | Start the full stack with two weeks of demo history on Windows, macOS or Linux. |
-| [Your first closed loop in 10 minutes](user-guide.md#your-first-closed-loop-in-10-minutes) | Detect drift, trigger a retrain on production data, watch the promotion gate decide, roll back. |
+| [Tour in 10 minutes](user-guide.md#tour-in-10-minutes) | Sign in to the demo, follow the loop on the system map, press **Simulate drift** and watch the drift check, the retrain and the promotion gate decide. |
+| [The closed loop by hand](user-guide.md#the-closed-loop-by-hand) | Send drifted traffic, run a drift check, trigger a retrain on production data, read the gate's decision and roll back, one step at a time. |
 
 ## How-to guides — get a task done
 
 | Document | Covers |
 |---|---|
 | [Setup guide](setup-guide.md) | Prerequisites per OS, Docker and no-Docker modes, verifying, stopping, resetting, upgrading, troubleshooting. |
-| [User guide](user-guide.md) | Every screen and workflow: models, training, versions, compare, promote/rollback, serving, feedback, drift, policies, jobs, datasets, activity, settings. |
+| [User guide](user-guide.md) | Every screen and feature, each with what it is for, the steps, what it needs (role, feature switch) and what to watch out for: overview, system map, Live, models, training, "try all algorithms", data checks, lineage, model cards, compare, promotion gate, shadow tests, serving, explanations, batch predictions, feedback, drift, live accuracy, simulate drift, Connect and API keys, Python client, MCP server, AI connection, insights and assistant, JupyterLab, jobs, datasets, alerts, feature switches, settings, and [troubleshooting per feature](user-guide.md#troubleshooting). |
 | [Use cases](use-cases.md) | Personas, six real-world scenarios with recommended policy settings, when not to use Driftwise, comparison with other tools. |
 | [Deployment guide](deployment.md) | A single production VM with HTTPS (Caddy), published images, backups and restore, upgrades, monitoring, production checklist. |
 | [Kubernetes guide](kubernetes.md) | The Helm chart: trying it out, production values, scaling, security, upgrades, testing the chart. |

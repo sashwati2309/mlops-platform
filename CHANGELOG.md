@@ -90,6 +90,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **User guide rewritten for 1.1:** a [tour in 10 minutes](docs/user-guide.md#tour-in-10-minutes)
+  with the demo and **Simulate drift**, every screen and feature grouped by task, a *Needs* line per
+  feature (role and feature switch), the Python client, what the AI parts share and their limits,
+  screenshots of the 1.1 screens in both themes, and
+  [troubleshooting per feature](docs/user-guide.md#troubleshooting). The old tutorial is kept as
+  [The closed loop by hand](docs/user-guide.md#the-closed-loop-by-hand); its old link still works.
 - `require_feature` checks only that the caller is signed in; role, key access and the session-only rule
   stay with each route, so a switch never changes which error a key gets.
 - **Console on phones:** tables keep their most important columns in view, the version timeline and

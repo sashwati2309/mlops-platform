@@ -72,7 +72,7 @@ They can be deleted after the owner merged PR 12, which also makes PRs 1 to 11 o
 | 11 | X-10c | Batch predictions from a CSV | `batch_scoring` | ✅ | `release/15-model-insight` |
 | 12 | X-06 | JupyterLab workspace, optional | `notebooks` (off) | ✅ | `duet/19-demo-notebooks` |
 | 13 | X-09 | Shadow testing of a challenger before approval | `shadow` | ✅ | `duet/20-shadow` |
-| 14 | X-11 | Full user guide: how to use it, and every feature | — | ⬜ | |
+| 14 | X-11 | Full user guide: how to use it, and every feature | — | 🔨 | `duet/21-guide` |
 
 Later, not in 1.1: MCP actions (train, promote) with confirmation; a public address for Claude on
 the web; dataset versions; a labelling queue. Not planned: Spark, a feature store, autoscaling.

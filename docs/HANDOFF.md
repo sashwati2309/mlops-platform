@@ -1034,3 +1034,39 @@ of the image's set into a throwaway Python 3.12 venv (`uv pip install --constrai
 docker/notebooks/requirements.lock -r docker/notebooks/requirements.in ./clients/python`), then
 `jupyter lab --version` (4.7.0) and the Dockerfile's import check, OK. **Not run:** the Docker build
 (coordinator builds the image).
+
+### X-11 — Full user guide  (2026-12-27, branch `duet/21-guide`, worktree `work/21-guide-text` on `duet/20-shadow`)
+**What:** Rewrote `docs/user-guide.md` for 1.1 (about 1,750 lines, from 1,405). New **Tour in 10
+minutes** (demo sign-in → overview → system map → **Simulate drift** → Live → drift report → gate →
+version, lineage, card, compare → activity, rollback; optional next steps for AI, Connect, shadow,
+tuning). The old tutorial is now **The closed loop by hand**, with `<a id="your-first-closed-loop-in-10-minutes">`
+so old links keep working. Sections regrouped by task (Get started · See what is happening · Build
+models · Approve and serve · Connect your own tools · AI help · Run the workspace · Troubleshooting) with
+a grouped contents list. Every feature section starts with a **Needs:** line (role, feature switch and
+its default, worker). Added: a **Python client** subsection, **What is shared, and the limits** for the
+AI parts (insights / assistant / MCP: what goes where, single predictions, the monthly limit, 4,000
+characters per question, six lookup rounds, ~8,000 answer tokens, the newest 200 chats, the timeout,
+the six-hour cache), **Troubleshooting** with tables per area (symptom, why, what to do, with the API
+error codes), **Connect** in the navigation table and **Ask** in the top-bar description. Twelve 1.1
+screenshots embedded with `<picture>` (dark/light by `prefers-color-scheme`) from
+`docs/assets/screenshots/v11/{map,live,connect,ai-settings,assistant,insights,accuracy,lineage,tuning,demo-story,notebooks,shadow}-{dark,light}.png`;
+1.0 screenshots stay where they were. Also: `docs/README.md` index (tour, by-hand tutorial, guide
+description), `README.md` (two feature rows for 1.1, a "What's new in 1.1" section that says 1.1 is not
+released yet, gate cell mentions shadow tests, roadmap no longer lists shadow deployments, tutorial
+links → the tour), CHANGELOG `[Unreleased] → Changed`, STATUS row 14 → 🔨 `duet/21-guide`.
+**Why:** 1.1 added a dozen parts, each documented by its own row; the guide needed one path through
+them, the requirements of each part in one place, and help when something fails.
+**Verified against code:** navigation (`frontend/src/components/layout/nav.ts`), feature registry and
+defaults (`services/features.py`), AI providers and fields (`services/ai/connection.py`,
+`pages/settings/ai.tsx`), assistant limits (`services/ai/assistant.py`), roles of the AI, insights,
+shadow, card and data-check routes (`api/routers/*`), error codes and their HTTP status
+(`errors.py`, services), notebook token printing (`scripts/dev.sh`), demo accounts (`setup-guide.md`, seed).
+**Tests:** `python3 /tmp/fix-docs-tools/check_links.py .` and `python3 scripts/check-docs-links.py`:
+716 links, the only broken targets are the 24 expected v11 screenshots (12 names × 2 themes) that the
+screenshot row adds; `check_tables.py` on the changed Markdown files: 0 wrong rows. No Mermaid added.
+No code changed, so no test suites were run.
+**Next / caveats:**
+- Merge the v11 screenshots before or with this branch; until then the CI link check fails on exactly
+  those 24 files. If a screenshot shows something else than its section (for example `accuracy` not the
+  Monitoring tab's card), move its `<picture>` block.
+- The 1.0 screenshots come from mock data with the wine model; the intro says so.
