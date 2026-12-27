@@ -6,8 +6,8 @@ import { api, pageHeading, settle, startSignedIn, type Theme } from "./support";
 /**
  * Captures the documentation screenshots (`npm run screenshots`).
  *
- * Writes `{page}-{theme}.png` at 1440×900, two phone shots and `../docs/assets/hero-dark.png`
- * (1600×1000 @2x). `scripts/optimize-images.mjs` then shrinks them. Opt-in with SCREENSHOTS=1.
+ * Writes `{page}-{theme}.png` at 1440×900, the 1.1 user-guide set as `v11/{name}-{theme}.png`
+ * (refresh with `-g v11/`), two phone shots and `../docs/assets/hero-dark.png` (1600×1000 @2x). `scripts/optimize-images.mjs` then shrinks them. Opt-in with SCREENSHOTS=1.
  *
  *   SCREENSHOT_DIR   output directory (default ../docs/assets/screenshots)
  *   SCREENSHOT_SET   "docs" (default) or "review" — review also captures full-page shots and extra
@@ -31,6 +31,12 @@ type Shot = {
   /** Not signed in (the login page). */
   anonymous?: boolean;
   reviewOnly?: boolean;
+  /** Optional parts to switch on first, by their label under Settings → Features. */
+  features?: string[];
+  /** Mock-state changes made before the parts are switched on (connect an AI service…). */
+  prepare?: (page: Page) => Promise<void>;
+  /** Mock job speed (see `startSignedIn`), for shots that wait for a job. */
+  jobSpeed?: number;
 };
 
 type ModelDetail = { champion: { version: number } | null };
@@ -55,6 +61,39 @@ async function driftedReportPath(page: Page) {
   const reports = await api<Report[]>(page, "/models/iris-classifier/drift/reports?limit=100");
   const drifted = reports.find((r) => r.dataset_drift) ?? reports[0]!;
   return `/monitoring/reports/${drifted.id}`;
+}
+
+/** Scrolls a part of the page to the middle of the window. */
+async function centre(page: Page, locator: ReturnType<Page["locator"]>) {
+  await locator.first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.waitForTimeout(400);
+}
+
+/** Connects the mock's AI service (demo answers; no real service is called). */
+async function connectAi(page: Page) {
+  await page.evaluate(async () => {
+    const token = localStorage.getItem("driftwise.token") ?? "";
+    const res = await fetch("/api/v1/ai/settings", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "anthropic", api_key: "sk-ant-docs-example-key-1234" }),
+    });
+    if (!res.ok) throw new Error(`PUT /ai/settings → ${res.status}`);
+  });
+}
+
+/**
+ * Gives the mock a JupyterLab address (`DRIFTWISE_NOTEBOOK_URL` is unset in mock mode). The mock
+ * database lives in the page, and the dev server hands this import the same module the app uses.
+ */
+async function setNotebookUrl(page: Page) {
+  await page.evaluate(async () => {
+    const mod = "/src/mocks/db.ts";
+    const { getDb } = (await import(/* @vite-ignore */ mod)) as {
+      getDb: () => { notebookUrl: string | null };
+    };
+    getDb().notebookUrl = "http://localhost:8888";
+  });
 }
 
 const SHOTS: Shot[] = [
@@ -128,6 +167,130 @@ const SHOTS: Shot[] = [
       await page.waitForTimeout(400);
     },
   },
+  // ── 1.1 user guide (docs/assets/screenshots/v11) ─────────────────────────
+  {
+    name: "v11/map",
+    path: "/map?model=iris-classifier",
+  },
+  {
+    name: "v11/live",
+    path: "/live",
+    act: (page) => page.waitForTimeout(4000),
+  },
+  { name: "v11/connect", path: "/connect?model=iris-classifier" },
+  {
+    name: "v11/ai-settings",
+    path: "/settings/ai",
+    features: ["Insights", "AI assistant"],
+    act: async (page) => {
+      await page.getByRole("combobox", { name: "Provider" }).click();
+      await page.getByRole("option", { name: "Claude (Anthropic)" }).click();
+      await page.getByLabel(/^API key/).fill("sk-ant-docs-example-key-1234");
+      await page.getByRole("button", { name: /Test connection/ }).click();
+      await expect(page.getByRole("status")).toContainText("Connected.");
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    name: "v11/assistant",
+    path: "/models/iris-classifier",
+    features: ["Insights", "AI assistant"],
+    prepare: connectAi,
+    act: async (page) => {
+      await page.getByRole("button", { name: "Open the assistant" }).click();
+      const panel = page.getByRole("dialog");
+      await panel.getByRole("textbox", { name: "Your question" }).fill("How are my models doing?");
+      await panel.getByRole("button", { name: "Send" }).click();
+      await expect(panel.getByText("Data used:")).toBeVisible({ timeout: 20_000 });
+      await expect(panel.getByRole("button", { name: "Stop the answer" })).toBeHidden({
+        timeout: 20_000,
+      });
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    name: "v11/insights",
+    path: "/",
+    features: ["Insights"],
+    prepare: connectAi,
+    act: async (page) => {
+      const insights = page.getByRole("region", { name: "Insights" });
+      await expect(insights.getByText("AI", { exact: true })).toBeVisible();
+      await centre(page, insights);
+    },
+  },
+  {
+    name: "v11/accuracy",
+    path: "/models/wine-cultivar-classifier/monitoring",
+    act: async (page) => {
+      const chart = page.getByRole("img", {
+        name: "Live accuracy of each check against its threshold",
+      });
+      await expect(chart).toBeVisible();
+      await centre(page, chart);
+    },
+  },
+  {
+    name: "v11/lineage",
+    path: "/models/iris-classifier/versions/4",
+    act: async (page) => {
+      const title = page.getByText("Lineage", { exact: true });
+      await expect(page.getByRole("radio", { name: "Boxes" })).toBeVisible();
+      await title.first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await page.mouse.wheel(0, -90);
+      await page.waitForTimeout(500);
+    },
+  },
+  {
+    name: "v11/tuning",
+    path: "/jobs?launch=tune",
+    jobSpeed: 40,
+    act: async (page) => {
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("checkbox", { name: "Gradient boosting" }).click();
+      await dialog.getByRole("button", { name: "Launch try all algorithms" }).click();
+      await page.getByRole("button", { name: "View" }).click();
+      const table = page.getByRole("table", { name: "Tuning trials" });
+      await expect(page.getByText(/^Best:/)).toBeVisible({ timeout: 40_000 });
+      await centre(page, table);
+    },
+  },
+  {
+    name: "v11/demo-story",
+    path: "/map",
+    jobSpeed: 20,
+    act: async (page) => {
+      await page.getByRole("button", { name: /Simulate drift/ }).click();
+      await page.getByRole("menuitem", { name: "Iris Species Classifier" }).click();
+      const dialog = page.getByRole("alertdialog");
+      await dialog.getByRole("button", { name: "Start simulation" }).click();
+      const steps = page.locator("[aria-live]").filter({ hasText: "Simulated drift" });
+      await expect(steps.getByText(/the story is complete/)).toBeVisible({ timeout: 40_000 });
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    name: "v11/notebooks",
+    path: "/models/iris-classifier",
+    features: ["Notebooks"],
+    prepare: setNotebookUrl,
+    act: async (page) => {
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Open in notebook" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
+    name: "v11/shadow",
+    path: "/models/breast-cancer-screening",
+    act: async (page) => {
+      const panel = page.getByRole("region", { name: "Shadow tests" });
+      await expect(panel.getByText("Agreement", { exact: true }).first()).toBeVisible();
+      await page.waitForTimeout(3000);
+      await centre(page, panel);
+    },
+  },
   // ── Review-only states ────────────────────────────────────────────────────
   { name: "model-monitoring", path: "/models/iris-classifier/monitoring", reviewOnly: true },
   { name: "model-predictions", path: "/models/iris-classifier/predictions", reviewOnly: true },
@@ -186,7 +349,7 @@ async function capture(page: Page, shot: Shot, theme: Theme, file: string) {
   if (shot.anonymous) {
     await page.addInitScript((t) => localStorage.setItem("driftwise.theme", t), theme);
   } else {
-    await startSignedIn(page, "admin", theme);
+    await startSignedIn(page, "admin", theme, { jobSpeed: shot.jobSpeed });
   }
   // Resolve dynamic paths from a signed-in page first.
   let target = typeof shot.path === "string" ? shot.path : "/";
@@ -195,7 +358,26 @@ async function capture(page: Page, shot: Shot, theme: Theme, file: string) {
     await expect(pageHeading(page, "Overview")).toBeVisible();
     target = await shot.path(page);
   }
-  await page.goto(target);
+  if (shot.features?.length || shot.prepare) {
+    // The mock state lives in the page and resets on reload: change it, switch the parts on
+    // like an admin would, then move inside the app instead of loading the page again.
+    await page.goto("/settings/features");
+    await expect(page.getByRole("switch").first()).toBeVisible();
+    await shot.prepare?.(page);
+    for (const name of shot.features ?? []) {
+      const toggle = page.getByRole("switch", { name, exact: true });
+      if (!(await toggle.isChecked())) await toggle.click();
+      await expect(toggle).toBeChecked();
+    }
+    // Let the "switched on" toasts go before the capture.
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
+    await page.evaluate((to) => {
+      window.history.pushState(null, "", to);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }, target);
+  } else {
+    await page.goto(target);
+  }
   await settle(page);
   await shot.act?.(page);
   await page.mouse.move(0, 0);
