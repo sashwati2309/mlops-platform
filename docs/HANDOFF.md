@@ -568,8 +568,6 @@ testing guides, `SECURITY.md`, client README, `CHANGELOG.md`.
 **Next / caveats:** no real AI program was connected yet; a small MCP client checked the
 container after `make demo` and `make mcp` (key needed, limited keys, the switch, foreign hosts refused).
 The Helm chart does not contain the MCP server. Actions with confirmation are for later.
-**Next / caveats:** the image was not built here: run `docker compose --profile mcp build mcp`, then `make demo`
-and `make mcp`. The Helm chart does not contain the MCP server. Actions with confirmation are for later.
 
 ### X-10a — Model cards  (2026-12-27, branch `release/15-model-insight`)
 **What:** feature `model_cards`: page `/models/:name/versions/:version/card`, `GET
